@@ -85,10 +85,10 @@ func binaryDiffSummary(ctx context.Context, repo string, change FileChange, old,
 
 	var oldSizeLabel, newSizeLabel string
 	if hasOldSize {
-		oldSizeLabel = fmt.Sprintf("%d bytes", oldSize)
+		oldSizeLabel = formatBinarySize(oldSize)
 	}
 	if hasNewSize {
-		newSizeLabel = fmt.Sprintf("%d bytes", newSize)
+		newSizeLabel = formatBinarySize(newSize)
 	}
 
 	var oldImageLabel, newImageLabel string
@@ -118,9 +118,7 @@ func binaryDiffSummary(ctx context.Context, repo string, change FileChange, old,
 func joinBinarySides(old, new string, hasOld, hasNew bool) string {
 	switch {
 	case hasOld && hasNew:
-		return diffDeletedFg + old + "\x1b[39m" +
-			" → " +
-			diffInsertedFg + new + "\x1b[39m"
+		return diffDeletedFg + old + "\x1b[39m" + " → " + diffInsertedFg + new + "\x1b[39m"
 	case hasNew:
 		return diffInsertedFg + new + "\x1b[39m"
 	case hasOld:
@@ -128,6 +126,21 @@ func joinBinarySides(old, new string, hasOld, hasNew bool) string {
 	default:
 		return ""
 	}
+}
+
+// formatBinarySize 返回便于阅读的二进制文件大小；1024 进制，1 KiB 以上保留一位小数。
+func formatBinarySize(size int64) string {
+	units := []string{"B", "KiB", "MiB", "GiB"}
+	value := float64(size)
+	unit := 0
+	for value >= 1024 && unit < len(units)-1 {
+		value /= 1024
+		unit++
+	}
+	if unit == 0 {
+		return fmt.Sprintf("%d B", size)
+	}
+	return fmt.Sprintf("%.1f %s", value, units[unit])
 }
 
 // binarySideSize 读取一侧的字节数；读取失败时 ok 为 false。

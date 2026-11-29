@@ -77,6 +77,27 @@ func TestIsBinaryDiff(t *testing.T) {
 	}
 }
 
+func TestFormatBinarySize(t *testing.T) {
+	tests := []struct {
+		size int64
+		want string
+	}{
+		{0, "0 B"},
+		{1023, "1023 B"},
+		{1024, "1.0 KiB"},
+		{1536, "1.5 KiB"},
+		{768298, "750.3 KiB"},
+		{1048576, "1.0 MiB"},
+		{3 * 1024 * 1024 * 1024, "3.0 GiB"},
+	}
+
+	for _, tt := range tests {
+		if got := formatBinarySize(tt.size); got != tt.want {
+			t.Errorf("formatBinarySize(%d) = %q, want %q", tt.size, got, tt.want)
+		}
+	}
+}
+
 func TestGitFileDiffBinary(t *testing.T) {
 	ctx := context.Background()
 	repo := newTestRepo(t)
@@ -104,7 +125,7 @@ func TestGitFileDiffBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertDiffContains(t, diff, "Binary file\n", "size: ", " bytes → ", "image: PNG 8x6 → PNG 4x3")
+	assertDiffContains(t, diff, "Binary file\n", "size: ", "image: PNG 8x6 → PNG 4x3")
 	for _, want := range []string{
 		"\x1b[1mBinary file\x1b[22m",
 		"\x1b[2msize: \x1b[22m",
