@@ -1220,12 +1220,16 @@ func GitFileDiff(ctx context.Context, repo string, commit Commit, compare *Commi
 	}
 	args = append(args, change.Path)
 
-	diff, err := gitOutput(ctx, repo, nil, args...)
+	diff, err := gitOutput(ctx, repo, gitDiffEnv(), args...)
 	if err != nil {
 		return "", fmt.Errorf("git file diff error: %w", err)
 	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()
+	}
+	if isBinaryDiff(diff) {
+		oldSide, newSide := commitBinarySides(commit, compare, change)
+		return binaryDiffSummary(ctx, repo, change, oldSide, newSide), nil
 	}
 	return colorizeDiff(ctx, diff, options)
 }
@@ -1254,6 +1258,10 @@ func GitLocalFileDiff(ctx context.Context, repo string, change FileChange, optio
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
+	if isBinaryDiff(diff) {
+		oldSide, newSide := localBinarySides(change)
+		return binaryDiffSummary(ctx, repo, change, oldSide, newSide), nil
+	}
 	return colorizeDiff(ctx, diff, options)
 }
 
@@ -1274,7 +1282,7 @@ func gitWorkingDiff(ctx context.Context, repo string, change FileChange, base ..
 		args = append(args, change.OldPath)
 	}
 	args = append(args, change.Path)
-	return gitOutput(ctx, repo, nil, args...)
+	return gitOutput(ctx, repo, gitDiffEnv(), args...)
 }
 
 // gitDiffNoIndex 生成未跟踪文件相对 /dev/null 的 diff。
@@ -1282,6 +1290,7 @@ func gitWorkingDiff(ctx context.Context, repo string, change FileChange, base ..
 func gitDiffNoIndex(ctx context.Context, repo, path string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", "diff", "--no-index", "--no-color", "/dev/null", "--", path)
 	cmd.Dir = repo
+	cmd.Env = gitDiffEnv()
 	output, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() != nil {
@@ -1293,6 +1302,12 @@ func gitDiffNoIndex(ctx context.Context, repo, path string) (string, error) {
 		return "", err
 	}
 	return string(output), nil
+}
+
+// gitDiffEnv 强制 git 输出英文提示；isBinaryDiff 依赖 "Binary files ... differ" 文案。
+// 只用于 diff 命令，不影响其它 git 操作的本地化输出。
+func gitDiffEnv() []string {
+	return append(os.Environ(), "LC_ALL=C")
 }
 
 // GitStage 把 changes 对应的改动加入暂存区；删除和重命名也会一并在索引中更新。
@@ -1467,6 +1482,12 @@ type DiffColorizer uint8
 const (
 	ColorizerSplitDiff DiffColorizer = iota // git-split-diffs
 	ColorizerDelta                          // git-delta
+)
+
+// diff 中旧/新侧的强调色，与主题里删除行、新增行的前景色一致。
+const (
+	diffDeletedFg  = "\x1b[38;2;204;102;102m"
+	diffInsertedFg = "\x1b[38;2;102;204;102m"
 )
 
 // detectDiffColorizers 按优先级探测 PATH 中可用的 diff 着色器。

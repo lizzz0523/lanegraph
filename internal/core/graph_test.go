@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// assertRow 比较一行图数据；Top/Bottom 的 nil 与空 slice 视为相同。
-func assertRow(t *testing.T, got GraphRow, nodeCol int, top, bottom [][2]int) {
+// assertGraphRow 比较一行图数据；Top/Bottom 的 nil 与空 slice 视为相同。
+func assertGraphRow(t *testing.T, got GraphRow, nodeCol int, top, bottom [][2]int) {
 	t.Helper()
 	if got.NodeCol != nodeCol {
 		t.Errorf("NodeCol = %d, want %d", got.NodeCol, nodeCol)
@@ -42,9 +42,9 @@ func TestComputeGraphLinear(t *testing.T) {
 		t.Fatalf("len(Rows) = %d, want 3", len(graph.Rows))
 	}
 	// 首行没有上游 lane，末行没有下游 lane。
-	assertRow(t, graph.Rows[0], 0, nil, [][2]int{{0, 0}})
-	assertRow(t, graph.Rows[1], 0, [][2]int{{0, 0}}, [][2]int{{0, 0}})
-	assertRow(t, graph.Rows[2], 0, [][2]int{{0, 0}}, nil)
+	assertGraphRow(t, graph.Rows[0], 0, nil, [][2]int{{0, 0}})
+	assertGraphRow(t, graph.Rows[1], 0, [][2]int{{0, 0}}, [][2]int{{0, 0}})
+	assertGraphRow(t, graph.Rows[2], 0, [][2]int{{0, 0}}, nil)
 	if graph.LaneCount != 1 {
 		t.Errorf("LaneCount = %d, want 1", graph.LaneCount)
 	}
@@ -62,9 +62,9 @@ func TestComputeGraphMerge(t *testing.T) {
 		t.Fatalf("len(Rows) = %d, want 3", len(graph.Rows))
 	}
 	// 合并提交的第二个 parent 占用编号更大的 lane。
-	assertRow(t, graph.Rows[0], 0, nil, [][2]int{{0, 0}, {0, 1}})
-	assertRow(t, graph.Rows[1], 0, [][2]int{{0, 0}, {1, 1}}, [][2]int{{1, 1}})
-	assertRow(t, graph.Rows[2], 1, [][2]int{{1, 1}}, nil)
+	assertGraphRow(t, graph.Rows[0], 0, nil, [][2]int{{0, 0}, {0, 1}})
+	assertGraphRow(t, graph.Rows[1], 0, [][2]int{{0, 0}, {1, 1}}, [][2]int{{1, 1}})
+	assertGraphRow(t, graph.Rows[2], 1, [][2]int{{1, 1}}, nil)
 	if graph.LaneCount != 2 {
 		t.Errorf("LaneCount = %d, want 2", graph.LaneCount)
 	}
@@ -83,13 +83,13 @@ func TestComputeGraphConvergingLanes(t *testing.T) {
 	if len(graph.Rows) != 4 {
 		t.Fatalf("len(Rows) = %d, want 4", len(graph.Rows))
 	}
-	assertRow(t, graph.Rows[0], 0, nil, [][2]int{{0, 0}, {0, 1}})
-	assertRow(t, graph.Rows[1], 1, [][2]int{{0, 0}, {1, 1}}, [][2]int{{0, 0}, {1, 1}})
+	assertGraphRow(t, graph.Rows[0], 0, nil, [][2]int{{0, 0}, {0, 1}})
+	assertGraphRow(t, graph.Rows[1], 1, [][2]int{{0, 0}, {1, 1}}, [][2]int{{0, 0}, {1, 1}})
 	// b 的第一个 parent a 已有 lane，仍沿用节点所在 lane 写入列 0；
 	// 列 1 原本就持有 a，继续直连，两列在 a 那一行一起收拢。
-	assertRow(t, graph.Rows[2], 0, [][2]int{{0, 0}, {1, 1}}, [][2]int{{0, 0}, {1, 1}})
+	assertGraphRow(t, graph.Rows[2], 0, [][2]int{{0, 0}, {1, 1}}, [][2]int{{0, 0}, {1, 1}})
 	// a 同时出现在两条 lane，取最左列作为节点所在 lane，两条 lane 一起收拢。
-	assertRow(t, graph.Rows[3], 0, [][2]int{{0, 0}, {1, 0}}, nil)
+	assertGraphRow(t, graph.Rows[3], 0, [][2]int{{0, 0}, {1, 0}}, nil)
 	if graph.LaneCount != 2 {
 		t.Errorf("LaneCount = %d, want 2", graph.LaneCount)
 	}
@@ -116,7 +116,7 @@ func TestComputeGraphRootBottom(t *testing.T) {
 	if len(graph.Rows) != 1 {
 		t.Fatalf("len(Rows) = %d, want 1", len(graph.Rows))
 	}
-	assertRow(t, graph.Rows[0], 0, nil, nil)
+	assertGraphRow(t, graph.Rows[0], 0, nil, nil)
 }
 
 func filterFixture() []Commit {

@@ -15,12 +15,6 @@ import (
 // splitDiffThemeName 是内嵌主题在 git-split-diffs 中的名字。
 const splitDiffThemeName = "lanegraph"
 
-// hunk 标题中旧/新范围的强调色，与主题里删除行、新增行的前景色一致。
-const (
-	splitDiffDeletedFg  = "\x1b[38;2;204;102;102m"
-	splitDiffInsertedFg = "\x1b[38;2;102;204;102m"
-)
-
 // splitDiffHunkHeader 匹配 git-split-diffs 的 hunk 标题首行：
 // 样式包裹的 @@ -old +new @@ context；分组依次是样式前缀、旧范围、新范围、上下文。
 var splitDiffHunkHeader = regexp.MustCompile(`^((?:\x1b\[2m)?\x1b\[[0-9;]*m)@@ (-[^ ]+) (\+[^ ]+)(?: @@)?(.*)\x1b\[39m(?:\x1b\[22m)?$`)
@@ -174,11 +168,11 @@ func rewriteSplitDiffOutput(output string) string {
 func rewriteSplitDiffHunkHeader(match []string) string {
 	var b strings.Builder
 	b.WriteString(match[1])
-	b.WriteString(splitDiffDeletedFg)
+	b.WriteString(diffDeletedFg)
 	b.WriteString(match[2])
 	b.WriteString(match[1])
 	b.WriteString(" ")
-	b.WriteString(splitDiffInsertedFg)
+	b.WriteString(diffInsertedFg)
 	b.WriteString(match[3])
 	b.WriteString(match[1])
 	b.WriteString(match[4])
