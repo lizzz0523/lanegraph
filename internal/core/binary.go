@@ -100,14 +100,14 @@ func binaryDiffSummary(ctx context.Context, repo string, change FileChange, old,
 	}
 
 	var b strings.Builder
-	b.WriteString("\x1b[1mBinary file\x1b[22m\n")
+	b.WriteString(ansiBold + "Binary file" + ansiNormal + "\n")
 	if line := joinBinarySides(oldSizeLabel, newSizeLabel, hasOldSize, hasNewSize); line != "" {
-		b.WriteString("\x1b[2msize: \x1b[22m")
+		b.WriteString(ansiDim + "size: " + ansiNormal)
 		b.WriteString(line)
 		b.WriteByte('\n')
 	}
 	if line := joinBinarySides(oldImageLabel, newImageLabel, hasOldImage, hasNewImage); line != "" {
-		b.WriteString("\x1b[2mimage: \x1b[22m")
+		b.WriteString(ansiDim + "image: " + ansiNormal)
 		b.WriteString(line)
 		b.WriteByte('\n')
 	}
@@ -118,11 +118,11 @@ func binaryDiffSummary(ctx context.Context, repo string, change FileChange, old,
 func joinBinarySides(old, new string, hasOld, hasNew bool) string {
 	switch {
 	case hasOld && hasNew:
-		return diffDeletedFg + old + "\x1b[39m" + " → " + diffInsertedFg + new + "\x1b[39m"
+		return diffDeletedFg + old + ansiDefaultFg + " → " + diffInsertedFg + new + ansiDefaultFg
 	case hasNew:
-		return diffInsertedFg + new + "\x1b[39m"
+		return diffInsertedFg + new + ansiDefaultFg
 	case hasOld:
-		return diffDeletedFg + old + "\x1b[39m"
+		return diffDeletedFg + old + ansiDefaultFg
 	default:
 		return ""
 	}

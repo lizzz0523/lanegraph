@@ -176,6 +176,6 @@ func rewriteSplitDiffHunkHeader(match []string) string {
 	b.WriteString(match[3])
 	b.WriteString(match[1])
 	b.WriteString(match[4])
-	b.WriteString("\x1b[39m")
+	b.WriteString(ansiDefaultFg)
 	return b.String()
 }

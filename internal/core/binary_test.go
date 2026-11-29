@@ -127,8 +127,8 @@ func TestGitFileDiffBinary(t *testing.T) {
 	}
 	assertDiffContains(t, diff, "Binary file\n", "size: ", "image: PNG 8x6 → PNG 4x3")
 	for _, want := range []string{
-		"\x1b[1mBinary file\x1b[22m",
-		"\x1b[2msize: \x1b[22m",
+		ansiBold + "Binary file" + ansiNormal,
+		ansiDim + "size: " + ansiNormal,
 		diffDeletedFg,
 		diffInsertedFg,
 	} {

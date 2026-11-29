@@ -1484,10 +1484,17 @@ const (
 	ColorizerDelta                          // git-delta
 )
 
-// diff 中旧/新侧的强调色，与主题里删除行、新增行的前景色一致。
+// diff 展示使用的 ANSI 序列；旧/新色与主题里删除行、新增行的前景色一致。
 const (
+	// diff 旧/新侧语义色
 	diffDeletedFg  = "\x1b[38;2;204;102;102m"
 	diffInsertedFg = "\x1b[38;2;102;204;102m"
+
+	// 通用 ANSI 属性
+	ansiBold      = "\x1b[1m"
+	ansiDim       = "\x1b[2m"
+	ansiNormal    = "\x1b[22m" // 关闭 bold/dim
+	ansiDefaultFg = "\x1b[39m"
 )
 
 // detectDiffColorizers 按优先级探测 PATH 中可用的 diff 着色器。
