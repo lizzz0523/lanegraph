@@ -1128,8 +1128,9 @@ func (t *TUI) setupTasks() {
 		Run: func(ctx context.Context, req historyRequest) ([]core.Commit, error) {
 			return t.FileHistory(ctx, req.path)
 		},
-		Post:     post,
-		OnResult: t.showHistory,
+		Post:      post,
+		OnRunning: t.showHistoryRunning,
+		OnResult:  t.showHistory,
 	})
 
 	t.tasks.fileHistoryDiff = async.New(async.Config[string, historyDiffRequest]{
@@ -1139,8 +1140,9 @@ func (t *TUI) setupTasks() {
 		Run: func(ctx context.Context, req historyDiffRequest) (string, error) {
 			return renderDiff(t.Diff(ctx, req.commit, nil, req.change, req.options))
 		},
-		Post:     post,
-		OnResult: t.showHistoryDiff,
+		Post:      post,
+		OnRunning: t.showHistoryDiffRunning,
+		OnResult:  t.showHistoryDiff,
 	})
 
 	t.tasks.checkout = async.New(async.Config[string, checkoutRequest]{
@@ -2490,6 +2492,8 @@ func (t *TUI) closeHistory() {
 	t.historyVisible = false
 	t.tasks.fileHistory.Cancel()
 	t.tasks.fileHistoryDiff.Cancel()
+	t.statusCancel("history")
+	t.statusCancel("history-diff")
 	t.historyPopup = nil
 	t.historyView = nil
 	t.closePopup("history")
@@ -3340,23 +3344,35 @@ func (t *TUI) requestHistory(path string) {
 	t.tasks.fileHistory.Execute(historyRequest{path: path})
 }
 
+// showHistoryRunning 保留弹窗内容，只通过 statusBar 提示加载。
+func (t *TUI) showHistoryRunning(req historyRequest) {
+	t.statusStart("history", "loading file history "+req.path)
+}
+
 // showHistory 用文件历史填充弹窗左侧列表，默认选中第一条并请求 diff。
-func (t *TUI) showHistory(_ historyRequest, commits []core.Commit, err error) {
+func (t *TUI) showHistory(req historyRequest, commits []core.Commit, err error) {
 	if !t.historyVisible || t.historyPopup == nil || t.historyView == nil {
+		t.statusCancel("history")
 		return
 	}
 	t.historyPopup.setCommits(commits)
 
+	message := "history: " + req.path
 	switch {
 	case err != nil:
 		t.tasks.fileHistoryDiff.Cancel()
+		t.statusCancel("history-diff")
 		t.historyView.SetError(err.Error())
+		message = "history failed: " + req.path
 	case len(commits) == 0:
 		t.tasks.fileHistoryDiff.Cancel()
+		t.statusCancel("history-diff")
 		t.historyView.SetCommits(nil)
+		message = "no history: " + req.path
 	default:
 		t.historyView.SetCommits(commits)
 	}
+	t.statusDone("history", message)
 }
 
 /** HISTORY DIFF */
@@ -3377,17 +3393,28 @@ func (t *TUI) requestHistoryDiff(commit core.Commit) {
 	})
 }
 
+// showHistoryDiffRunning 保留旧 diff，只通过 statusBar 提示加载。
+func (t *TUI) showHistoryDiffRunning(req historyDiffRequest) {
+	t.statusStart("history-diff", "loading history diff "+req.change.Path)
+}
+
 func (t *TUI) showHistoryDiff(req historyDiffRequest, text string, err error) {
 	if !t.historyVisible || t.historyView == nil {
+		t.statusCancel("history-diff")
 		return
 	}
+
+	message := "history diff: " + req.change.Path
 	switch {
 	case err != nil:
 		text = colorDanger.markup("error") + " " + tview.Escape(err.Error())
+		message = "history diff failed: " + req.change.Path
 	case text == "":
 		text = colorMuted.markup("(no diff)")
+		message = "no diff: " + req.change.Path
 	}
 	t.historyView.SetDiff(req.change.Path, text)
+	t.statusDone("history-diff", message)
 }
 
 // syncHistoryDiffWidth 在弹窗内宽变化时按新宽度重新请求 diff。
