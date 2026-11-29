@@ -709,6 +709,9 @@ func (v *diffView) Draw(screen tcell.Screen) {
 }
 
 // MouseHandler 跟踪悬停行；只有行号变化时消费事件，让 tview 重绘一次。
+// 纵向滚轮自己移动位置：整屏绘制被节流到一帧一次（见 tuiScreen），
+// 快速滚动时同一帧会连续处理多个滚轮事件，而 TextView 的行索引要到 Draw 才解析，
+// 它的滚轮处理会把索引落后误判成已到末尾并打开 trackEnd，下一帧直接跳到文件末尾。
 func (v *diffView) MouseHandler() func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(p tview.Primitive)) (consumed bool, capture tview.Primitive) {
 	next := v.TextView.MouseHandler()
 	return func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(p tview.Primitive)) (consumed bool, capture tview.Primitive) {
@@ -717,7 +720,19 @@ func (v *diffView) MouseHandler() func(action tview.MouseAction, event *tcell.Ev
 			if v.hoverEnabled && v.hoverAt(event.Position()) {
 				return true, nil
 			}
-		case tview.MouseScrollUp, tview.MouseScrollDown, tview.MouseScrollLeft, tview.MouseScrollRight:
+		case tview.MouseScrollUp, tview.MouseScrollDown:
+			v.hover = -1
+			if v.InRect(event.Position()) {
+				row, column := v.GetScrollOffset()
+				if action == tview.MouseScrollUp {
+					row--
+				} else {
+					row++
+				}
+				v.ScrollTo(row, column)
+				return true, nil
+			}
+		case tview.MouseScrollLeft, tview.MouseScrollRight:
 			v.hover = -1
 		}
 		return next(action, event, setFocus)
