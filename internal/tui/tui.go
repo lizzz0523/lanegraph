@@ -623,8 +623,6 @@ func (t *TUI) setupUI() tview.Primitive {
 		return fileDiff.GetInnerRect()
 	})
 
-	t.focusOnScroll(fileDiff)
-
 	commitDetail := tview.NewFlex().
 		AddItem(fileList, 40, 1, false).
 		AddItem(fileDiff, 0, 1, false)
@@ -726,8 +724,6 @@ func (t *TUI) setupUI() tview.Primitive {
 		t.syncDiffViewWidth(changeDiff)
 		return changeDiff.GetInnerRect()
 	})
-
-	t.focusOnScroll(changeDiff)
 
 	commitSubject := tview.NewTextArea()
 
@@ -2473,8 +2469,6 @@ func (t *TUI) openHistory(node *tview.TreeNode) {
 		t.changeDiffContext,
 		t.toggleFullContext,
 	)
-	t.focusOnScroll(view.list)
-	t.focusOnScroll(view.diff)
 
 	t.historyPopup = &historyPopup{change: change}
 	t.historyView = view

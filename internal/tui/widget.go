@@ -401,10 +401,14 @@ func (v *listView) MouseHandler() func(action tview.MouseAction, event *tcell.Ev
 		}
 		switch action {
 		case tview.MouseLeftDown:
-			setFocus(v)
+			if !v.HasFocus() {
+				setFocus(v)
+			}
 			consumed = true
 		case tview.MouseLeftClick:
-			setFocus(v)
+			if !v.HasFocus() {
+				setFocus(v)
+			}
 			x, y, width, height := v.GetInnerRect()
 			mx, my := event.Position()
 			if mx >= x && mx < x+width && my >= y && my < y+height {
@@ -421,13 +425,17 @@ func (v *listView) MouseHandler() func(action tview.MouseAction, event *tcell.Ev
 			}
 			consumed = true
 		case tview.MouseScrollUp:
-			setFocus(v)
+			if !v.HasFocus() {
+				setFocus(v)
+			}
 			v.hover = -1
 			v.offset--
 			v.clampOffset()
 			consumed = true
 		case tview.MouseScrollDown:
-			setFocus(v)
+			if !v.HasFocus() {
+				setFocus(v)
+			}
 			v.hover = -1
 			v.offset++
 			v.clampOffset()
@@ -723,6 +731,11 @@ func (v *diffView) MouseHandler() func(action tview.MouseAction, event *tcell.Ev
 		case tview.MouseScrollUp, tview.MouseScrollDown:
 			v.hover = -1
 			if v.InRect(event.Position()) {
+				// 滚轮在这里被提前消费，Box 的 mouseCapture 不会执行，
+				// 所以 focusOnScroll 对 diffView 无效，焦点只能自己补。
+				if !v.HasFocus() {
+					setFocus(v)
+				}
 				row, column := v.GetScrollOffset()
 				if action == tview.MouseScrollUp {
 					row--
