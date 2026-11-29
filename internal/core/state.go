@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
 )
 
 // State 是 TUI 和后续 GUI 共用的数据与会话状态。
@@ -41,11 +42,18 @@ type State struct {
 	SideBySide bool
 	// Colorizers 是启动时探测到的可用 diff 着色器，按优先顺序排列。
 	Colorizers []DiffColorizer
+
+	// Debug 表示启动时是否通过 --debug / -D 开启了调试模式。
+	Debug bool
+	// DebugLog 记录最近的调试信息；仅在 Debug 为 true 时追加。
+	DebugLog []DebugLogEntry
 }
 
-func NewState(ctx context.Context, repo string) (State, error) {
-	repo = GitRoot(ctx, repo)
-	s := State{Repo: repo, IgnoreWhitespace: true, Colorizers: detectDiffColorizers()}
+func NewState(ctx context.Context, args Args) (State, error) {
+	s := State{IgnoreWhitespace: true, Colorizers: detectDiffColorizers(), Debug: args.Debug}
+
+	repo := GitRoot(ctx, args.Repo)
+	s.Repo = repo
 
 	refs, err := s.Refs(ctx)
 	if err != nil {
@@ -337,4 +345,26 @@ func (s *State) OpenFile(path string) error {
 	// open 会立即交给 LaunchServices；单独回收进程，避免阻塞事件循环或留下僵尸进程。
 	go cmd.Wait()
 	return nil
+}
+
+/** DEBUG */
+
+// DebugLogEntry 是带时间的一条调试信息。
+type DebugLogEntry struct {
+	Time    time.Time
+	Message string
+}
+
+// debugLogLimit 是 Debug 模式保留的调试信息条数。
+const debugLogLimit = 100
+
+// AppendDebugLog 记录一条调试信息；仅在 Debug 为 true 时保留最近 debugLogLimit 条。
+func (s *State) AppendDebugLog(message string) {
+	if !s.Debug || message == "" {
+		return
+	}
+	s.DebugLog = append(s.DebugLog, DebugLogEntry{Time: time.Now(), Message: message})
+	if len(s.DebugLog) > debugLogLimit {
+		s.DebugLog = s.DebugLog[len(s.DebugLog)-debugLogLimit:]
+	}
 }

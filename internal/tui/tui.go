@@ -62,6 +62,7 @@ type TUI struct {
 	rebaseForm  *rebaseForm     // interactive rebase 弹窗
 	rewordForm  *rewordForm     // 单条 commit reword 弹窗
 	historyView *historyView    // 文件历史弹窗
+	consoleView *consoleView    // Debug 控制台弹窗
 	returnFocus tview.Primitive // 打开弹窗前聚焦的控件，关闭弹窗后恢复
 
 	tabStyle            tcell.Style
@@ -72,8 +73,8 @@ type TUI struct {
 	borderColor         tcell.Color
 	borderFocusColor    tcell.Color
 
-	activeTab         string // 当前显示的主面板 tab
-	infoWidth         int
+	activeTab         string            // 当前显示的主面板 tab
+	infoWidth         int               // 当前 commit 信息渲染使用的面板内宽
 	diffWidth         int               // 当前 diff 渲染使用的面板内宽
 	pendingHead       bool              // pull/checkout 后等待 refs 刷新拿到新 HeadHash 再选中 HEAD 提交
 	pendingRef        string            // checkout 后等待 refs 刷新完成再选中的引用
@@ -82,18 +83,21 @@ type TUI struct {
 	refMarquee        *refMarquee       // 引用列表当前的跑马灯状态；nil 表示没有
 	refHover          *refHover         // 鼠标停稳后待启动的跑马灯；nil 表示没有
 	syncSpinner       syncSpinner       // 分支同步动画状态；未播放时 frame 返回空串
-	rebasePopup       *rebasePopup      // interactive rebase 的业务状态
-	rewordPopup       *rewordPopup      // 单条 commit reword 的业务状态
-	historyPopup      *historyPopup     // 文件历史弹窗的业务状态
 	statusMsg         string            // 最近一次操作结果，进行中项清空后保留
 	statusBusy        map[string]string // statusBar 当前展示的进行中项，key 为槽位
-	helpVisible       bool              // 快捷键帮助弹窗是否正在显示
-	promptVisible     bool              // 确认弹窗是否正在显示
-	rebaseVisible     bool              // interactive rebase 弹窗是否正在显示
-	rewordVisible     bool              // 单条 commit reword 弹窗是否正在显示
-	historyVisible    bool              // 文件历史弹窗是否正在显示
-	commitInfoVisible bool              // commit 详情弹窗是否正在显示
-	quitting          bool              // 退出流程已启动，忽略重复退出
+
+	rebasePopup    *rebasePopup  // interactive rebase 的业务状态
+	rewordPopup    *rewordPopup  // 单条 commit reword 的业务状态
+	historyPopup   *historyPopup // 文件历史弹窗的业务状态
+	helpVisible    bool          // 快捷键帮助弹窗是否正在显示
+	promptVisible  bool          // 确认弹窗是否正在显示
+	rebaseVisible  bool          // interactive rebase 弹窗是否正在显示
+	rewordVisible  bool          // 单条 commit reword 弹窗是否正在显示
+	commitVisible  bool          // commit 详情弹窗是否正在显示
+	historyVisible bool          // 文件历史弹窗是否正在显示
+	consoleVisible bool          // Debug 控制台是否正在显示
+
+	quitting bool // 退出流程已启动，忽略重复退出
 
 	tasks tasks
 }
@@ -192,6 +196,21 @@ func (t *TUI) Run() error {
 			}
 		}
 
+		if t.commitVisible {
+			switch event.Key() {
+			case tcell.KeyEscape:
+				t.closeCommit()
+				return nil
+			case tcell.KeyRune:
+				if event.Rune() == keymap.dialogClose || event.Rune() == keymap.commitDetail {
+					t.closeCommit()
+					return nil
+				}
+			case tcell.KeyTab, tcell.KeyBacktab:
+				return nil
+			}
+		}
+
 		if t.historyVisible {
 			switch event.Key() {
 			case tcell.KeyEscape:
@@ -211,14 +230,14 @@ func (t *TUI) Run() error {
 			}
 		}
 
-		if t.commitInfoVisible {
+		if t.consoleVisible {
 			switch event.Key() {
-			case tcell.KeyEscape:
-				t.closeCommitInfo()
+			case tcell.KeyEscape, tcell.KeyF12:
+				t.closeConsole()
 				return nil
 			case tcell.KeyRune:
-				if event.Rune() == keymap.dialogClose || event.Rune() == keymap.commitInfo {
-					t.closeCommitInfo()
+				if event.Rune() == keymap.dialogClose {
+					t.closeConsole()
 					return nil
 				}
 			case tcell.KeyTab, tcell.KeyBacktab:
@@ -235,6 +254,9 @@ func (t *TUI) Run() error {
 		case event.Key() == tcell.KeyCtrlC || (event.Key() == tcell.KeyRune && event.Rune() == keymap.quit && !typing && !t.popupVisible()):
 			t.quit()
 			return nil
+		case event.Key() == tcell.KeyF12 && t.Debug && !t.popupVisible():
+			t.openConsole()
+			return nil
 		case event.Key() == tcell.KeyEscape && filtering:
 			t.refFilter.SetText("", false)
 			app.SetFocus(t.refList)
@@ -243,10 +265,10 @@ func (t *TUI) Run() error {
 		case event.Key() == tcell.KeyEscape && committing:
 			app.SetFocus(t.changeList)
 			return nil
-		case event.Key() == tcell.KeyTab && !t.promptVisible && !t.commitInfoVisible:
+		case event.Key() == tcell.KeyTab && !t.promptVisible:
 			app.SetFocus(t.nextFocus(1))
 			return nil
-		case event.Key() == tcell.KeyBacktab && !t.promptVisible && !t.commitInfoVisible:
+		case event.Key() == tcell.KeyBacktab && !t.promptVisible:
 			app.SetFocus(t.nextFocus(-1))
 			return nil
 		// p / P / f 全局触发当前分支的 pull / push / fetch；
@@ -509,8 +531,8 @@ func (t *TUI) setupUI() tview.Primitive {
 
 	// 空格弹窗查看完整的 commit 信息。
 	commitInfo.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if event.Key() == tcell.KeyRune && event.Rune() == keymap.commitInfo {
-			t.openCommitInfo()
+		if event.Key() == tcell.KeyRune && event.Rune() == keymap.commitDetail {
+			t.openCommit()
 			return nil
 		}
 		return event
@@ -1301,7 +1323,7 @@ func (t *TUI) closePopup(name string) {
 
 // popupVisible 表示有弹窗正在显示；用于屏蔽底层快捷键和防止弹窗叠加。
 func (t *TUI) popupVisible() bool {
-	return t.promptVisible || t.rebaseVisible || t.rewordVisible || t.historyVisible || t.commitInfoVisible || t.helpVisible
+	return t.helpVisible || t.promptVisible || t.rebaseVisible || t.rewordVisible || t.historyVisible || t.commitVisible || t.consoleVisible
 }
 
 // scrollFocusable 是内嵌 *tview.Box 的控件（TextView / TreeView / List 都满足）。
@@ -1413,6 +1435,9 @@ func (t *TUI) focusChain() []tview.Primitive {
 	}
 	if t.historyVisible {
 		return t.historyView.focusables()
+	}
+	if t.consoleVisible {
+		return t.consoleView.focusables()
 	}
 	chain := []tview.Primitive{t.commitTab, t.changeTab, t.refFilter, t.refList, t.commitList, t.commitInfo, t.fileList, t.fileDiff}
 	if t.activeTab == tabChange {
@@ -2319,9 +2344,9 @@ func (t *TUI) refreshHeadLabel() {
 	t.headLabel.SetText(colorMuted.markup(tview.Escape(path + ":" + t.HeadRef)))
 }
 
-// openCommitInfo 弹窗显示当前 commit 的完整信息；j/k、PgUp/PgDn 可滚动。
-func (t *TUI) openCommitInfo() {
-	if t.root == nil || t.promptVisible || t.historyVisible || t.commitInfoVisible {
+// openCommit 弹窗显示当前 commit 的完整信息；j/k、PgUp/PgDn 可滚动。
+func (t *TUI) openCommit() {
+	if t.root == nil || t.promptVisible || t.historyVisible || t.commitVisible {
 		return
 	}
 	commit := t.CurrentCommit
@@ -2329,29 +2354,29 @@ func (t *TUI) openCommitInfo() {
 		return
 	}
 
-	commitInfo := tview.NewTextView().
+	view := tview.NewTextView().
 		SetDynamicColors(true).
 		SetScrollable(true).
 		SetWrap(true).
 		SetText(renderCommitFull(commit))
 
-	commitInfo.SetTitle(" commit ").
+	view.SetTitle(" commit ").
 		SetTitleAlign(tview.AlignLeft).
 		SetBorder(true).
 		SetBorderPadding(0, 0, 1, 1).
-		SetFocusFunc(func() { t.setFocusBorder(commitInfo.Box, true) }).
-		SetBlurFunc(func() { t.setFocusBorder(commitInfo.Box, false) })
+		SetFocusFunc(func() { t.setFocusBorder(view.Box, true) }).
+		SetBlurFunc(func() { t.setFocusBorder(view.Box, false) })
 
 	// TextView 会用自己的背景色重刷内容区，边框也要单独设底色。
-	commitInfo.SetBackgroundColor(colorPopup.cell)
-	commitInfo.SetBorderStyle(tcell.StyleDefault.
+	view.SetBackgroundColor(colorPopup.cell)
+	view.SetBorderStyle(tcell.StyleDefault.
 		Foreground(t.borderFocusColor).
 		Background(colorPopup.cell))
 
 	// 弹窗铺满 mainPage 所在区域，左右各留 42 列、上下各留 15 行。
 	inner := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(nil, 15, 0, false).
-		AddItem(commitInfo, 0, 1, true).
+		AddItem(view, 0, 1, true).
 		AddItem(nil, 15, 0, false)
 
 	popup := tview.NewFlex().
@@ -2359,17 +2384,17 @@ func (t *TUI) openCommitInfo() {
 		AddItem(inner, 0, 1, true).
 		AddItem(nil, 42, 0, false)
 
-	t.commitInfoVisible = true
-	t.openPopup("commit-info", popup, commitInfo)
+	t.commitVisible = true
+	t.openPopup("commit", popup, view)
 }
 
-// closeCommitInfo 关闭 commit 详情弹窗。
-func (t *TUI) closeCommitInfo() {
-	if !t.commitInfoVisible {
+// closeCommit 关闭 commit 详情弹窗。
+func (t *TUI) closeCommit() {
+	if !t.commitVisible {
 		return
 	}
-	t.commitInfoVisible = false
-	t.closePopup("commit-info")
+	t.commitVisible = false
+	t.closePopup("commit")
 }
 
 // openFile 用系统默认应用打开当前选中的文件；目录、分组和占位节点忽略。
@@ -2683,6 +2708,30 @@ func (t *TUI) closeHelp() {
 	t.closePopup("help")
 }
 
+// openConsole 打开 Debug 控制台，展示最近记录的状态信息。
+func (t *TUI) openConsole() {
+	if !t.Debug || t.root == nil || t.popupVisible() {
+		return
+	}
+
+	view := newConsoleView(t.DebugLog, t.borderFocusColor)
+	t.focusOnScroll(view.text)
+
+	t.consoleView = view
+	t.consoleVisible = true
+	t.openPopup("console", view.view, view.text)
+}
+
+// closeConsole 关闭 Debug 控制台。
+func (t *TUI) closeConsole() {
+	if !t.consoleVisible {
+		return
+	}
+	t.consoleVisible = false
+	t.consoleView = nil
+	t.closePopup("console")
+}
+
 /** REFS */
 
 // reloadRefs 重新读取仓库级 refs（分支、标签和 HEAD）。
@@ -2933,7 +2982,7 @@ func (t *TUI) setCommits(commits []core.Commit) {
 	if len(commits) == 0 {
 		t.CurrentCommit = core.Commit{}
 		t.tasks.files.Cancel()
-		t.statusDone("files", "")
+		t.statusCancel("files")
 		t.commitInfo.SetText("")
 		t.fileList.SetTitle(" commit files ")
 		t.fileList.SetRoot(tview.NewTreeNode(""))
@@ -3026,7 +3075,7 @@ func (t *TUI) requestFiles(commit core.Commit, compare *core.Commit) {
 func (t *TUI) showFilesRunning(_ filesRequest) {
 	// 保留旧 diff 内容，但停掉在途请求，避免旧结果在文件加载期间回写面板。
 	t.tasks.diff.Cancel()
-	t.statusDone("diff", "")
+	t.statusCancel("diff")
 
 	t.statusStart("files", "loading commit files")
 }
@@ -3125,7 +3174,7 @@ func (t *TUI) showLocalRunning(_ localFilesRequest) {
 	// 保留旧 diff 内容，但停掉在途请求并丢弃缓存：
 	// 文件内容可能已经变化，不能再用 scope+path 命中旧结果。
 	t.tasks.localDiff.Reset()
-	t.statusDone("local-diff", "")
+	t.statusCancel("local-diff")
 
 	t.statusStart("local", "loading local changes")
 }
@@ -3960,6 +4009,7 @@ func (t *TUI) statusStart(slot, message string) {
 		t.statusBusy = make(map[string]string)
 	}
 	t.statusBusy[slot] = message
+	t.recordStatus(slot, message)
 	t.renderStatus()
 }
 
@@ -3971,8 +4021,39 @@ func (t *TUI) statusDone(slot, message string) {
 	delete(t.statusBusy, slot)
 	if message != "" {
 		t.statusMsg = message
+		t.recordStatus(slot, message)
+	} else if slot != "" {
+		t.recordStatus(slot, "done")
 	}
 	t.renderStatus()
+}
+
+// statusCancel 清除被取消任务的进行中状态；确实在跑时才记录取消信息。
+func (t *TUI) statusCancel(slot string) {
+	if t.statusBar == nil {
+		return
+	}
+	if _, ok := t.statusBusy[slot]; !ok {
+		return
+	}
+	delete(t.statusBusy, slot)
+	t.recordStatus(slot, "cancelled")
+	t.renderStatus()
+}
+
+// recordStatus 写入 Debug 状态日志，并同步已打开的控制台。
+func (t *TUI) recordStatus(slot, message string) {
+	if message == "" {
+		return
+	}
+	message = tview.Escape(message)
+	if slot != "" {
+		message = colorAccent.markup(tview.Escape("["+slot+"]")) + " " + message
+	}
+	t.AppendDebugLog(message)
+	if t.consoleVisible {
+		t.consoleView.SetMessages(t.DebugLog)
+	}
 }
 
 func (t *TUI) renderStatus() {

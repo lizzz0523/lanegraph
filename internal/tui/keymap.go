@@ -32,7 +32,7 @@ var keymap = struct {
 	commitTag               rune
 	commitParent            rune
 	commitChild             rune
-	commitInfo              rune
+	commitDetail            rune
 
 	fileOpen    rune
 	fileHistory rune
@@ -83,7 +83,7 @@ var keymap = struct {
 	commitTag:               't',
 	commitParent:            'n',
 	commitChild:             'N',
-	commitInfo:              ' ',
+	commitDetail:            ' ',
 
 	fileOpen:    'o',
 	fileHistory: 'h',
@@ -168,7 +168,7 @@ var keyBindings = []struct {
 		{keyLabel(keymap.rebaseMoveUp) + " / " + keyLabel(keymap.rebaseMoveDown), "Move selected commit up or down"},
 	}},
 	{"Commit Detail", []keyBinding{
-		{keyLabel(keymap.commitInfo), "Show or close full commit detail"},
+		{keyLabel(keymap.commitDetail), "Show or close full commit detail"},
 	}},
 	{"Commit Files", []keyBinding{
 		{keyLabel(keymap.fileOpen), "Open file in default app"},

@@ -1334,3 +1334,64 @@ func (v *historyView) SetDiff(path, text string) {
 func (v *historyView) focusables() []tview.Primitive {
 	return []tview.Primitive{v.list, v.diff}
 }
+
+// consoleView 是 Debug 模式下按 F12 打开的状态信息控制台。
+type consoleView struct {
+	view *tview.Flex
+	text *tview.TextView
+}
+
+func newConsoleView(entries []core.DebugLogEntry, focusColor tcell.Color) *consoleView {
+	v := &consoleView{}
+
+	text := tview.NewTextView().
+		SetDynamicColors(true).
+		SetScrollable(true).
+		SetWrap(true)
+
+	text.SetTitle(" console ").
+		SetTitleAlign(tview.AlignLeft).
+		SetBorder(true).
+		SetBorderPadding(0, 0, 1, 1)
+
+	// TextView 会用自己的背景色重刷内容区，边框也要单独设底色。
+	text.SetBackgroundColor(colorPopup.cell)
+	text.SetBorderStyle(tcell.StyleDefault.
+		Foreground(focusColor).
+		Background(colorPopup.cell))
+
+	// 弹窗宽高和留白与文件历史弹窗一致。
+	inner := tview.NewFlex().SetDirection(tview.FlexRow).
+		AddItem(nil, 3, 0, false).
+		AddItem(text, 0, 1, true).
+		AddItem(nil, 3, 0, false)
+
+	v.view = tview.NewFlex().
+		AddItem(nil, 18, 0, false).
+		AddItem(inner, 0, 1, true).
+		AddItem(nil, 18, 0, false)
+	v.text = text
+	v.SetMessages(entries)
+
+	return v
+}
+
+// SetMessages 刷新控制台内容并滚动到最新一条。
+func (v *consoleView) SetMessages(entries []core.DebugLogEntry) {
+	if len(entries) == 0 {
+		v.text.SetText(colorMuted.markup("(no messages)"))
+		return
+	}
+
+	lines := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		lines = append(lines, colorMuted.markup(entry.Time.Format("15:04:05"))+" "+entry.Message)
+	}
+	v.text.SetText(strings.Join(lines, "\n"))
+	v.text.ScrollToEnd()
+}
+
+// focusables 返回 Tab 循环的焦点顺序。
+func (v *consoleView) focusables() []tview.Primitive {
+	return []tview.Primitive{v.text}
+}

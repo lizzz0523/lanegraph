@@ -10,20 +10,17 @@ import (
 )
 
 func main() {
-	repo, err := os.Getwd()
-	if err != nil {
-		log.Fatal(err)
-	}
-	if len(os.Args) > 1 {
-		repo = os.Args[1]
-	}
-
-	st, err := core.NewState(context.Background(), repo)
+	a, err := core.ParseArgs(os.Args[1:])
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	if err := tui.New(&st).Run(); err != nil {
+	s, err := core.NewState(context.Background(), a)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	if err := tui.New(&s).Run(); err != nil {
 		log.Fatal(err)
 	}
 }
