@@ -2,12 +2,15 @@ BINARY := lanegraph
 GO ?= go
 STATICCHECK ?= staticcheck
 
-.PHONY: all build install run test test-short cover fmt fmt-check vet staticcheck lint check update-golden clean
+.PHONY: all build release install run test test-short cover fmt fmt-check vet staticcheck lint check update-golden clean
 
 all: build
 
 build:
 	$(GO) build -o $(BINARY) .
+
+release:
+	$(GO) build -trimpath -ldflags "-s -w" -o $(BINARY) .
 
 install:
 	$(GO) install .
