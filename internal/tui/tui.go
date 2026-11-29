@@ -1262,6 +1262,48 @@ func (t *TUI) setupAnim() {
 	t.syncSpinner.init(t)
 }
 
+// openPopup 记录打开前的焦点，并把弹窗页面覆盖到主界面上。
+// page 是添加到 Pages 的容器，focus 是实际接收键盘的控件；两者相同时传同一个值。
+// 弹窗下面先垫一层透明挡板：鼠标事件先交给弹窗，弹窗内部没消费的事件由挡板吞掉，
+// 不会再落到主界面；否则 MouseLeftUp / MouseLeftClick 会穿透到下面的列表。
+func (t *TUI) openPopup(name string, page, focus tview.Primitive) {
+	if t.returnFocus == nil {
+		t.returnFocus = t.app.GetFocus()
+	}
+
+	// 空 Flex 不清背景，挡板对绘制完全透明；Box 会铺满自己的背景色，不能用。
+	blocker := tview.NewFlex()
+	blocker.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
+		return tview.MouseConsumed, nil
+	})
+
+	t.root.AddPage(name+"-blocker", blocker, true, true)
+	t.root.AddPage(name, page, true, true)
+	t.app.SetFocus(focus)
+}
+
+// closePopup 关闭弹窗页面，并把焦点还给打开前的控件。
+// 打开时焦点为空时，回到当前 tab 的列表。
+func (t *TUI) closePopup(name string) {
+	t.root.RemovePage(name)
+	t.root.RemovePage(name + "-blocker")
+	if t.returnFocus != nil {
+		t.app.SetFocus(t.returnFocus)
+		t.returnFocus = nil
+		return
+	}
+	if t.activeTab == tabChange {
+		t.app.SetFocus(t.changeList)
+	} else {
+		t.app.SetFocus(t.commitList)
+	}
+}
+
+// popupVisible 表示有弹窗正在显示；用于屏蔽底层快捷键和防止弹窗叠加。
+func (t *TUI) popupVisible() bool {
+	return t.promptVisible || t.rebaseVisible || t.rewordVisible || t.historyVisible || t.commitInfoVisible || t.helpVisible
+}
+
 // scrollFocusable 是内嵌 *tview.Box 的控件（TextView / TreeView / List 都满足）。
 type scrollFocusable interface {
 	tview.Primitive
@@ -1314,9 +1356,13 @@ func (t *TUI) focusOnScrollTree(p scrollFocusable, onClick func()) {
 	})
 }
 
-// popupVisible 表示有弹窗正在显示；用于屏蔽底层快捷键和防止弹窗叠加。
-func (t *TUI) popupVisible() bool {
-	return t.promptVisible || t.rebaseVisible || t.rewordVisible || t.historyVisible || t.commitInfoVisible || t.helpVisible
+// setFocusBorder 按焦点状态切换边框和标题颜色。
+func (t *TUI) setFocusBorder(box *tview.Box, focused bool) {
+	color := t.borderColor
+	if focused {
+		color = t.borderFocusColor
+	}
+	box.SetBorderColor(color).SetTitleColor(color)
 }
 
 /** EVENT */
@@ -1377,52 +1423,6 @@ func (t *TUI) focusChain() []tview.Primitive {
 		chain = append(chain, t.continueButton, t.abortButton)
 	}
 	return chain
-}
-
-// setFocusBorder 按焦点状态切换边框和标题颜色。
-func (t *TUI) setFocusBorder(box *tview.Box, focused bool) {
-	color := t.borderColor
-	if focused {
-		color = t.borderFocusColor
-	}
-	box.SetBorderColor(color).SetTitleColor(color)
-}
-
-// openPopup 记录打开前的焦点，并把弹窗页面覆盖到主界面上。
-// page 是添加到 Pages 的容器，focus 是实际接收键盘的控件；两者相同时传同一个值。
-// 弹窗下面先垫一层透明挡板：鼠标事件先交给弹窗，弹窗内部没消费的事件由挡板吞掉，
-// 不会再落到主界面；否则 MouseLeftUp / MouseLeftClick 会穿透到下面的列表。
-func (t *TUI) openPopup(name string, page, focus tview.Primitive) {
-	if t.returnFocus == nil {
-		t.returnFocus = t.app.GetFocus()
-	}
-
-	// 空 Flex 不清背景，挡板对绘制完全透明；Box 会铺满自己的背景色，不能用。
-	blocker := tview.NewFlex()
-	blocker.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
-		return tview.MouseConsumed, nil
-	})
-
-	t.root.AddPage(name+"-blocker", blocker, true, true)
-	t.root.AddPage(name, page, true, true)
-	t.app.SetFocus(focus)
-}
-
-// closePopup 关闭弹窗页面，并把焦点还给打开前的控件。
-// 打开时焦点为空时，回到当前 tab 的列表。
-func (t *TUI) closePopup(name string) {
-	t.root.RemovePage(name)
-	t.root.RemovePage(name + "-blocker")
-	if t.returnFocus != nil {
-		t.app.SetFocus(t.returnFocus)
-		t.returnFocus = nil
-		return
-	}
-	if t.activeTab == tabChange {
-		t.app.SetFocus(t.changeList)
-	} else {
-		t.app.SetFocus(t.commitList)
-	}
 }
 
 func (t *TUI) switchTab(tag string) {
@@ -1508,23 +1508,6 @@ func (t *TUI) refreshRefs(selected string) {
 	}
 }
 
-// refreshHeadLabel 把提交栏左侧的标识更新为 仓库路径:HEAD；
-// 路径在 home 目录下时用 ~ 前缀缩短。
-func (t *TUI) refreshHeadLabel() {
-	if t.headLabel == nil {
-		return
-	}
-	path := t.Repo
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		if path == home {
-			path = "~"
-		} else if strings.HasPrefix(path, home+string(filepath.Separator)) {
-			path = "~" + path[len(home):]
-		}
-	}
-	t.headLabel.SetText(colorMuted.markup(tview.Escape(path + ":" + t.HeadRef)))
-}
-
 // toggleRefFolder 切换引用树目录的展开状态，并记住用户的选择以便重建引用树时恢复。
 func (t *TUI) toggleRefFolder(node *tview.TreeNode) {
 	folder, ok := node.GetReference().(folder)
@@ -1566,6 +1549,171 @@ func (t *TUI) toggleRefSelection(node *tview.TreeNode, mode core.RefSelectMode) 
 	// 重建引用树画出圆点，并把过滤立即应用到已有提交列表。
 	t.refreshRefs(branch.Name)
 	t.setCommits(t.filteredCommits())
+}
+
+// syncBranch 拉取当前分支、推送当前分支或拉取远端引用；写操作同一时间只允许一个。
+func (t *TUI) syncBranch(op syncOp) {
+	if t.tasks.sync == nil || t.tasks.busy() {
+		return
+	}
+	t.executeSync(op, false)
+}
+
+// checkoutRef 对选中的分支或标签执行 checkout：
+// 本地分支直接切换；远端分支切换到同名本地分支，不存在时创建跟踪分支；标签进入 detached HEAD。
+func (t *TUI) checkoutRef(node *tview.TreeNode) {
+	if t.tasks.checkout == nil || t.tasks.busy() {
+		return
+	}
+	t.executeCheckout(node)
+}
+
+// createRefFromCommit 从选中的 commit 创建引用。
+func (t *TUI) createRefFromCommit(op createOp) {
+	row := t.commitList.CurrentItem()
+	if row < 0 || row >= len(t.Commits) {
+		return
+	}
+	commit := t.Commits[row]
+	t.createRef(op, &commit)
+}
+
+// createRef 弹出输入框，创建分支或标签。
+// commit 为 nil 时从 HEAD 创建，否则从该 commit 创建。
+func (t *TUI) createRef(op createOp, commit *core.Commit) {
+	if t.tasks.create == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
+		return
+	}
+
+	label := "Branch name "
+	action := "Create and checkout a new branch"
+	if op == opCreateTag {
+		label = "Tag name "
+		action = "Create a new tag"
+	}
+
+	message := action + " from HEAD"
+	if commit != nil {
+		message = action + " from " + commit.ShortHash()
+		if commit.Subject != "" {
+			message += "\n\n" + commit.Subject
+		}
+	}
+
+	const page = "create-ref"
+
+	prompt := newModalForm(80).
+		SetText(message).
+		SetLabel(label).
+		SetButtons([]string{"Cancel", "Create"})
+
+	prompt.SetDoneFunc(func(buttonIndex int, _ string) {
+		name := ""
+		if buttonIndex == 1 {
+			name = strings.TrimSpace(prompt.GetInputText())
+			if name == "" {
+				return
+			}
+		}
+
+		t.promptVisible = false
+		t.closePopup(page)
+
+		if buttonIndex == 1 {
+			t.executeCreate(op, name, commit)
+		}
+	})
+
+	t.promptVisible = true
+	t.openPopup(page, prompt, prompt)
+}
+
+// deleteRef 先弹窗确认，再删除选中的本地分支、远端分支或标签。
+func (t *TUI) deleteRef(node *tview.TreeNode) {
+	if t.tasks.delete == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
+		return
+	}
+
+	var req deleteRequest
+	switch ref := node.GetReference().(type) {
+	case core.Branch:
+		req.branch = ref
+	case core.Tag:
+		req.tag = ref
+	default:
+		return
+	}
+
+	buttons := []string{"Cancel", "Delete"}
+	var message string
+	switch {
+	case req.tag.Name != "":
+		message = fmt.Sprintf("Delete tag %s?\n\n%s", tview.Escape(req.tag.Name),
+			colorDanger.markup("This cannot be undone."))
+	case req.branch.Remote:
+		message = fmt.Sprintf("Delete remote branch %s on %s?\n\n%s",
+			tview.Escape(req.branch.LocalName()), tview.Escape(req.branch.RemoteName),
+			colorDanger.markup("This cannot be undone."))
+	default:
+		buttons = []string{"Cancel", "Delete", "Force"}
+		message = fmt.Sprintf("Delete branch %s?\n\n%s\n\n", tview.Escape(req.branch.Name),
+			colorDanger.markup("This cannot be undone."))
+		message += colorMuted.markup("Force") + " deletes the branch even if it has unmerged commits"
+	}
+
+	const page = "delete-ref"
+
+	prompt := tview.NewModal().
+		SetText(message).
+		AddButtons(buttons).
+		SetDoneFunc(func(buttonIndex int, _ string) {
+			t.promptVisible = false
+			t.closePopup(page)
+			switch buttonIndex {
+			case 1:
+				t.executeDelete(req)
+			case 2:
+				req.force = true
+				t.executeDelete(req)
+			}
+		})
+
+	t.setupPrompt(page, prompt)
+}
+
+// hoverRef 按鼠标位置更新引用列表的跑马灯：同一行内移动不重启，换行或离开引用树时停止；
+// 新行要停留 refHoverDelay 后才开始滚动，避免鼠标扫过时每行都触发。
+func (t *TUI) hoverRef(x, y int) {
+	node, _ := t.refNodeAt(x, y)
+
+	if m := t.refMarquee; m != nil {
+		if m.x == x && m.y == y {
+			return
+		}
+		if m.node == node {
+			m.x, m.y = x, y
+			return
+		}
+	}
+
+	// 同一行内移动时保留倒计时，从进入这一行开始计算停留时间。
+	if h := t.refHover; h != nil && node != nil && h.node == node {
+		h.x, h.y = x, y
+		return
+	}
+	t.cancelRefHover()
+
+	// 鼠标移动不会让 tview 自动重绘，停止后要主动刷一次才能恢复未滚动的文本。
+	stopped := t.refMarquee != nil
+	t.stopRefMarquee()
+	if stopped {
+		t.app.ForceDraw()
+	}
+
+	if node == nil || t.popupVisible() {
+		return
+	}
+	t.scheduleRefHover(node, x, y)
 }
 
 // refreshCommit 刷新选中 commit 的信息，并异步请求文件列表。
@@ -1768,6 +1916,16 @@ func (t *TUI) rebaseCommitInteractive() {
 	t.openPopup("interactive-rebase", rebase.view, rebase.list)
 }
 
+// cycleRebaseAction 切换当前选中 commit 的 rebase 动作并刷新列表。
+func (t *TUI) cycleRebaseAction(delta int) {
+	if !t.rebaseVisible {
+		return
+	}
+	t.rebasePopup.cycleAction(t.rebaseForm.list.CurrentItem(), delta)
+	t.rebaseForm.SetActions(t.rebasePopup.actions)
+	t.rebaseForm.ResetHint()
+}
+
 // moveRebaseCommit 把当前选中的 commit 上移或下移，并让选中项跟随它。
 func (t *TUI) moveRebaseCommit(delta int) {
 	if !t.rebaseVisible {
@@ -1781,16 +1939,6 @@ func (t *TUI) moveRebaseCommit(delta int) {
 	lines := renderRebaseGraph(t.rebasePopup.commits)
 	t.rebaseForm.SetCommits(lines, t.rebasePopup.actions)
 	t.rebaseForm.list.SetCurrentItem(target)
-	t.rebaseForm.ResetHint()
-}
-
-// cycleRebaseAction 切换当前选中 commit 的 rebase 动作并刷新列表。
-func (t *TUI) cycleRebaseAction(delta int) {
-	if !t.rebaseVisible {
-		return
-	}
-	t.rebasePopup.cycleAction(t.rebaseForm.list.CurrentItem(), delta)
-	t.rebaseForm.SetActions(t.rebasePopup.actions)
 	t.rebaseForm.ResetHint()
 }
 
@@ -2154,6 +2302,23 @@ func (t *TUI) commitChanges() {
 	t.executeCommit(subject, description, t.amendCheck.IsChecked())
 }
 
+// refreshHeadLabel 把提交栏左侧的标识更新为 仓库路径:HEAD；
+// 路径在 home 目录下时用 ~ 前缀缩短。
+func (t *TUI) refreshHeadLabel() {
+	if t.headLabel == nil {
+		return
+	}
+	path := t.Repo
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if path == home {
+			path = "~"
+		} else if strings.HasPrefix(path, home+string(filepath.Separator)) {
+			path = "~" + path[len(home):]
+		}
+	}
+	t.headLabel.SetText(colorMuted.markup(tview.Escape(path + ":" + t.HeadRef)))
+}
+
 // openCommitInfo 弹窗显示当前 commit 的完整信息；j/k、PgUp/PgDn 可滚动。
 func (t *TUI) openCommitInfo() {
 	if t.root == nil || t.promptVisible || t.historyVisible || t.commitInfoVisible {
@@ -2451,200 +2616,6 @@ func (t *TUI) refreshHistoryDiff() {
 	}
 }
 
-// checkoutRef 对选中的分支或标签执行 checkout：
-// 本地分支直接切换；远端分支切换到同名本地分支，不存在时创建跟踪分支；标签进入 detached HEAD。
-func (t *TUI) checkoutRef(node *tview.TreeNode) {
-	if t.tasks.checkout == nil || t.tasks.busy() {
-		return
-	}
-	t.executeCheckout(node)
-}
-
-// syncBranch 拉取当前分支、推送当前分支或拉取远端引用；写操作同一时间只允许一个。
-func (t *TUI) syncBranch(op syncOp) {
-	if t.tasks.sync == nil || t.tasks.busy() {
-		return
-	}
-	t.executeSync(op, false)
-}
-
-// createRefFromCommit 从选中的 commit 创建引用。
-func (t *TUI) createRefFromCommit(op createOp) {
-	row := t.commitList.CurrentItem()
-	if row < 0 || row >= len(t.Commits) {
-		return
-	}
-	commit := t.Commits[row]
-	t.createRef(op, &commit)
-}
-
-// createRef 弹出输入框，创建分支或标签。
-// commit 为 nil 时从 HEAD 创建，否则从该 commit 创建。
-func (t *TUI) createRef(op createOp, commit *core.Commit) {
-	if t.tasks.create == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
-		return
-	}
-
-	label := "Branch name "
-	action := "Create and checkout a new branch"
-	if op == opCreateTag {
-		label = "Tag name "
-		action = "Create a new tag"
-	}
-
-	message := action + " from HEAD"
-	if commit != nil {
-		message = action + " from " + commit.ShortHash()
-		if commit.Subject != "" {
-			message += "\n\n" + commit.Subject
-		}
-	}
-
-	const page = "create-ref"
-
-	prompt := newModalForm(80).
-		SetText(message).
-		SetLabel(label).
-		SetButtons([]string{"Cancel", "Create"})
-
-	prompt.SetDoneFunc(func(buttonIndex int, _ string) {
-		name := ""
-		if buttonIndex == 1 {
-			name = strings.TrimSpace(prompt.GetInputText())
-			if name == "" {
-				return
-			}
-		}
-
-		t.promptVisible = false
-		t.closePopup(page)
-
-		if buttonIndex == 1 {
-			t.executeCreate(op, name, commit)
-		}
-	})
-
-	t.promptVisible = true
-	t.openPopup(page, prompt, prompt)
-}
-
-// deleteRef 先弹窗确认，再删除选中的本地分支、远端分支或标签。
-func (t *TUI) deleteRef(node *tview.TreeNode) {
-	if t.tasks.delete == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
-		return
-	}
-
-	var req deleteRequest
-	switch ref := node.GetReference().(type) {
-	case core.Branch:
-		req.branch = ref
-	case core.Tag:
-		req.tag = ref
-	default:
-		return
-	}
-
-	buttons := []string{"Cancel", "Delete"}
-	var message string
-	switch {
-	case req.tag.Name != "":
-		message = fmt.Sprintf("Delete tag %s?\n\n%s", tview.Escape(req.tag.Name),
-			colorDanger.markup("This cannot be undone."))
-	case req.branch.Remote:
-		message = fmt.Sprintf("Delete remote branch %s on %s?\n\n%s",
-			tview.Escape(req.branch.LocalName()), tview.Escape(req.branch.RemoteName),
-			colorDanger.markup("This cannot be undone."))
-	default:
-		buttons = []string{"Cancel", "Delete", "Force"}
-		message = fmt.Sprintf("Delete branch %s?\n\n%s\n\n", tview.Escape(req.branch.Name),
-			colorDanger.markup("This cannot be undone."))
-		message += colorMuted.markup("Force") + " deletes the branch even if it has unmerged commits"
-	}
-
-	const page = "delete-ref"
-
-	prompt := tview.NewModal().
-		SetText(message).
-		AddButtons(buttons).
-		SetDoneFunc(func(buttonIndex int, _ string) {
-			t.promptVisible = false
-			t.closePopup(page)
-			switch buttonIndex {
-			case 1:
-				t.executeDelete(req)
-			case 2:
-				req.force = true
-				t.executeDelete(req)
-			}
-		})
-
-	t.setupPrompt(page, prompt)
-}
-
-// hoverRef 按鼠标位置更新引用列表的跑马灯：同一行内移动不重启，换行或离开引用树时停止；
-// 新行要停留 refHoverDelay 后才开始滚动，避免鼠标扫过时每行都触发。
-func (t *TUI) hoverRef(x, y int) {
-	node, _ := t.refNodeAt(x, y)
-
-	if m := t.refMarquee; m != nil {
-		if m.x == x && m.y == y {
-			return
-		}
-		if m.node == node {
-			m.x, m.y = x, y
-			return
-		}
-	}
-
-	// 同一行内移动时保留倒计时，从进入这一行开始计算停留时间。
-	if h := t.refHover; h != nil && node != nil && h.node == node {
-		h.x, h.y = x, y
-		return
-	}
-	t.cancelRefHover()
-
-	// 鼠标移动不会让 tview 自动重绘，停止后要主动刷一次才能恢复未滚动的文本。
-	stopped := t.refMarquee != nil
-	t.stopRefMarquee()
-	if stopped {
-		t.app.ForceDraw()
-	}
-
-	if node == nil || t.popupVisible() {
-		return
-	}
-	t.scheduleRefHover(node, x, y)
-}
-
-// scheduleRefHover 在鼠标停留 refHoverDelay 后启动跑马灯；期间换行或离开会取消。
-func (t *TUI) scheduleRefHover(node *tview.TreeNode, x, y int) {
-	h := &refHover{node: node, x: x, y: y}
-	t.refHover = h
-	h.timer = time.AfterFunc(refHoverDelay, func() {
-		t.app.QueueUpdateDraw(func() {
-			if t.refHover != h {
-				return
-			}
-			t.refHover = nil
-			// 滚轮可以让指针下的行变化但不产生 MouseMove，位置要重新解析一次。
-			current, level := t.refNodeAt(h.x, h.y)
-			if current != h.node || t.popupVisible() {
-				return
-			}
-			t.startRefMarquee(current, h.x, h.y, level)
-		})
-	})
-}
-
-// cancelRefHover 取消还没到时间的跑马灯启动。
-func (t *TUI) cancelRefHover() {
-	if t.refHover == nil {
-		return
-	}
-	t.refHover.timer.Stop()
-	t.refHover = nil
-}
-
 // openHelp 弹出快捷键帮助窗口。
 func (t *TUI) openHelp() {
 	if t.root == nil || t.popupVisible() {
@@ -2745,6 +2716,7 @@ func (t *TUI) showRefs(_ refsRequest, refs core.Refs, err error) {
 	t.Squashing = refs.Squashing
 	t.Reverting = refs.Reverting
 	t.CherryPicking = refs.CherryPicking
+
 	// 分支删除后清掉残留的过滤条件，提交列表也立即恢复完整。
 	if t.pruneRefSelection() {
 		t.setCommits(t.filteredCommits())
@@ -2819,6 +2791,35 @@ func (t *TUI) pruneRefSelection() bool {
 		}
 	}
 	return changed
+}
+
+// scheduleRefHover 在鼠标停留 refHoverDelay 后启动跑马灯；期间换行或离开会取消。
+func (t *TUI) scheduleRefHover(node *tview.TreeNode, x, y int) {
+	h := &refHover{node: node, x: x, y: y}
+	t.refHover = h
+	h.timer = time.AfterFunc(refHoverDelay, func() {
+		t.app.QueueUpdateDraw(func() {
+			if t.refHover != h {
+				return
+			}
+			t.refHover = nil
+			// 滚轮可以让指针下的行变化但不产生 MouseMove，位置要重新解析一次。
+			current, level := t.refNodeAt(h.x, h.y)
+			if current != h.node || t.popupVisible() {
+				return
+			}
+			t.startRefMarquee(current, h.x, h.y, level)
+		})
+	})
+}
+
+// cancelRefHover 取消还没到时间的跑马灯启动。
+func (t *TUI) cancelRefHover() {
+	if t.refHover == nil {
+		return
+	}
+	t.refHover.timer.Stop()
+	t.refHover = nil
 }
 
 // refMarqueeLabel 返回引用节点固定不动的图标 markup 和需要滚动的纯文本名字；
