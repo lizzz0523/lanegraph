@@ -45,8 +45,11 @@ var keymap = struct {
 	refInclude  rune
 	refExclude  rune
 
-	diffWhitespace rune
-	diffSideBySide rune
+	diffWhitespace  rune
+	diffSideBySide  rune
+	diffContextDown rune
+	diffContextUp   rune
+	diffFullContext rune
 
 	listDown  rune
 	listUp    rune
@@ -96,8 +99,11 @@ var keymap = struct {
 	refInclude:  'y',
 	refExclude:  'Y',
 
-	diffWhitespace: 'w',
-	diffSideBySide: 's',
+	diffWhitespace:  'w',
+	diffSideBySide:  's',
+	diffContextDown: '[',
+	diffContextUp:   ']',
+	diffFullContext: 'u',
 
 	listDown:  'j',
 	listUp:    'k',
@@ -183,6 +189,8 @@ var keyBindings = []struct {
 	{"File Diff", []keyBinding{
 		{keyLabel(keymap.diffWhitespace), "Toggle whitespace"},
 		{keyLabel(keymap.diffSideBySide), "Toggle side-by-side view"},
+		{keyLabel(keymap.diffContextDown) + " / " + keyLabel(keymap.diffContextUp), "Decrease or increase diff context"},
+		{keyLabel(keymap.diffFullContext), "Toggle full file diff"},
 	}},
 	{"Navigation", []keyBinding{
 		{"↑ / ↓ or " + keyLabel(keymap.listDown) + " / " + keyLabel(keymap.listUp), "Move cursor"},

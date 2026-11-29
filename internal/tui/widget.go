@@ -1201,10 +1201,9 @@ func (f *rewordForm) focusables() []tview.Primitive {
 
 // historyView 是文件历史弹窗：左侧 commit 列表，右侧文件 diff。
 type historyView struct {
-	view  *tview.Flex
-	list  *listView
-	diff  *diffView
-	width int // diff 的渲染宽度
+	view *tview.Flex
+	list *listView
+	diff *diffView
 }
 
 func newHistoryView(
@@ -1214,6 +1213,7 @@ func newHistoryView(
 	onSelect, onActivate func(),
 	onResize func(),
 	onToggleWhitespace, onToggleSideBySide func(),
+	onChangeDiffContext func(int), onToggleFullContext func(),
 ) *historyView {
 	v := &historyView{}
 
@@ -1259,10 +1259,11 @@ func newHistoryView(
 	diff.SetBackgroundColor(colorPopup.cell)
 	diff.SetBorderStyle(borderStyle)
 
+	diffWidth := 0
 	diff.SetDrawFunc(func(_ tcell.Screen, _, _, _, _ int) (int, int, int, int) {
 		_, _, width, _ := diff.GetInnerRect()
-		if width > 0 && width != v.width {
-			v.width = width
+		if width > 0 && width != diffWidth {
+			diffWidth = width
 			onResize()
 		}
 		return diff.GetInnerRect()
@@ -1278,6 +1279,15 @@ func newHistoryView(
 			return nil
 		case keymap.diffSideBySide:
 			onToggleSideBySide()
+			return nil
+		case keymap.diffContextDown:
+			onChangeDiffContext(-1)
+			return nil
+		case keymap.diffContextUp:
+			onChangeDiffContext(1)
+			return nil
+		case keymap.diffFullContext:
+			onToggleFullContext()
 			return nil
 		}
 		return event

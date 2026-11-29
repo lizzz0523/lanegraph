@@ -164,17 +164,23 @@ func TestDiffOptionsString(t *testing.T) {
 	}{
 		{
 			name: "zero",
-			want: "false\x00false\x000\x00[]",
+			want: "false\x00false\x000\x000\x00[]",
 		},
 		{
 			name: "all fields",
 			options: DiffOptions{
 				IgnoreWhitespace: true,
 				SideBySide:       true,
+				ContextSize:      10,
 				Width:            80,
 				Colorizers:       []DiffColorizer{ColorizerSplitDiff, ColorizerDelta},
 			},
-			want: "true\x00true\x0080\x00[0 1]",
+			want: "true\x00true\x0010\x0080\x00[0 1]",
+		},
+		{
+			name:    "full context",
+			options: DiffOptions{ContextSize: FullDiffContextSize},
+			want:    "false\x00false\x001000000\x000\x00[]",
 		},
 	}
 	for _, tt := range tests {
@@ -188,19 +194,21 @@ func TestDiffOptionsString(t *testing.T) {
 
 func TestDiffArgs(t *testing.T) {
 	tests := []struct {
-		name             string
-		command          []string
-		ignoreWhitespace bool
-		rest             []string
-		want             []string
+		name    string
+		command []string
+		options DiffOptions
+		rest    []string
+		want    []string
 	}{
-		{"without whitespace", []string{"diff"}, false, []string{"a", "b"}, []string{"diff", "a", "b"}},
-		{"with whitespace", []string{"diff", "--no-color"}, true, []string{"a"}, []string{"diff", "--no-color", "-w", "a"}},
-		{"no rest", []string{"show"}, false, nil, []string{"show"}},
+		{"without whitespace", []string{"diff"}, DiffOptions{}, []string{"a", "b"}, []string{"diff", "a", "b"}},
+		{"with whitespace", []string{"diff", "--no-color"}, DiffOptions{IgnoreWhitespace: true}, []string{"a"}, []string{"diff", "--no-color", "-w", "a"}},
+		{"with context", []string{"diff"}, DiffOptions{ContextSize: 10}, []string{"a"}, []string{"diff", "--unified=10", "a"}},
+		{"full context", []string{"diff"}, DiffOptions{ContextSize: FullDiffContextSize}, []string{"a"}, []string{"diff", "--unified=1000000", "a"}},
+		{"no rest", []string{"show"}, DiffOptions{}, nil, []string{"show"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := diffArgs(tt.command, tt.ignoreWhitespace, tt.rest...); !slices.Equal(got, tt.want) {
+			if got := diffArgs(tt.command, tt.options, tt.rest...); !slices.Equal(got, tt.want) {
 				t.Errorf("diffArgs() = %v, want %v", got, tt.want)
 			}
 		})

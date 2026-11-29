@@ -538,6 +538,45 @@ func TestGitFileDiff(t *testing.T) {
 	}
 }
 
+func TestGitFileDiffContextSize(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	// 用唯一前缀的行号，避免 line-01 误匹配 line-010 之类。
+	lines := make([]string, 20)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("line-%02d", i+1)
+	}
+	repo.write("a.txt", strings.Join(lines, "\n")+"\n")
+	repo.commit("first")
+	lines[10] = "line-11 changed"
+	repo.write("a.txt", strings.Join(lines, "\n")+"\n")
+	repo.commit("second")
+
+	commits, err := GitCommits(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := FileChange{Path: "a.txt"}
+
+	// 默认上下文只保留改动附近的几行。
+	diff, _ := GitFileDiff(ctx, repo.dir, commits[0], nil, change, DiffOptions{})
+	if !strings.Contains(diff, "line-11 changed") {
+		t.Fatalf("default diff = %q, want changed line", diff)
+	}
+	if strings.Contains(diff, "line-01") || strings.Contains(diff, "line-20") {
+		t.Errorf("default diff = %q, want distant lines omitted", diff)
+	}
+
+	// 完整上下文把整个文件都带出来。
+	diff, _ = GitFileDiff(ctx, repo.dir, commits[0], nil, change, DiffOptions{ContextSize: FullDiffContextSize})
+	for _, want := range []string{"line-01", "line-11 changed", "line-20"} {
+		if !strings.Contains(diff, want) {
+			t.Errorf("full diff = %q, want %q", diff, want)
+		}
+	}
+}
+
 func TestGitResetModes(t *testing.T) {
 	ctx := context.Background()
 

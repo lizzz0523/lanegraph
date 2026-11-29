@@ -75,7 +75,7 @@ type TUI struct {
 
 	activeTab         string            // 当前显示的主面板 tab
 	infoWidth         int               // 当前 commit 信息渲染使用的面板内宽
-	diffWidth         int               // 当前 diff 渲染使用的面板内宽
+	diffWidth         int               // 主面板 diff 的内宽缓存，用于检测宽度变化
 	pendingHead       bool              // pull/checkout 后等待 refs 刷新拿到新 HeadHash 再选中 HEAD 提交
 	pendingRef        string            // checkout 后等待 refs 刷新完成再选中的引用
 	pendingCommit     string            // history 跳转后等待 commits 刷新完成再选中的提交
@@ -604,6 +604,15 @@ func (t *TUI) setupUI() tview.Primitive {
 		case keymap.diffSideBySide:
 			t.toggleSideBySide()
 			return nil
+		case keymap.diffContextDown:
+			t.changeDiffContext(-1)
+			return nil
+		case keymap.diffContextUp:
+			t.changeDiffContext(1)
+			return nil
+		case keymap.diffFullContext:
+			t.toggleFullContext()
+			return nil
 		}
 		return event
 	})
@@ -698,6 +707,15 @@ func (t *TUI) setupUI() tview.Primitive {
 			return nil
 		case keymap.diffSideBySide:
 			t.toggleSideBySide()
+			return nil
+		case keymap.diffContextDown:
+			t.changeDiffContext(-1)
+			return nil
+		case keymap.diffContextUp:
+			t.changeDiffContext(1)
+			return nil
+		case keymap.diffFullContext:
+			t.toggleFullContext()
 			return nil
 		}
 		return event
@@ -2450,6 +2468,8 @@ func (t *TUI) openHistory(node *tview.TreeNode) {
 		t.syncHistoryDiffWidth,
 		t.toggleWhitespace,
 		t.toggleSideBySide,
+		t.changeDiffContext,
+		t.toggleFullContext,
 	)
 	t.focusOnScroll(view.list)
 	t.focusOnScroll(view.diff)
@@ -2597,6 +2617,26 @@ func (t *TUI) toggleWhitespace() {
 // toggleSideBySide 切换 diff 是否使用左右对照布局，并重新加载当前 diff。
 func (t *TUI) toggleSideBySide() {
 	t.SideBySide = !t.SideBySide
+	t.refreshViewedDiff()
+}
+
+// changeDiffContext 调整 diff 的 hunk 上下文行数，并重新加载当前 diff。
+func (t *TUI) changeDiffContext(delta int) {
+	size := min(max(t.ContextSize+delta, 1), core.FullDiffContextSize)
+	if size == t.ContextSize {
+		return
+	}
+	t.ContextSize = size
+	t.refreshViewedDiff()
+}
+
+// toggleFullContext 在完整文件和默认 hunk 视图之间切换，并重新加载当前 diff。
+func (t *TUI) toggleFullContext() {
+	if t.ContextSize >= core.FullDiffContextSize {
+		t.ContextSize = core.DefaultDiffContextSize
+	} else {
+		t.ContextSize = core.FullDiffContextSize
+	}
 	t.refreshViewedDiff()
 }
 
@@ -3130,11 +3170,17 @@ func (t *TUI) requestFileDiff(commit core.Commit, compare *core.Commit, node *tv
 		}
 		return
 	}
+	options := t.diffOptions(t.fileDiff)
+	if options.Width == 0 {
+		options.Width = t.diffWidth
+	} else {
+		t.diffWidth = options.Width
+	}
 	t.tasks.diff.Execute(diffRequest{
 		commit:  commit,
 		change:  change,
 		compare: compare,
-		options: t.diffOptions(t.fileDiff),
+		options: options,
 	})
 }
 
@@ -3251,9 +3297,15 @@ func (t *TUI) requestLocalDiff(node *tview.TreeNode) {
 		}
 		return
 	}
+	options := t.diffOptions(t.changeDiff)
+	if options.Width == 0 {
+		options.Width = t.diffWidth
+	} else {
+		t.diffWidth = options.Width
+	}
 	t.tasks.localDiff.Execute(localDiffRequest{
 		change:  change,
-		options: t.diffOptions(t.changeDiff),
+		options: options,
 	})
 }
 
@@ -3313,15 +3365,10 @@ func (t *TUI) requestHistoryDiff(commit core.Commit) {
 	if t.historyPopup == nil || t.historyView == nil {
 		return
 	}
+	options := t.diffOptions(t.historyView.diff)
 	// 弹窗还没画过时宽度是 0；DrawFunc 量到宽度后会再请求。
-	if t.historyView.width <= 0 {
+	if options.Width <= 0 {
 		return
-	}
-	options := core.DiffOptions{
-		IgnoreWhitespace: t.IgnoreWhitespace,
-		SideBySide:       t.SideBySide,
-		Colorizers:       t.Colorizers,
-		Width:            t.historyView.width,
 	}
 	t.tasks.fileHistoryDiff.Execute(historyDiffRequest{
 		commit:  commit,
@@ -3382,18 +3429,19 @@ func (t *TUI) diffView() *diffView {
 	return t.fileDiff
 }
 
-// diffOptions 按当前状态和 diff 面板宽度动态组装展示选项。
+// diffOptions 按当前状态和 diff 面板的实际内宽组装展示选项。
+// 面板还没画过时 Width 为 0，由调用方决定沿用上次宽度还是等首次绘制后再请求。
 func (t *TUI) diffOptions(view *diffView) core.DiffOptions {
 	options := core.DiffOptions{
 		IgnoreWhitespace: t.IgnoreWhitespace,
 		SideBySide:       t.SideBySide,
+		ContextSize:      t.ContextSize,
 		Colorizers:       t.Colorizers,
 	}
 	if view != nil {
 		if _, _, width, _ := view.GetInnerRect(); width > 0 {
-			t.diffWidth = width
+			options.Width = width
 		}
-		options.Width = t.diffWidth
 	}
 	return options
 }
@@ -3411,6 +3459,13 @@ func (t *TUI) drawDiffBadges(screen tcell.Screen) {
 	}
 	if t.SideBySide {
 		parts = append(parts, "S")
+	}
+	// 整文件用 F 表示；其它非默认上下文显示具体行数，避免出现 C1000000。
+	switch {
+	case t.ContextSize >= core.FullDiffContextSize:
+		parts = append(parts, "F")
+	case t.ContextSize != core.DefaultDiffContextSize:
+		parts = append(parts, fmt.Sprintf("C%d", t.ContextSize))
 	}
 	if len(parts) == 0 {
 		return

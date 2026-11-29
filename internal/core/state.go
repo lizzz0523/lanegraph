@@ -40,6 +40,8 @@ type State struct {
 	IgnoreWhitespace bool
 	// SideBySide 表示 diff 是否使用左右对照布局。
 	SideBySide bool
+	// ContextSize 是 diff 的 hunk 上下文行数。
+	ContextSize int
 	// Colorizers 是启动时探测到的可用 diff 着色器，按优先顺序排列。
 	Colorizers []DiffColorizer
 
@@ -50,7 +52,7 @@ type State struct {
 }
 
 func NewState(ctx context.Context, args Args) (State, error) {
-	s := State{IgnoreWhitespace: true, Colorizers: detectDiffColorizers(), Debug: args.Debug}
+	s := State{IgnoreWhitespace: true, ContextSize: DefaultDiffContextSize, Colorizers: detectDiffColorizers(), Debug: args.Debug}
 
 	repo := GitRoot(ctx, args.Repo)
 	s.Repo = repo
