@@ -172,8 +172,8 @@ type tasks struct {
 	change   *async.Task[string, changeOpRequest]
 }
 
-func (ts *tasks) lifecycles() []async.Lifecycle {
-	return []async.Lifecycle{
+func (ts *tasks) all() []async.TaskHandle {
+	return []async.TaskHandle{
 		ts.refs,
 		ts.commits,
 		ts.diff,
@@ -193,7 +193,7 @@ func (ts *tasks) lifecycles() []async.Lifecycle {
 
 // busy 表示是否有参与全局互斥的操作正在执行。
 func (ts *tasks) busy() bool {
-	for _, task := range ts.lifecycles() {
+	for _, task := range ts.all() {
 		if task.Exclusive() && task.Running() {
 			return true
 		}
@@ -202,13 +202,13 @@ func (ts *tasks) busy() bool {
 }
 
 func (ts *tasks) wait() {
-	for _, task := range ts.lifecycles() {
+	for _, task := range ts.all() {
 		task.Wait()
 	}
 }
 
 func (ts *tasks) close() {
-	for _, task := range ts.lifecycles() {
+	for _, task := range ts.all() {
 		task.Close()
 	}
 }

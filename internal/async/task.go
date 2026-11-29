@@ -38,8 +38,8 @@ type slot[K any] struct {
 	cancel context.CancelFunc
 }
 
-// Lifecycle 统一描述 Task 的状态、关闭与等待操作，便于管理不同泛型实例。
-type Lifecycle interface {
+// TaskHandle 是 Task 的类型擦除视图，便于统一管理不同泛型实例。
+type TaskHandle interface {
 	Wait()
 	Close()
 	Running() bool
