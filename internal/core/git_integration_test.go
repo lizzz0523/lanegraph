@@ -1,0 +1,1152 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// testRepo 是一个临时 git 仓库，只用于集成测试。
+type testRepo struct {
+	t   *testing.T
+	dir string
+}
+
+func newTestRepo(t *testing.T) *testRepo {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("integration test")
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not found")
+	}
+	// 隔离全局配置，避免 commit.gpgsign 等影响结果。
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+	t.Setenv("GIT_AUTHOR_NAME", "Test")
+	t.Setenv("GIT_AUTHOR_EMAIL", "test@example.com")
+	t.Setenv("GIT_COMMITTER_NAME", "Test")
+	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
+
+	repo := &testRepo{t: t, dir: t.TempDir()}
+	repo.git("init", "-q", "-b", "main")
+	repo.git("config", "commit.gpgsign", "false")
+	repo.git("config", "tag.gpgsign", "false")
+	return repo
+}
+
+func (r *testRepo) tryGit(args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = r.dir
+	out, err := cmd.Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return string(out), fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(exitErr.Stderr)))
+		}
+		return string(out), err
+	}
+	return string(out), nil
+}
+
+func (r *testRepo) git(args ...string) string {
+	r.t.Helper()
+	out, err := r.tryGit(args...)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return out
+}
+
+func (r *testRepo) write(path, content string) {
+	r.t.Helper()
+	abs := filepath.Join(r.dir, path)
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.WriteFile(abs, []byte(content), 0o644); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r *testRepo) read(path string) string {
+	r.t.Helper()
+	data, err := os.ReadFile(filepath.Join(r.dir, path))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return string(data)
+}
+
+func (r *testRepo) head() string {
+	r.t.Helper()
+	return strings.TrimSpace(r.git("rev-parse", "HEAD"))
+}
+
+func (r *testRepo) commit(subject string) string {
+	r.t.Helper()
+	r.git("add", "-A")
+	r.git("commit", "-q", "-m", subject)
+	return r.head()
+}
+
+func (r *testRepo) checkout(ref string) {
+	r.t.Helper()
+	r.git("checkout", "-q", ref)
+}
+
+// findBranch 按名字查找分支。
+func findBranch(branches []Branch, name string) (Branch, bool) {
+	for _, branch := range branches {
+		if branch.Name == name {
+			return branch, true
+		}
+	}
+	return Branch{}, false
+}
+
+// changeFor 按 scope 和路径查找文件变更。
+func changeFor(t *testing.T, changes []FileChange, scope ChangeScope, path string) FileChange {
+	t.Helper()
+	for _, change := range changes {
+		if change.Scope == scope && change.Path == path {
+			return change
+		}
+	}
+	t.Fatalf("no change with scope %d and path %q in %+v", scope, path, changes)
+	return FileChange{}
+}
+
+// conflictingRepo 构造两个分支修改同一文件的仓库，返回 main 和 feature 的最新提交。
+func conflictingRepo(t *testing.T) (*testRepo, string, string) {
+	t.Helper()
+	repo := newTestRepo(t)
+	repo.write("a.txt", "base\n")
+	repo.commit("base")
+
+	repo.git("checkout", "-q", "-b", "feature")
+	repo.write("a.txt", "feature\n")
+	feature := repo.commit("feature change")
+
+	repo.checkout("main")
+	repo.write("a.txt", "main\n")
+	mainHead := repo.commit("main change")
+	return repo, mainHead, feature
+}
+
+func TestGitCommits(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "1\n")
+	repo.git("add", "-A")
+	if _, err := GitCommit(ctx, repo.dir, "first", "", false); err != nil {
+		t.Fatal(err)
+	}
+	first := repo.head()
+
+	repo.write("a.txt", "2\n")
+	repo.git("add", "-A")
+	if _, err := GitCommit(ctx, repo.dir, "second", "body line one\nbody line two", false); err != nil {
+		t.Fatal(err)
+	}
+	second := repo.head()
+
+	commits, err := GitCommits(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(commits) != 2 {
+		t.Fatalf("len(commits) = %d, want 2", len(commits))
+	}
+
+	head := commits[0]
+	if head.Hash != second {
+		t.Errorf("head.Hash = %q, want %q", head.Hash, second)
+	}
+	if head.Subject != "second" {
+		t.Errorf("head.Subject = %q, want %q", head.Subject, "second")
+	}
+	if head.Body != "body line one\nbody line two" {
+		t.Errorf("head.Body = %q, want two lines", head.Body)
+	}
+	if !slices.Equal(head.Parents, []string{first}) {
+		t.Errorf("head.Parents = %v, want [%s]", head.Parents, first)
+	}
+	if head.Author != "Test" {
+		t.Errorf("head.Author = %q, want %q", head.Author, "Test")
+	}
+	if head.Date.IsZero() {
+		t.Error("head.Date is zero")
+	}
+	wantRef := CommitRef{Label: "main", Local: "main", Head: true}
+	if !slices.Contains(head.Refs, wantRef) {
+		t.Errorf("head.Refs = %+v, want to contain %+v", head.Refs, wantRef)
+	}
+	if len(commits[1].Parents) != 0 {
+		t.Errorf("root Parents = %v, want empty", commits[1].Parents)
+	}
+
+	// amend 只改写 HEAD，不增加提交数。
+	repo.write("a.txt", "3\n")
+	repo.git("add", "-A")
+	if _, err := GitCommit(ctx, repo.dir, "second amended", "", true); err != nil {
+		t.Fatal(err)
+	}
+	commits, err = GitCommits(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(commits) != 2 {
+		t.Fatalf("after amend len(commits) = %d, want 2", len(commits))
+	}
+	if commits[0].Subject != "second amended" {
+		t.Errorf("after amend Subject = %q, want %q", commits[0].Subject, "second amended")
+	}
+}
+
+func TestGitBranches(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "1\n")
+	head := repo.commit("first")
+	repo.git("branch", "feature")
+	repo.git("update-ref", "refs/remotes/origin/main", head)
+	repo.git("update-ref", "refs/remotes/origin/feature", head)
+	repo.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+
+	branches, err := GitBranches(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(branches) != 4 {
+		t.Fatalf("len(branches) = %d (%+v), want 4", len(branches), branches)
+	}
+
+	main, ok := findBranch(branches, "main")
+	if !ok || main.Remote || main.Hash != head {
+		t.Errorf("main = %+v, ok = %v, want local branch at %s", main, ok, head)
+	}
+	if feature, ok := findBranch(branches, "feature"); !ok || feature.Remote {
+		t.Errorf("feature = %+v, ok = %v, want local branch", feature, ok)
+	}
+	remote, ok := findBranch(branches, "origin/feature")
+	if !ok {
+		t.Fatalf("origin/feature not found in %+v", branches)
+	}
+	if !remote.Remote || remote.RemoteName != "origin" || remote.Hash != head {
+		t.Errorf("origin/feature = %+v, want remote origin at %s", remote, head)
+	}
+	if remote.LocalName() != "feature" {
+		t.Errorf("origin/feature LocalName() = %q, want %q", remote.LocalName(), "feature")
+	}
+	// origin/HEAD 是符号引用，不能作为分支展示。
+	if _, ok := findBranch(branches, "origin/HEAD"); ok {
+		t.Error("origin/HEAD should be skipped")
+	}
+}
+
+func TestGitTags(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "1\n")
+	first := repo.commit("first")
+	repo.write("a.txt", "2\n")
+	second := repo.commit("second")
+
+	if name, err := GitCreateTag(ctx, repo.dir, "light", first); err != nil || name != "light" {
+		t.Fatalf("GitCreateTag(light) = %q, %v", name, err)
+	}
+	if name, err := GitCreateTag(ctx, repo.dir, "latest", ""); err != nil || name != "latest" {
+		t.Fatalf("GitCreateTag(latest) = %q, %v", name, err)
+	}
+	repo.git("tag", "-a", "annotated", "-m", "annotated tag")
+
+	tags, err := GitTags(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"light": first, "latest": second, "annotated": second}
+	if len(tags) != len(want) {
+		t.Fatalf("len(tags) = %d (%+v), want %d", len(tags), tags, len(want))
+	}
+	for _, tag := range tags {
+		if tag.Hash != want[tag.Name] {
+			t.Errorf("tag %q hash = %q, want %q", tag.Name, tag.Hash, want[tag.Name])
+		}
+	}
+
+	if err := GitDeleteTag(ctx, repo.dir, "light"); err != nil {
+		t.Fatal(err)
+	}
+	tags, err = GitTags(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tags) != 2 {
+		t.Errorf("after delete len(tags) = %d (%+v), want 2", len(tags), tags)
+	}
+}
+
+func TestGitLocalChanges(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "1\n")
+	repo.commit("first")
+	repo.write("a.txt", "2\n")
+	repo.write("b.txt", "new\n")
+	repo.git("add", "b.txt")
+	repo.write("c.txt", "untracked\n")
+
+	changes, err := GitLocalChanges(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changes) != 3 {
+		t.Fatalf("len(changes) = %d (%+v), want 3", len(changes), changes)
+	}
+
+	staged := changeFor(t, changes, ScopeStaged, "b.txt")
+	if staged.Status != "A" {
+		t.Errorf("staged b.txt status = %q, want A", staged.Status)
+	}
+	unstaged := changeFor(t, changes, ScopeUnstaged, "a.txt")
+	if unstaged.Status != "M" {
+		t.Errorf("unstaged a.txt status = %q, want M", unstaged.Status)
+	}
+	untracked := changeFor(t, changes, ScopeUntracked, "c.txt")
+	if untracked.Status != "?" {
+		t.Errorf("untracked c.txt status = %q, want ?", untracked.Status)
+	}
+}
+
+func TestGitLocalChangesRename(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "same content\n")
+	repo.commit("first")
+	repo.git("mv", "a.txt", "b.txt")
+
+	changes, err := GitLocalChanges(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changes) != 1 {
+		t.Fatalf("len(changes) = %d (%+v), want 1", len(changes), changes)
+	}
+	rename := changes[0]
+	if rename.Status != "R100" || rename.OldPath != "a.txt" || rename.Path != "b.txt" {
+		t.Errorf("rename = %+v, want R100 a.txt -> b.txt", rename)
+	}
+	if rename.Scope != ScopeStaged {
+		t.Errorf("rename scope = %d, want staged", rename.Scope)
+	}
+}
+
+func TestGitStageUnstageDiscard(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "1\n")
+	repo.commit("base")
+
+	// 暂存修改和新增文件。
+	repo.write("a.txt", "2\n")
+	repo.write("new.txt", "new\n")
+	files := []FileChange{{Path: "a.txt"}, {Path: "new.txt"}}
+	if err := GitStage(ctx, repo.dir, files); err != nil {
+		t.Fatal(err)
+	}
+	changes, err := GitLocalChanges(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changes) != 2 {
+		t.Fatalf("after stage len(changes) = %d (%+v), want 2", len(changes), changes)
+	}
+	if got := changeFor(t, changes, ScopeStaged, "a.txt").Status; got != "M" {
+		t.Errorf("staged a.txt status = %q, want M", got)
+	}
+	if got := changeFor(t, changes, ScopeStaged, "new.txt").Status; got != "A" {
+		t.Errorf("staged new.txt status = %q, want A", got)
+	}
+
+	// 移回工作区。
+	if err := GitUnstage(ctx, repo.dir, files); err != nil {
+		t.Fatal(err)
+	}
+	changes, err = GitLocalChanges(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changeFor(t, changes, ScopeUnstaged, "a.txt")
+	changeFor(t, changes, ScopeUntracked, "new.txt")
+
+	// 丢弃未暂存改动和未跟踪文件。
+	if err := GitDiscard(ctx, repo.dir, changeFor(t, changes, ScopeUnstaged, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if got := repo.read("a.txt"); got != "1\n" {
+		t.Errorf("a.txt = %q, want %q", got, "1\n")
+	}
+	if err := GitDiscard(ctx, repo.dir, changeFor(t, changes, ScopeUntracked, "new.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(repo.dir, "new.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("new.txt still exists, err = %v", err)
+	}
+
+	// 丢弃已暂存的修改，回到 HEAD。
+	repo.write("a.txt", "3\n")
+	repo.git("add", "a.txt")
+	if err := GitDiscard(ctx, repo.dir, FileChange{Status: "M", Path: "a.txt", Scope: ScopeStaged}); err != nil {
+		t.Fatal(err)
+	}
+	if got := repo.read("a.txt"); got != "1\n" {
+		t.Errorf("after staged discard a.txt = %q, want %q", got, "1\n")
+	}
+
+	// 丢弃已暂存的新文件，工作区文件也要删除。
+	repo.write("new.txt", "new\n")
+	repo.git("add", "new.txt")
+	if err := GitDiscard(ctx, repo.dir, FileChange{Status: "A", Path: "new.txt", Scope: ScopeStaged}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(repo.dir, "new.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("new.txt still exists after staged discard, err = %v", err)
+	}
+
+	changes, err = GitLocalChanges(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changes) != 0 {
+		t.Errorf("final changes = %+v, want none", changes)
+	}
+}
+
+func TestGitCommitFiles(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "1\n")
+	repo.write("b.txt", "2\n")
+	first := repo.commit("first")
+	repo.write("a.txt", "1 changed\n")
+	repo.git("mv", "b.txt", "c.txt")
+	repo.write("d.txt", "4\n")
+	repo.commit("second")
+
+	commits, err := GitCommits(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := commits[0]
+
+	files, err := GitCommitFiles(ctx, repo.dir, second, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 3 {
+		t.Fatalf("len(files) = %d (%+v), want 3", len(files), files)
+	}
+	if got := changeFor(t, files, ScopeCommit, "a.txt").Status; got != "M" {
+		t.Errorf("a.txt status = %q, want M", got)
+	}
+	rename := changeFor(t, files, ScopeCommit, "c.txt")
+	if rename.Status != "R100" || rename.OldPath != "b.txt" {
+		t.Errorf("c.txt = %+v, want R100 from b.txt", rename)
+	}
+	if got := changeFor(t, files, ScopeCommit, "d.txt").Status; got != "A" {
+		t.Errorf("d.txt status = %q, want A", got)
+	}
+
+	// 显式 compare 与默认第一个 parent 结果一致。
+	compared, err := GitCommitFiles(ctx, repo.dir, second, &Commit{Hash: first})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(files, compared) {
+		t.Errorf("compare files = %+v, want %+v", compared, files)
+	}
+
+	// 根提交没有 parent，全部文件视为新增。
+	root, err := GitCommitFiles(ctx, repo.dir, commits[1], nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(root) != 2 {
+		t.Fatalf("len(root files) = %d (%+v), want 2", len(root), root)
+	}
+	for _, change := range root {
+		if change.Status != "A" {
+			t.Errorf("root change %+v status = %q, want A", change, change.Status)
+		}
+	}
+}
+
+func TestGitFileDiff(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "one\ntwo\n")
+	repo.commit("first")
+	repo.write("a.txt", "one\ntwo changed\n")
+	repo.commit("second")
+
+	commits, err := GitCommits(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := FileChange{Path: "a.txt"}
+
+	// 没有可用着色器时返回原始 diff 和错误，方便断言 diff 内容。
+	diff, err := GitFileDiff(ctx, repo.dir, commits[0], nil, change, DiffOptions{})
+	if err == nil || !strings.Contains(err.Error(), "no diff colorizer available") {
+		t.Fatalf("err = %v, want no colorizer error", err)
+	}
+	if !strings.Contains(diff, "-two") || !strings.Contains(diff, "+two changed") {
+		t.Errorf("diff = %q, want removed and added lines", diff)
+	}
+
+	// 纯空白改动：忽略空白时 diff 为空。
+	repo.write("a.txt", "one \ntwo changed\n")
+	repo.commit("whitespace")
+	commits, err = GitCommits(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := commits[0]
+
+	diff, _ = GitFileDiff(ctx, repo.dir, ws, nil, change, DiffOptions{IgnoreWhitespace: true})
+	if strings.TrimSpace(diff) != "" {
+		t.Errorf("ignored whitespace diff = %q, want empty", diff)
+	}
+	diff, _ = GitFileDiff(ctx, repo.dir, ws, nil, change, DiffOptions{})
+	if !strings.Contains(diff, "+one ") {
+		t.Errorf("diff = %q, want whitespace change", diff)
+	}
+}
+
+func TestGitResetModes(t *testing.T) {
+	ctx := context.Background()
+
+	setup := func(t *testing.T) (*testRepo, Commit) {
+		t.Helper()
+		repo := newTestRepo(t)
+		repo.write("a.txt", "1\n")
+		repo.commit("first")
+		first := Commit{Hash: repo.head()}
+		repo.write("a.txt", "2\n")
+		repo.commit("second")
+		return repo, first
+	}
+
+	t.Run("soft keeps staged changes", func(t *testing.T) {
+		repo, first := setup(t)
+		if _, err := GitReset(ctx, repo.dir, first, ResetSoft); err != nil {
+			t.Fatal(err)
+		}
+		if head := repo.head(); head != first.Hash {
+			t.Errorf("HEAD = %q, want %q", head, first.Hash)
+		}
+		changes, err := GitLocalChanges(ctx, repo.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := changeFor(t, changes, ScopeStaged, "a.txt").Status; got != "M" {
+			t.Errorf("a.txt staged status = %q, want M", got)
+		}
+	})
+
+	t.Run("mixed keeps worktree changes", func(t *testing.T) {
+		repo, first := setup(t)
+		if _, err := GitReset(ctx, repo.dir, first, ResetMixed); err != nil {
+			t.Fatal(err)
+		}
+		if head := repo.head(); head != first.Hash {
+			t.Errorf("HEAD = %q, want %q", head, first.Hash)
+		}
+		changes, err := GitLocalChanges(ctx, repo.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changeFor(t, changes, ScopeUnstaged, "a.txt")
+	})
+
+	t.Run("hard resets worktree", func(t *testing.T) {
+		repo, first := setup(t)
+		if _, err := GitReset(ctx, repo.dir, first, ResetHard); err != nil {
+			t.Fatal(err)
+		}
+		if head := repo.head(); head != first.Hash {
+			t.Errorf("HEAD = %q, want %q", head, first.Hash)
+		}
+		if got := repo.read("a.txt"); got != "1\n" {
+			t.Errorf("a.txt = %q, want %q", got, "1\n")
+		}
+		changes, err := GitLocalChanges(ctx, repo.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(changes) != 0 {
+			t.Errorf("changes = %+v, want none", changes)
+		}
+	})
+
+	t.Run("unknown mode", func(t *testing.T) {
+		repo, first := setup(t)
+		if _, err := GitReset(ctx, repo.dir, first, ResetMode(9)); err == nil {
+			t.Fatal("want error for unknown reset mode")
+		}
+	})
+}
+
+func TestGitRebase(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("clean rebase", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.txt", "base\n")
+		repo.commit("base")
+		repo.git("checkout", "-q", "-b", "feature")
+		repo.write("f.txt", "feature\n")
+		feature := repo.commit("feature")
+		repo.checkout("main")
+		repo.write("m.txt", "main\n")
+		repo.commit("main")
+
+		if _, err := GitRebase(ctx, repo.dir, Commit{Hash: feature}); err != nil {
+			t.Fatal(err)
+		}
+		if GitRebaseInProgress(ctx, repo.dir) {
+			t.Error("rebase still in progress")
+		}
+		if got := repo.read("f.txt"); got != "feature\n" {
+			t.Errorf("f.txt = %q, want feature content", got)
+		}
+	})
+
+	t.Run("conflict continue", func(t *testing.T) {
+		repo, _, feature := conflictingRepo(t)
+		if _, err := GitRebase(ctx, repo.dir, Commit{Hash: feature}); err == nil {
+			t.Fatal("want conflict error")
+		}
+		if !GitRebaseInProgress(ctx, repo.dir) {
+			t.Fatal("want rebase in progress")
+		}
+
+		repo.write("a.txt", "resolved\n")
+		repo.git("add", "a.txt")
+		if _, err := GitRebaseContinue(ctx, repo.dir); err != nil {
+			t.Fatal(err)
+		}
+		if GitRebaseInProgress(ctx, repo.dir) {
+			t.Error("rebase still in progress")
+		}
+		commits, err := GitCommits(ctx, repo.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(commits) != 3 {
+			t.Errorf("len(commits) = %d, want 3", len(commits))
+		}
+	})
+
+	t.Run("conflict abort", func(t *testing.T) {
+		repo, mainHead, feature := conflictingRepo(t)
+		if _, err := GitRebase(ctx, repo.dir, Commit{Hash: feature}); err == nil {
+			t.Fatal("want conflict error")
+		}
+		if _, err := GitRebaseAbort(ctx, repo.dir); err != nil {
+			t.Fatal(err)
+		}
+		if GitRebaseInProgress(ctx, repo.dir) {
+			t.Error("rebase still in progress")
+		}
+		if head := repo.head(); head != mainHead {
+			t.Errorf("HEAD = %q, want %q", head, mainHead)
+		}
+	})
+}
+
+func TestGitMerge(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("conflict continue", func(t *testing.T) {
+		repo, _, feature := conflictingRepo(t)
+		if _, err := GitMerge(ctx, repo.dir, Commit{Hash: feature}, MergeNoFF); err == nil {
+			t.Fatal("want conflict error")
+		}
+		if !GitMergeInProgress(ctx, repo.dir) {
+			t.Fatal("want merge in progress")
+		}
+
+		repo.write("a.txt", "resolved\n")
+		repo.git("add", "a.txt")
+		if _, err := GitMergeContinue(ctx, repo.dir); err != nil {
+			t.Fatal(err)
+		}
+		if GitMergeInProgress(ctx, repo.dir) {
+			t.Error("merge still in progress")
+		}
+		if got := repo.read("a.txt"); got != "resolved\n" {
+			t.Errorf("a.txt = %q, want resolved", got)
+		}
+		commits, err := GitCommits(ctx, repo.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(commits[0].Parents) != 2 {
+			t.Errorf("merge commit parents = %v, want 2", commits[0].Parents)
+		}
+	})
+
+	t.Run("conflict abort", func(t *testing.T) {
+		repo, mainHead, feature := conflictingRepo(t)
+		if _, err := GitMerge(ctx, repo.dir, Commit{Hash: feature}, MergeNoFF); err == nil {
+			t.Fatal("want conflict error")
+		}
+		if _, err := GitMergeAbort(ctx, repo.dir); err != nil {
+			t.Fatal(err)
+		}
+		if GitMergeInProgress(ctx, repo.dir) {
+			t.Error("merge still in progress")
+		}
+		if head := repo.head(); head != mainHead {
+			t.Errorf("HEAD = %q, want %q", head, mainHead)
+		}
+	})
+
+	t.Run("squash commits immediately", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.txt", "base\n")
+		repo.commit("base")
+		repo.git("checkout", "-q", "-b", "feature")
+		repo.write("f.txt", "feature\n")
+		feature := repo.commit("feature")
+		repo.checkout("main")
+
+		if _, err := GitMerge(ctx, repo.dir, Commit{Hash: feature}, MergeSquash); err != nil {
+			t.Fatal(err)
+		}
+		if GitSquashInProgress(ctx, repo.dir) {
+			t.Error("squash still in progress")
+		}
+		if got := repo.read("f.txt"); got != "feature\n" {
+			t.Errorf("f.txt = %q, want feature content", got)
+		}
+		commits, err := GitCommits(ctx, repo.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(commits[0].Parents) != 1 {
+			t.Errorf("squash commit parents = %v, want 1", commits[0].Parents)
+		}
+	})
+
+	t.Run("squash conflict abort", func(t *testing.T) {
+		repo, mainHead, feature := conflictingRepo(t)
+		if _, err := GitMerge(ctx, repo.dir, Commit{Hash: feature}, MergeSquash); err == nil {
+			t.Fatal("want conflict error")
+		}
+		if !GitSquashInProgress(ctx, repo.dir) {
+			t.Fatal("want squash in progress")
+		}
+		if _, err := GitSquashAbort(ctx, repo.dir); err != nil {
+			t.Fatal(err)
+		}
+		if GitSquashInProgress(ctx, repo.dir) {
+			t.Error("squash still in progress")
+		}
+		if head := repo.head(); head != mainHead {
+			t.Errorf("HEAD = %q, want %q", head, mainHead)
+		}
+		if got := repo.read("a.txt"); got != "main\n" {
+			t.Errorf("a.txt = %q, want restored content", got)
+		}
+	})
+}
+
+func TestGitCherryPick(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("conflict continue", func(t *testing.T) {
+		repo, _, feature := conflictingRepo(t)
+		if _, err := GitCherryPick(ctx, repo.dir, Commit{Hash: feature}); err == nil {
+			t.Fatal("want conflict error")
+		}
+		if !GitCherryPickInProgress(ctx, repo.dir) {
+			t.Fatal("want cherry-pick in progress")
+		}
+
+		repo.write("a.txt", "resolved\n")
+		repo.git("add", "a.txt")
+		if _, err := GitCherryPickContinue(ctx, repo.dir); err != nil {
+			t.Fatal(err)
+		}
+		if GitCherryPickInProgress(ctx, repo.dir) {
+			t.Error("cherry-pick still in progress")
+		}
+	})
+
+	t.Run("conflict abort", func(t *testing.T) {
+		repo, mainHead, feature := conflictingRepo(t)
+		if _, err := GitCherryPick(ctx, repo.dir, Commit{Hash: feature}); err == nil {
+			t.Fatal("want conflict error")
+		}
+		if _, err := GitCherryPickAbort(ctx, repo.dir); err != nil {
+			t.Fatal(err)
+		}
+		if GitCherryPickInProgress(ctx, repo.dir) {
+			t.Error("cherry-pick still in progress")
+		}
+		if head := repo.head(); head != mainHead {
+			t.Errorf("HEAD = %q, want %q", head, mainHead)
+		}
+	})
+}
+
+func TestGitRevert(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "1\n")
+	repo.commit("first")
+	repo.write("a.txt", "2\n")
+	second := repo.commit("second")
+
+	if _, err := GitRevert(ctx, repo.dir, Commit{Hash: second}); err != nil {
+		t.Fatal(err)
+	}
+	if GitRevertInProgress(ctx, repo.dir) {
+		t.Error("revert still in progress")
+	}
+	if got := repo.read("a.txt"); got != "1\n" {
+		t.Errorf("a.txt = %q, want reverted content", got)
+	}
+	commits, err := GitCommits(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(commits[0].Subject, `Revert "second"`) {
+		t.Errorf("subject = %q, want revert commit", commits[0].Subject)
+	}
+	if !slices.Equal(commits[0].Parents, []string{second}) {
+		t.Errorf("parents = %v, want [%s]", commits[0].Parents, second)
+	}
+}
+
+func TestGitRevertConflictAbort(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "1\n")
+	repo.commit("first")
+	repo.write("a.txt", "2\n")
+	second := repo.commit("second")
+	repo.write("a.txt", "3\n")
+	head := repo.commit("third")
+
+	// third 已经改过同一行，撤销 second 会产生冲突。
+	if _, err := GitRevert(ctx, repo.dir, Commit{Hash: second}); err == nil {
+		t.Fatal("want conflict error")
+	}
+	if !GitRevertInProgress(ctx, repo.dir) {
+		t.Fatal("want revert in progress")
+	}
+	if _, err := GitRevertAbort(ctx, repo.dir); err != nil {
+		t.Fatal(err)
+	}
+	if GitRevertInProgress(ctx, repo.dir) {
+		t.Error("revert still in progress")
+	}
+	if got := repo.head(); got != head {
+		t.Errorf("HEAD = %q, want %q", got, head)
+	}
+	if got := repo.read("a.txt"); got != "3\n" {
+		t.Errorf("a.txt = %q, want restored content", got)
+	}
+}
+
+func TestGitErrorPassthrough(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "committed\n")
+	repo.commit("first")
+	repo.git("checkout", "-q", "-b", "feature")
+	repo.write("a.txt", "feature\n")
+	repo.commit("feature")
+	repo.checkout("main")
+	repo.write("a.txt", "dirty\n")
+
+	// 本地改动阻塞 checkout 时，gitStderr 应把 git 的原文带出来，而不是只留 exit status。
+	_, err := GitCheckoutBranch(ctx, repo.dir, Branch{Name: "feature"})
+	if err == nil {
+		t.Fatal("want checkout error")
+	}
+	if strings.Contains(err.Error(), "exit status") {
+		t.Errorf("error = %v, want git stderr instead of exit status", err)
+	}
+	if !strings.Contains(err.Error(), "a.txt") {
+		t.Errorf("error = %v, want it to mention the blocking path", err)
+	}
+}
+
+func TestGitCreateDeleteBranch(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "1\n")
+	first := repo.commit("first")
+
+	name, err := GitCreateBranch(ctx, repo.dir, "feature", first)
+	if err != nil || name != "feature" {
+		t.Fatalf("GitCreateBranch = %q, %v", name, err)
+	}
+	if current := strings.TrimSpace(repo.git("symbolic-ref", "--short", "HEAD")); current != "feature" {
+		t.Errorf("current branch = %q, want feature", current)
+	}
+
+	// startPoint 为空时从 HEAD 创建。
+	if name, err := GitCreateBranch(ctx, repo.dir, "from-head", ""); err != nil || name != "from-head" {
+		t.Fatalf("GitCreateBranch(from head) = %q, %v", name, err)
+	}
+
+	repo.checkout("main")
+	if err := GitDeleteBranch(ctx, repo.dir, "feature", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := findBranch(mustBranches(t, ctx, repo.dir), "feature"); ok {
+		t.Error("feature still exists after delete")
+	}
+	if err := GitDeleteBranch(ctx, repo.dir, "feature", false); err == nil {
+		t.Error("want error deleting a missing branch")
+	}
+}
+
+func mustBranches(t *testing.T, ctx context.Context, dir string) []Branch {
+	t.Helper()
+	branches, err := GitBranches(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return branches
+}
+
+func TestGitFileHistory(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "1\n")
+	repo.commit("a1")
+	repo.write("b.txt", "1\n")
+	repo.commit("b1")
+	repo.write("a.txt", "2\n")
+	repo.commit("a2")
+
+	history, err := GitFileHistory(ctx, repo.dir, "a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history) != 2 {
+		t.Fatalf("len(history) = %d (%+v), want 2", len(history), history)
+	}
+	if history[0].Subject != "a2" || history[1].Subject != "a1" {
+		t.Errorf("subjects = [%q, %q], want [a2, a1]", history[0].Subject, history[1].Subject)
+	}
+}
+
+func TestGitLocalFileDiff(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "1\n")
+	repo.commit("first")
+	repo.write("a.txt", "2\n")
+
+	changes, err := GitLocalChanges(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unstaged := changeFor(t, changes, ScopeUnstaged, "a.txt")
+	diff, err := GitLocalFileDiff(ctx, repo.dir, unstaged, DiffOptions{})
+	if err == nil || !strings.Contains(err.Error(), "no diff colorizer available") {
+		t.Fatalf("err = %v, want no colorizer error", err)
+	}
+	if !strings.Contains(diff, "+2") {
+		t.Errorf("unstaged diff = %q, want added line", diff)
+	}
+
+	repo.write("new.txt", "hello\n")
+	changes, err = GitLocalChanges(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	untracked := changeFor(t, changes, ScopeUntracked, "new.txt")
+	diff, _ = GitLocalFileDiff(ctx, repo.dir, untracked, DiffOptions{})
+	if !strings.Contains(diff, "+hello") {
+		t.Errorf("untracked diff = %q, want added line", diff)
+	}
+
+	repo.git("add", "a.txt")
+	changes, err = GitLocalChanges(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staged := changeFor(t, changes, ScopeStaged, "a.txt")
+	diff, _ = GitLocalFileDiff(ctx, repo.dir, staged, DiffOptions{})
+	if !strings.Contains(diff, "+2") {
+		t.Errorf("staged diff = %q, want added line", diff)
+	}
+
+	if _, err := GitLocalFileDiff(ctx, repo.dir, FileChange{Path: "a.txt"}, DiffOptions{}); err == nil {
+		t.Error("want error for unknown change scope")
+	}
+}
+
+func TestGitRepoHead(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "1\n")
+	first := repo.commit("first")
+	repo.write("a.txt", "2\n")
+	second := repo.commit("second")
+	if _, err := GitCreateTag(ctx, repo.dir, "v1", first); err != nil {
+		t.Fatal(err)
+	}
+
+	ref, hash := GitRepoHead(ctx, repo.dir)
+	if ref != "main" || hash != second {
+		t.Errorf("on branch = (%q, %q), want (main, %s)", ref, hash, second)
+	}
+
+	// detached 时优先显示指向该提交的 tag。
+	if _, err := GitCheckout(ctx, repo.dir, "v1"); err != nil {
+		t.Fatal(err)
+	}
+	ref, hash = GitRepoHead(ctx, repo.dir)
+	if ref != "v1" || hash != first {
+		t.Errorf("detached at tag = (%q, %q), want (v1, %s)", ref, hash, first)
+	}
+
+	// 没有 tag 时回退到 7 位短 hash。
+	repo.checkout(second)
+	ref, hash = GitRepoHead(ctx, repo.dir)
+	if want := shortHash(second); ref != want || hash != second {
+		t.Errorf("detached at commit = (%q, %q), want (%s, %s)", ref, hash, want, second)
+	}
+}
+
+func TestGitRoot(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("sub/file.txt", "x\n")
+	repo.commit("first")
+
+	got, err := filepath.EvalSymlinks(GitRoot(ctx, filepath.Join(repo.dir, "sub")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Errorf("GitRoot(sub) = %q, want %q", got, want)
+	}
+
+	// 不在仓库内时原样返回。
+	outside := t.TempDir()
+	if got := GitRoot(ctx, outside); got != outside {
+		t.Errorf("GitRoot(outside) = %q, want %q", got, outside)
+	}
+}
+
+func TestGitCheckoutRemoteBranch(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "1\n")
+	head := repo.commit("first")
+	// checkout --track 要求 origin 已配置，这里用一个空的裸仓库充当远端。
+	remoteDir := t.TempDir()
+	repo.git("init", "--bare", "-q", filepath.Join(remoteDir, "remote.git"))
+	repo.git("remote", "add", "origin", filepath.Join(remoteDir, "remote.git"))
+	repo.git("update-ref", "refs/remotes/origin/feature", head)
+
+	local, err := GitCheckoutBranch(ctx, repo.dir, Branch{Name: "origin/feature", Remote: true, RemoteName: "origin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if local != "feature" {
+		t.Errorf("checkout returned %q, want feature", local)
+	}
+	if current := strings.TrimSpace(repo.git("symbolic-ref", "--short", "HEAD")); current != "feature" {
+		t.Errorf("current branch = %q, want feature", current)
+	}
+	if upstream := strings.TrimSpace(repo.git("rev-parse", "--abbrev-ref", "@{u}")); upstream != "origin/feature" {
+		t.Errorf("upstream = %q, want origin/feature", upstream)
+	}
+}
+
+func TestGitEmptyRepo(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	if _, err := GitCommits(ctx, repo.dir); err == nil {
+		t.Error("GitCommits on empty repo should fail")
+	}
+	// 还没有提交时 HEAD 仍指向分支，hash 为空。
+	if ref, hash := GitRepoHead(ctx, repo.dir); ref != "main" || hash != "" {
+		t.Errorf("GitRepoHead = (%q, %q), want (main, \"\")", ref, hash)
+	}
+	branches, err := GitBranches(ctx, repo.dir)
+	if err != nil || len(branches) != 0 {
+		t.Errorf("GitBranches = %+v, %v, want none", branches, err)
+	}
+	tags, err := GitTags(ctx, repo.dir)
+	if err != nil || len(tags) != 0 {
+		t.Errorf("GitTags = %+v, %v, want none", tags, err)
+	}
+	changes, err := GitLocalChanges(ctx, repo.dir)
+	if err != nil || len(changes) != 0 {
+		t.Errorf("GitLocalChanges = %+v, %v, want none", changes, err)
+	}
+
+	// 没有 HEAD 时 unstage 用 rm --cached 把文件移出索引。
+	repo.write("new.txt", "new\n")
+	repo.git("add", "new.txt")
+	if err := GitUnstage(ctx, repo.dir, []FileChange{{Path: "new.txt"}}); err != nil {
+		t.Fatal(err)
+	}
+	changes, err = GitLocalChanges(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := changeFor(t, changes, ScopeUntracked, "new.txt").Status; got != "?" {
+		t.Errorf("new.txt status = %q, want ?", got)
+	}
+
+	// 丢弃已暂存的新文件时同样要删掉工作区文件。
+	repo.git("add", "new.txt")
+	if err := GitDiscard(ctx, repo.dir, FileChange{Status: "A", Path: "new.txt", Scope: ScopeStaged}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(repo.dir, "new.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("new.txt still exists, err = %v", err)
+	}
+}

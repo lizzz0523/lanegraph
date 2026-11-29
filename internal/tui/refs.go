@@ -262,10 +262,9 @@ func buildRefTree(branches []core.Branch, tags []core.Tag, selection map[string]
 		ref.name = branch.LocalName()
 		if branch.RemoteName != "" {
 			ref.group = "remote/" + branch.RemoteName
-			folderNode, ok := remoteFolders[branch.RemoteName]
-			if !ok {
+			if _, ok := remoteFolders[branch.RemoteName]; !ok {
 				folder := folder{key: "remote/" + branch.RemoteName, name: branch.RemoteName}
-				folderNode = tview.NewTreeNode(folderLabel(folder, filter != "")).
+				folderNode := tview.NewTreeNode(folderLabel(folder, filter != "")).
 					SetReference(folder).
 					SetExpanded(filter != "").
 					SetSelectedTextStyle(selectedStyle)
