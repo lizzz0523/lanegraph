@@ -133,7 +133,7 @@ var keyBindings = []struct {
 }{
 	{"Global", []keyBinding{
 		{keyLabel(keymap.help), "Show this help"},
-		{keyLabel(keymap.quit) + " / Ctrl+Q", "Quit"},
+		{keyLabel(keymap.quit) + " / Ctrl+C", "Quit"},
 		{keyLabel(keymap.globalPull), "Pull current branch"},
 		{keyLabel(keymap.globalPush), "Push current branch"},
 		{keyLabel(keymap.globalFetch), "Fetch remote branches and tags"},

@@ -136,7 +136,7 @@ func (t *TUI) Run() error {
 	})
 
 	app.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		// 弹窗显示时，Esc/q 只关闭弹窗；Ctrl+Q 仍然随时可退出。
+		// 弹窗显示时，Esc/q 只关闭弹窗；Ctrl+C 仍然随时可退出。
 		// Tab/Backtab 在弹窗内部循环焦点。
 		if t.helpVisible {
 			switch event.Key() {
@@ -229,10 +229,10 @@ func (t *TUI) Run() error {
 		filtering := t.refFilter != nil && t.refFilter.HasFocus()
 		committing := (t.commitSubject != nil && t.commitSubject.HasFocus()) ||
 			(t.commitDescription != nil && t.commitDescription.HasFocus())
-		// filter 和 commit 输入框里要能正常输入字母；Ctrl+Q 仍然随时可退出。
+		// filter 和 commit 输入框里要能正常输入字母；Ctrl+C 仍然随时可退出。
 		typing := filtering || committing
 		switch {
-		case event.Key() == tcell.KeyCtrlQ || (event.Key() == tcell.KeyRune && event.Rune() == keymap.quit && !typing && !t.popupVisible()):
+		case event.Key() == tcell.KeyCtrlC || (event.Key() == tcell.KeyRune && event.Rune() == keymap.quit && !typing && !t.popupVisible()):
 			t.quit()
 			return nil
 		case event.Key() == tcell.KeyEscape && filtering:
