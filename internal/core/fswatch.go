@@ -20,8 +20,8 @@ const (
 // FSWatcher 是工作区和 index 的文件事件源。
 // 检测到变化时只向 Events 发脉冲，不关心消费者是谁。
 type FSWatcher struct {
-	repo    string
 	gitDir  string
+	rootDir string // 工作区根目录，GitTrackedDirs 返回的相对路径以它为基准
 	watcher *fsnotify.Watcher
 	watched map[string]struct{}
 	eventCh chan struct{}
@@ -35,8 +35,8 @@ type FSWatcher struct {
 }
 
 // NewFSWatcher 创建并启动监听器；任何一步失败都返回错误，由调用方决定是否退回轮询。
-func NewFSWatcher(ctx context.Context, repo string) (*FSWatcher, error) {
-	gitDir, err := GitDir(ctx, repo)
+func NewFSWatcher(ctx context.Context, rootDir string) (*FSWatcher, error) {
+	gitDir, err := GitDir(ctx, rootDir)
 	if err != nil {
 		return nil, err
 	}
@@ -47,8 +47,8 @@ func NewFSWatcher(ctx context.Context, repo string) (*FSWatcher, error) {
 	}
 
 	w := &FSWatcher{
-		repo:    repo,
 		gitDir:  gitDir,
+		rootDir: rootDir,
 		watcher: watcher,
 		watched: make(map[string]struct{}),
 		eventCh: make(chan struct{}, 1),
@@ -173,7 +173,7 @@ func (w *FSWatcher) schedule() {
 
 // syncWatches 按当前 tracked 目录增删 watch；已经加上的目录失败时保留部分监听。
 func (w *FSWatcher) syncWatches(ctx context.Context) error {
-	dirs, err := GitTrackedDirs(ctx, w.repo)
+	dirs, err := GitTrackedDirs(ctx, w.rootDir)
 	if err != nil {
 		return err
 	}

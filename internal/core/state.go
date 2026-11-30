@@ -62,7 +62,7 @@ func NewState(ctx context.Context, args Args) (State, error) {
 		s.Repaint = &RepaintStats{}
 	}
 
-	repo := GitRoot(ctx, args.Repo)
+	repo := GitRoot(ctx, args.Path)
 	s.Repo = repo
 
 	refs, err := s.Refs(ctx)
