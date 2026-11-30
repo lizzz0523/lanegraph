@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -19,6 +20,55 @@ func GitRoot(ctx context.Context, repo string) string {
 		return repo
 	}
 	return root
+}
+
+// GitDir 返回仓库的 git 元数据目录；linked worktree、submodule 下也能正确定位。
+func GitDir(ctx context.Context, repo string) (string, error) {
+	dir, err := gitOutputTrimmed(ctx, repo, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return "", fmt.Errorf("git rev-parse git-dir error: %w", gitStderr(err))
+	}
+	if dir == "" {
+		return "", fmt.Errorf("git rev-parse git-dir error: empty output")
+	}
+	return filepath.Clean(dir), nil
+}
+
+// GitTrackedDirs 返回需要监听的目录（绝对路径，含仓库根目录）：
+// 已跟踪文件所在的目录及其所有祖先目录，用于及时发现新建的未跟踪文件；
+// 不含 ignored 目录，避免监听 node_modules 这类大目录。
+func GitTrackedDirs(ctx context.Context, repo string) ([]string, error) {
+	output, err := gitOutput(ctx, repo, nil, "ls-files", "-z")
+	if err != nil {
+		return nil, fmt.Errorf("git ls-files error: %w", gitStderr(err))
+	}
+
+	dirs := map[string]struct{}{filepath.Clean(repo): {}}
+	for _, path := range strings.Split(output, "\x00") {
+		if path == "" {
+			continue
+		}
+		// 同时加入所有祖先目录，才能及时发现这些目录里新建的未跟踪文件。
+		dir := filepath.Dir(filepath.FromSlash(path))
+		for {
+			abs := repo
+			if dir != "." {
+				abs = filepath.Join(repo, dir)
+			}
+			dirs[filepath.Clean(abs)] = struct{}{}
+			if dir == "." {
+				break
+			}
+			dir = filepath.Dir(dir)
+		}
+	}
+
+	result := make([]string, 0, len(dirs))
+	for dir := range dirs {
+		result = append(result, dir)
+	}
+	sort.Strings(result)
+	return result, nil
 }
 
 // GitRepoHead 返回 HEAD 的显示名和 hash。
