@@ -87,11 +87,11 @@ type listView struct {
 	highlightStyle tcell.Style
 	activated      func()
 
-	cache cellCache[listLineKey] // 按行缓存，SetItems 时清空
+	cache cellCache[listCacheKey] // 按行缓存，SetItems 时清空
 }
 
-// listLineKey 标识一次行绘制；style 是绘制前这一行的底色，Print 会沿用已有背景。
-type listLineKey struct {
+// listCacheKey 标识一次行绘制；style 是绘制前这一行的底色，Print 会沿用已有背景。
+type listCacheKey struct {
 	item, line, width int
 	style             tcell.Style
 }
@@ -146,8 +146,8 @@ func (v *listView) Draw(screen tcell.Screen) {
 			}
 
 			_, _, rowStyle, _ := screen.GetContent(x, y+row)
-			key := listLineKey{item: i, line: j, width: width, style: rowStyle}
-			v.cache.draw(screen, key, x, y+row, width, 1, func() listLineKey {
+			key := listCacheKey{item: i, line: j, width: width, style: rowStyle}
+			v.cache.draw(screen, key, x, y+row, width, 1, func() listCacheKey {
 				tview.Print(screen, line, x, y+row, width, tview.AlignLeft, colorText.cell)
 				return key
 			})
@@ -426,11 +426,11 @@ type diffView struct {
 	hoverEnabled bool
 	hunkLines    []bool // 按逻辑行记录是否跳过悬停（hunk 标题及分隔线）
 
-	cache cellCache[diffContentKey] // 内容区缓存，SetText 时清空
+	cache cellCache[diffCacheKey] // 内容区缓存，SetText 时清空
 }
 
-// diffContentKey 标识一次内容区绘制；TextView 会先把内容区整块铺上底色，不依赖已有背景。
-type diffContentKey struct {
+// diffCacheKey 标识一次内容区绘制；TextView 会先把内容区整块铺上底色，不依赖已有背景。
+type diffCacheKey struct {
 	top, left           int
 	x, y, width, height int
 }
@@ -456,8 +456,8 @@ func (v *diffView) Draw(screen tcell.Screen) {
 
 	top, left := v.GetScrollOffset()
 	x, y, width, height := v.GetInnerRect()
-	key := diffContentKey{top: top, left: left, x: x, y: y, width: width, height: height}
-	v.cache.draw(screen, key, x, y, width, height, func() diffContentKey {
+	key := diffCacheKey{top: top, left: left, x: x, y: y, width: width, height: height}
+	v.cache.draw(screen, key, x, y, width, height, func() diffCacheKey {
 		v.TextView.Draw(screen)
 		key.top, key.left = v.GetScrollOffset()
 		return key
