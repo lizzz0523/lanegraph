@@ -279,6 +279,55 @@ func (m *formText) SetFormAttributes(_ int, labelColor, bgColor, fieldTextColor,
 	return m.TextView.SetFormAttributes(0, labelColor, bgColor, fieldTextColor, fieldBgColor)
 }
 
+// screenCell 是从屏幕上读回的一个格子，用来原样画回去。
+type screenCell struct {
+	mainc rune
+	combc []rune
+	style tcell.Style
+}
+
+// cellCache 记住一块区域画出来的格子，key 相同时直接画回，省掉 tview 每帧重新解析颜色标签。
+// key 必须覆盖影响绘制结果的全部因素，包括绘制前区域里已有的底色：tview.Print 会沿用已有背景。
+// 每帧绘制前调用 next，上一帧没用到的条目随之丢弃；内容变化时调用 reset。
+type cellCache[K comparable] struct {
+	prev, curr map[K][]screenCell
+}
+
+func (c *cellCache[K]) next() {
+	c.prev, c.curr = c.curr, make(map[K][]screenCell, len(c.curr))
+}
+
+func (c *cellCache[K]) reset() {
+	c.prev, c.curr = nil, nil
+}
+
+// draw 在给定区域内绘制：命中时画回缓存的格子，否则调用 render 绘制并读回结果。
+// render 返回实际存放的 key：绘制过程可能修正状态（例如越界的滚动位置），按修正后的状态存放。
+func (c *cellCache[K]) draw(screen tcell.Screen, key K, x, y, width, height int, render func() K) {
+	cells, ok := c.curr[key]
+	if !ok {
+		cells, ok = c.prev[key]
+	}
+	if ok {
+		for i, cell := range cells {
+			screen.SetContent(x+i%width, y+i/width, cell.mainc, cell.combc, cell.style)
+		}
+	} else {
+		key = render()
+		cells = make([]screenCell, 0, width*height)
+		for cy := y; cy < y+height; cy++ {
+			for cx := x; cx < x+width; cx++ {
+				mainc, combc, style, _ := screen.GetContent(cx, cy)
+				cells = append(cells, screenCell{mainc: mainc, combc: combc, style: style})
+			}
+		}
+	}
+	if c.curr == nil {
+		c.curr = make(map[K][]screenCell)
+	}
+	c.curr[key] = cells
+}
+
 // listView 把视口偏移和选中项分开，使滚轮只滚动内容。
 // tview.List 的 Draw 会强制让选中项保持可见，无法做到这一点。
 // 每个 item 可以包含多行，选中、对比高亮和悬停按 item 生效。
@@ -302,6 +351,14 @@ type listView struct {
 	highlight      func(index int)
 	highlightStyle tcell.Style
 	activated      func()
+
+	cache cellCache[listLineKey] // 按行缓存，SetItems 时清空
+}
+
+// listLineKey 标识一次行绘制；style 是绘制前这一行的底色，Print 会沿用已有背景。
+type listLineKey struct {
+	item, line, width int
+	style             tcell.Style
 }
 
 func newListView(selectedStyle, highlightStyle tcell.Style) *listView {
@@ -332,6 +389,7 @@ func (v *listView) Draw(screen tcell.Screen) {
 	first := sort.Search(len(v.items), func(i int) bool {
 		return v.starts[i]+len(v.items[i]) > v.offset
 	})
+	v.cache.next()
 	for i := first; i < len(v.items); i++ {
 		for j, line := range v.items[i] {
 			row := v.starts[i] + j - v.offset
@@ -341,6 +399,7 @@ func (v *listView) Draw(screen tcell.Screen) {
 			if row >= height {
 				return
 			}
+
 			style := v.selectedStyle
 			if i == v.marked && i != v.current {
 				style = v.highlightStyle
@@ -350,7 +409,13 @@ func (v *listView) Draw(screen tcell.Screen) {
 					screen.SetContent(x+bx, y+row, ' ', nil, style)
 				}
 			}
-			tview.Print(screen, line, x, y+row, width, tview.AlignLeft, colorText.cell)
+
+			_, _, rowStyle, _ := screen.GetContent(x, y+row)
+			key := listLineKey{item: i, line: j, width: width, style: rowStyle}
+			v.cache.draw(screen, key, x, y+row, width, 1, func() listLineKey {
+				tview.Print(screen, line, x, y+row, width, tview.AlignLeft, colorText.cell)
+				return key
+			})
 		}
 	}
 }
@@ -450,6 +515,7 @@ func (v *listView) MouseHandler() func(action tview.MouseAction, event *tcell.Ev
 // SetItems 替换全部 item，并重新计算每个 item 的起始行号。
 func (v *listView) SetItems(items [][]string) {
 	v.items = items
+	v.cache.reset()
 	v.starts = make([]int, len(items))
 	v.total = 0
 	for i, item := range items {
@@ -686,6 +752,14 @@ type diffView struct {
 	hover        int
 	hoverEnabled bool
 	hunkLines    []bool // 按逻辑行记录是否跳过悬停（hunk 标题及分隔线）
+
+	cache cellCache[diffContentKey] // 内容区缓存，SetText 时清空
+}
+
+// diffContentKey 标识一次内容区绘制；TextView 会先把内容区整块铺上底色，不依赖已有背景。
+type diffContentKey struct {
+	top, left           int
+	x, y, width, height int
 }
 
 func newDiffView() *diffView {
@@ -700,15 +774,27 @@ func newDiffView() *diffView {
 }
 
 // Draw 在 TextView 画完文本后叠加悬停行背景，保留每行原有的前景色和属性。
+// 命中缓存时 TextView 只画边框和标题，内容区从缓存画回。
+// 悬停必须在 cache.draw 之后叠加：缓存只存 TextView 的原始输出，key 里因此不含 hover。
 func (v *diffView) Draw(screen tcell.Screen) {
-	v.TextView.Draw(screen)
+	v.TextView.DrawForSubclass(screen, v.TextView)
+
+	v.cache.next()
+
+	top, left := v.GetScrollOffset()
+	x, y, width, height := v.GetInnerRect()
+	key := diffContentKey{top: top, left: left, x: x, y: y, width: width, height: height}
+	v.cache.draw(screen, key, x, y, width, height, func() diffContentKey {
+		v.TextView.Draw(screen)
+		key.top, key.left = v.GetScrollOffset()
+		return key
+	})
+
 	if v.hover < 0 {
 		return
 	}
 
-	x, y, width, height := v.GetInnerRect()
-	offset, _ := v.GetScrollOffset()
-	row := y + v.hover - offset
+	row := y + v.hover - key.top
 	if row < y || row >= y+height {
 		return
 	}
@@ -768,6 +854,7 @@ var diffHunkLinePattern = regexp.MustCompile(`^(?:@@|─|-\d+(?:,\d+)?\s+\+\d+(?
 // SetText 更新 diff 文本，并重新标记 hunk 标题；旧的高亮行不能沿用到新内容。
 func (v *diffView) SetText(text string) *diffView {
 	v.TextView.SetText(text)
+	v.cache.reset()
 	v.hover = -1
 	lines := strings.Split(v.TextView.GetText(true), "\n")
 	v.hunkLines = make([]bool, len(lines))
@@ -1573,8 +1660,9 @@ func (c *repaintChart) Draw(screen tcell.Screen) {
 		totalLevels = min(totalLevels, maxLevels)
 		frameLevels = min(frameLevels, totalLevels)
 
+		// drawInterval 只是节流间隔，略超一帧只会让下一帧稍晚；超过两帧才算明显卡顿。
 		frameColor := colorAccent.cell
-		if col.Peak > drawInterval {
+		if col.Peak > 2*drawInterval {
 			frameColor = colorDanger.cell
 		}
 

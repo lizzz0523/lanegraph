@@ -317,6 +317,10 @@ func (t *TUI) Run() error {
 
 	app.SetAfterDrawFunc(func(screen tcell.Screen) {
 		t.drawDiffBadges(screen)
+		// 只有弹窗会压住宽字符，没有弹窗时省掉整屏扫描。
+		if t.popupVisible() {
+			t.fixWideOverlaps(screen)
+		}
 	})
 
 	t.app = app
@@ -339,7 +343,6 @@ const drawInterval = 16 * time.Millisecond
 // tuiScreen 限制整屏绘制的频率。tview 每处理一个鼠标事件都会同步整屏重绘，
 // 快速滚轮时事件产生得比绘制快，在队列里积压，反向滚动要等旧事件处理完才有反应。
 // 合并成每帧最多绘制一次后，积压的事件只改滚动位置，队列很快就能排空。
-// 刷新前还会修正压在弹窗边框上的宽字符，见 fixWideOverlaps。
 type tuiScreen struct {
 	tcell.Screen
 
@@ -382,7 +385,6 @@ func (s *tuiScreen) Show() {
 		s.skipped = false
 		return
 	}
-	s.fixWideOverlaps()
 	if s.onFrame == nil {
 		s.Screen.Show()
 		return
@@ -390,25 +392,6 @@ func (s *tuiScreen) Show() {
 	drawn := time.Now()
 	s.Screen.Show()
 	s.onFrame(s.last, drawn, time.Now())
-}
-
-// fixWideOverlaps 让被弹窗压住半个格子的宽字符让位。
-// tcell 画宽字符时会连它的第二格一起跳过（tScreen.draw 里 x += width-1），
-// 第二格如果被后画的弹窗边框占用，这一格就永远发不到终端，看起来像边框缺了一段。
-// tview 画出来的宽字符第二格都是空格，所以第二格不是空格时就是被上层控件覆盖了。
-func (s *tuiScreen) fixWideOverlaps() {
-	width, height := s.Size()
-	for y := 0; y < height; y++ {
-		for x := 0; x < width-1; x++ {
-			_, _, style, cellWidth := s.GetContent(x, y)
-			if cellWidth < 2 {
-				continue
-			}
-			if mainc, _, _, _ := s.GetContent(x+1, y); mainc != ' ' {
-				s.SetContent(x, y, ' ', nil, style)
-			}
-		}
-	}
 }
 
 /** SETUP */
@@ -1369,6 +1352,25 @@ func (t *TUI) closePopup(name string) {
 // popupVisible 表示有弹窗正在显示；用于屏蔽底层快捷键和防止弹窗叠加。
 func (t *TUI) popupVisible() bool {
 	return t.helpVisible || t.promptVisible || t.rebaseVisible || t.rewordVisible || t.historyVisible || t.commitVisible || t.consoleVisible
+}
+
+// fixWideOverlaps 让被弹窗压住半个格子的宽字符让位。
+// tcell 画宽字符时会连它的第二格一起跳过（tScreen.draw 里 x += width-1），
+// 第二格如果被后画的弹窗边框占用，这一格就永远发不到终端，看起来像边框缺了一段。
+// tview 画出来的宽字符第二格都是空格，所以第二格不是空格时就是被上层控件覆盖了。
+func (t *TUI) fixWideOverlaps(screen tcell.Screen) {
+	width, height := screen.Size()
+	for y := 0; y < height; y++ {
+		for x := 0; x < width-1; x++ {
+			_, _, style, cellWidth := screen.GetContent(x, y)
+			if cellWidth < 2 {
+				continue
+			}
+			if mainc, _, _, _ := screen.GetContent(x+1, y); mainc != ' ' {
+				screen.SetContent(x, y, ' ', nil, style)
+			}
+		}
+	}
 }
 
 // scrollFocusable 是内嵌 *tview.Box 的控件（TextView / TreeView / List 都满足）。
