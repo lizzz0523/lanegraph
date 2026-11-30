@@ -1337,7 +1337,7 @@ func (t *TUI) setupNotify(screen *tuiScreen) {
 		app:           t.app,
 		repo:          t.Repo,
 		snapshot:      t.RefsSnapshot,
-		interval:      notifyInterval,
+		refsInterval:  notifyRefsInterval,
 		localInterval: notifyLocalInterval,
 		focused:       true,
 	}

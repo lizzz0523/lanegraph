@@ -60,16 +60,16 @@ type Task[T, K any] struct {
 	closed  bool
 	loopWG  sync.WaitGroup
 
-	wake chan struct{}
-	done chan struct{}
+	wakeCh chan struct{}
+	doneCh chan struct{}
 }
 
 func New[T, K any](cfg Config[T, K]) *Task[T, K] {
 	return &Task[T, K]{
-		cfg:   cfg,
-		cache: newCache[T](defaultCacheSize),
-		wake:  make(chan struct{}, 1),
-		done:  make(chan struct{}),
+		cfg:    cfg,
+		cache:  newCache[T](defaultCacheSize),
+		wakeCh: make(chan struct{}, 1),
+		doneCh: make(chan struct{}),
 	}
 }
 
@@ -168,7 +168,7 @@ func (t *Task[T, K]) Close() {
 		return
 	}
 	t.closed = true
-	close(t.done)
+	close(t.doneCh)
 	cancel := t.slot.cancel
 	t.slot.cancel = nil
 	t.mu.Unlock()
@@ -205,7 +205,7 @@ func (t *Task[T, K]) startTask(arg K) {
 	}
 	t.start()
 	select {
-	case t.wake <- struct{}{}:
+	case t.wakeCh <- struct{}{}:
 	default:
 	}
 }
@@ -229,9 +229,9 @@ func (t *Task[T, K]) start() {
 func (t *Task[T, K]) loop() {
 	for {
 		select {
-		case <-t.done:
+		case <-t.doneCh:
 			return
-		case <-t.wake:
+		case <-t.wakeCh:
 		}
 
 		t.mu.Lock()
