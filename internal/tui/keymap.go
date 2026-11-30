@@ -189,8 +189,8 @@ var keyBindings = []struct {
 	{"File Diff", []keyBinding{
 		{keyLabel(keymap.diffWhitespace), "Toggle whitespace"},
 		{keyLabel(keymap.diffSideBySide), "Toggle side-by-side view"},
-		{keyLabel(keymap.diffContextDown) + " / " + keyLabel(keymap.diffContextUp), "Decrease or increase diff context"},
 		{keyLabel(keymap.diffFullContext), "Toggle full file diff"},
+		{keyLabel(keymap.diffContextDown) + " / " + keyLabel(keymap.diffContextUp), "Decrease or increase diff context"},
 	}},
 	{"Navigation", []keyBinding{
 		{"↑ / ↓ or " + keyLabel(keymap.listDown) + " / " + keyLabel(keymap.listUp), "Move cursor"},
