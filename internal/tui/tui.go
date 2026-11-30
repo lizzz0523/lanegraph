@@ -116,6 +116,8 @@ func (t *TUI) Run() error {
 		return err
 	}
 	screen := &tuiScreen{Screen: base, app: app}
+	screen.onRequest = t.RecordRepaintRequest
+	screen.onFrame = t.RecordRepaintFrame
 
 	// SetScreen 必须在 EnableMouse 之前：预先设置的 screen 不会在 Run 中再开启鼠标。
 	app.SetScreen(screen).
@@ -344,7 +346,11 @@ type tuiScreen struct {
 	app     *tview.Application
 	pending bool      // 已安排补画，期间不再重复排队
 	skipped bool      // 本次绘制被跳过，紧接着的 Show 也要跳过
-	last    time.Time // 上次整屏绘制的时间
+	last    time.Time // 上次整屏绘制的时间，同时作为本帧耗时起点
+
+	// 重绘统计回调；tuiScreen 只上报原始时间，不做聚合，非 Debug 模式下由 State 直接返回。
+	onRequest func(at time.Time, skipped bool)
+	onFrame   func(start, drawn, flushed time.Time)
 }
 
 // beforeDraw 作为 BeforeDrawFunc：距上次绘制不足一帧时跳过本次绘制，并安排到期后补画。
@@ -352,6 +358,9 @@ type tuiScreen struct {
 func (s *tuiScreen) beforeDraw(tcell.Screen) bool {
 	if wait := drawInterval - time.Since(s.last); wait > 0 {
 		s.skipped = true
+		if s.onRequest != nil {
+			s.onRequest(time.Now(), true)
+		}
 		if !s.pending {
 			s.pending = true
 			time.AfterFunc(wait, func() {
@@ -361,6 +370,9 @@ func (s *tuiScreen) beforeDraw(tcell.Screen) bool {
 		return true
 	}
 	s.last = time.Now()
+	if s.onRequest != nil {
+		s.onRequest(s.last, false)
+	}
 	return false
 }
 
@@ -371,7 +383,13 @@ func (s *tuiScreen) Show() {
 		return
 	}
 	s.fixWideOverlaps()
+	if s.onFrame == nil {
+		s.Screen.Show()
+		return
+	}
+	drawn := time.Now()
 	s.Screen.Show()
+	s.onFrame(s.last, drawn, time.Now())
 }
 
 // fixWideOverlaps 让被弹窗压住半个格子的宽字符让位。
@@ -2752,7 +2770,7 @@ func (t *TUI) openConsole() {
 		return
 	}
 
-	view := newConsoleView(t.DebugLog, t.borderFocusColor)
+	view := newConsoleView(t.DebugLog.Entries(), t.Repaint, t.borderFocusColor)
 	t.focusOnScroll(view.text)
 
 	t.consoleView = view
@@ -4128,7 +4146,7 @@ func (t *TUI) recordStatus(slot, message string) {
 	}
 	t.AppendDebugLog(message)
 	if t.consoleVisible {
-		t.consoleView.SetMessages(t.DebugLog)
+		t.consoleView.SetMessages(t.DebugLog.Entries())
 	}
 }
 

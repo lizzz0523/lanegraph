@@ -47,12 +47,18 @@ type State struct {
 
 	// Debug 表示启动时是否通过 --debug / -D 开启了调试模式。
 	Debug bool
-	// DebugLog 记录最近的调试信息；仅在 Debug 为 true 时追加。
-	DebugLog []DebugLogEntry
+	// DebugLog 记录最近的调试信息；未开启调试时为 nil。
+	DebugLog *DebugLog
+	// Repaint 记录 Debug 模式下的重绘统计；未开启调试时为 nil。
+	Repaint *RepaintStats
 }
 
 func NewState(ctx context.Context, args Args) (State, error) {
 	s := State{IgnoreWhitespace: true, ContextSize: DefaultDiffContextSize, Colorizers: detectDiffColorizers(), Debug: args.Debug}
+	if args.Debug {
+		s.DebugLog = &DebugLog{}
+		s.Repaint = &RepaintStats{}
+	}
 
 	repo := GitRoot(ctx, args.Repo)
 	s.Repo = repo
@@ -351,22 +357,37 @@ func (s *State) OpenFile(path string) error {
 
 /** DEBUG */
 
-// DebugLogEntry 是带时间的一条调试信息。
-type DebugLogEntry struct {
-	Time    time.Time
-	Message string
-}
-
-// debugLogLimit 是 Debug 模式保留的调试信息条数。
-const debugLogLimit = 100
-
 // AppendDebugLog 记录一条调试信息；仅在 Debug 为 true 时保留最近 debugLogLimit 条。
 func (s *State) AppendDebugLog(message string) {
-	if !s.Debug || message == "" {
+	if !s.Debug {
 		return
 	}
-	s.DebugLog = append(s.DebugLog, DebugLogEntry{Time: time.Now(), Message: message})
-	if len(s.DebugLog) > debugLogLimit {
-		s.DebugLog = s.DebugLog[len(s.DebugLog)-debugLogLimit:]
+	if s.DebugLog == nil {
+		s.DebugLog = &DebugLog{}
 	}
+	s.DebugLog.Append(message)
+}
+
+// RecordRepaintRequest 记录一次绘制请求；仅在 Debug 为 true 时生效。
+func (s *State) RecordRepaintRequest(at time.Time, skipped bool) {
+	if !s.Debug {
+		return
+	}
+	s.repaintStats().Request(at, skipped)
+}
+
+// RecordRepaintFrame 记录一帧实际绘制；仅在 Debug 为 true 时生效。
+func (s *State) RecordRepaintFrame(start, drawn, flushed time.Time) {
+	if !s.Debug {
+		return
+	}
+	s.repaintStats().Frame(start, drawn, flushed)
+}
+
+// repaintStats 返回重绘统计，未初始化时补上。
+func (s *State) repaintStats() *RepaintStats {
+	if s.Repaint == nil {
+		s.Repaint = &RepaintStats{}
+	}
+	return s.Repaint
 }

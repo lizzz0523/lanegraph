@@ -2,9 +2,11 @@ package tui
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/lizzz0523/lanegraph/internal/core"
 
@@ -1379,8 +1381,9 @@ type consoleView struct {
 	text *tview.TextView
 }
 
-func newConsoleView(entries []core.DebugLogEntry, focusColor tcell.Color) *consoleView {
+func newConsoleView(entries []core.DebugLogEntry, stats *core.RepaintStats, focusColor tcell.Color) *consoleView {
 	v := &consoleView{}
+	chart := newRepaintChart(stats)
 
 	text := tview.NewTextView().
 		SetDynamicColors(true).
@@ -1398,11 +1401,12 @@ func newConsoleView(entries []core.DebugLogEntry, focusColor tcell.Color) *conso
 		Foreground(focusColor).
 		Background(colorPopup.cell))
 
-	// 弹窗宽高和留白与文件历史弹窗一致。
+	// 顶部留一行，重绘柱状图固定在日志上方，日志占据剩余空间。
 	inner := tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(nil, 3, 0, false).
+		AddItem(nil, 1, 0, false).
+		AddItem(chart, 6, 0, false).
 		AddItem(text, 0, 1, true).
-		AddItem(nil, 3, 0, false)
+		AddItem(nil, 1, 0, false)
 
 	v.view = tview.NewFlex().
 		AddItem(nil, 18, 0, false).
@@ -1432,4 +1436,147 @@ func (v *consoleView) SetMessages(entries []core.DebugLogEntry) {
 // focusables 返回 Tab 循环的焦点顺序。
 func (v *consoleView) focusables() []tview.Primitive {
 	return []tview.Primitive{v.text}
+}
+
+// repaintChart 是 Debug 控制台顶部的重绘柱状图。
+// 实心部分是实际绘制帧，顶上浅色的一截是被节流跳过的请求。
+type repaintChart struct {
+	*tview.Box
+	stats *core.RepaintStats
+}
+
+// repaintBlocks 把 1/8 格映射成方块字符，索引 0 为空。
+var repaintBlocks = [...]rune{' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'}
+
+func newRepaintChart(stats *core.RepaintStats) *repaintChart {
+	c := &repaintChart{Box: tview.NewBox(), stats: stats}
+	c.SetBorder(true).
+		SetTitle(" repaint ").
+		SetTitleAlign(tview.AlignLeft).
+		SetBorderStyle(tcell.StyleDefault.
+			Foreground(colorBorder.cell).
+			Background(colorPopup.cell))
+	c.SetBackgroundColor(colorPopup.cell)
+	return c
+}
+
+// Draw 画一行统计信息和若干行柱状图。
+func (c *repaintChart) Draw(screen tcell.Screen) {
+	c.Box.DrawForSubclass(screen, c)
+	x, y, width, height := c.GetInnerRect()
+	if width <= 0 || height <= 0 {
+		return
+	}
+
+	if c.stats == nil {
+		tview.Print(screen, "repaint stats unavailable", x, y, width, tview.AlignLeft, colorMuted.cell)
+		return
+	}
+
+	columns := c.stats.Columns(time.Now(), width)
+	if len(columns) == 0 {
+		return
+	}
+
+	// 汇总窗口数据：标题行显示平均速率、平均绘制耗时和单帧峰值。
+	var seconds, requests, frames int
+	var drawSum, peak time.Duration
+	var maxRate float64
+	for _, col := range columns {
+		seconds += col.Seconds
+		requests += col.Requests
+		frames += col.Frames
+		drawSum += col.Draw
+		if col.Peak > peak {
+			peak = col.Peak
+		}
+		if col.Seconds > 0 {
+			maxRate = math.Max(maxRate, float64(col.Requests)/float64(col.Seconds))
+		}
+	}
+
+	// 至少按一帧的节流上限缩放，避免空闲时的小波动被放大；
+	// 超过上限时按窗口峰值放大，并在右侧标出实际刻度。
+	scale := math.Max(maxRate, float64(time.Second/drawInterval))
+	if scale <= 0 {
+		scale = 1
+	}
+	avgRate, avgDraw := 0.0, 0.0
+	if seconds > 0 {
+		avgRate = float64(requests) / float64(seconds)
+	}
+	if frames > 0 {
+		avgDraw = float64(drawSum) / float64(frames) / float64(time.Millisecond)
+	}
+
+	scaleLabel := fmt.Sprintf("max %.0f/s", scale)
+	header := fmt.Sprintf("req %.0f/s · draw %.1fms · peak %.1fms", avgRate, avgDraw, float64(peak)/float64(time.Millisecond))
+	headerWidth := width
+	if width >= tview.TaggedStringWidth(scaleLabel)+12 {
+		headerWidth = width - tview.TaggedStringWidth(scaleLabel) - 1
+		tview.Print(screen, scaleLabel, x, y, width, tview.AlignRight, colorMuted.cell)
+	}
+	tview.Print(screen, header, x, y, headerWidth, tview.AlignLeft, colorMuted.cell)
+
+	rows := height - 1
+	if rows <= 0 {
+		return
+	}
+
+	const levelsPerRow = 8
+	maxLevels := rows * levelsPerRow
+	for i, col := range columns {
+		if col.Seconds <= 0 {
+			continue
+		}
+
+		colX := x + i*width/len(columns)
+		colEnd := x + (i+1)*width/len(columns)
+		if colEnd <= colX {
+			continue
+		}
+
+		total := max(col.Requests, col.Frames)
+		totalLevels := int(math.Round(float64(total) / float64(col.Seconds) / scale * float64(maxLevels)))
+		frameLevels := int(math.Round(float64(col.Frames) / float64(col.Seconds) / scale * float64(maxLevels)))
+		if total > 0 && totalLevels == 0 {
+			totalLevels = 1
+		}
+		if col.Frames > 0 && frameLevels == 0 {
+			frameLevels = 1
+		}
+		totalLevels = min(totalLevels, maxLevels)
+		frameLevels = min(frameLevels, totalLevels)
+
+		frameColor := colorAccent.cell
+		if col.Peak > drawInterval {
+			frameColor = colorDanger.cell
+		}
+
+		for row := 0; row < rows && row*levelsPerRow < totalLevels; row++ {
+			yRow := y + height - 1 - row
+			base := row * levelsPerRow
+			frameFill := min(max(frameLevels-base, 0), levelsPerRow)
+			totalFill := min(max(totalLevels-base, 0), levelsPerRow)
+			if totalFill == 0 {
+				continue
+			}
+
+			fg, bg := colorMuted.cell, colorPopup.cell
+			cellFill := totalFill
+			if frameFill > 0 {
+				fg = frameColor
+				cellFill = frameFill
+				if totalFill > frameFill {
+					// 同一格内上半部分是被节流跳过的请求。
+					bg = colorSelection.cell
+				}
+			}
+			cellStyle := tcell.StyleDefault.Foreground(fg).Background(bg)
+			ch := repaintBlocks[cellFill]
+			for cx := colX; cx < colEnd; cx++ {
+				screen.SetContent(cx, yRow, ch, nil, cellStyle)
+			}
+		}
+	}
 }
