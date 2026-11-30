@@ -5,40 +5,22 @@ import (
 	"testing"
 )
 
-func TestParseCommitRefs(t *testing.T) {
+func TestBranchLocalName(t *testing.T) {
 	tests := []struct {
-		name string
-		refs string
-		want []CommitRef
+		name   string
+		branch Branch
+		want   string
 	}{
-		{"empty", "", nil},
-		{"head branch", "HEAD -> refs/heads/main", []CommitRef{
-			{Label: "main", Local: "main", Head: true},
-		}},
-		{"local branch", "refs/heads/feature", []CommitRef{
-			{Label: "feature", Local: "feature"},
-		}},
-		{"remote branch", "refs/remotes/origin/main", []CommitRef{
-			{Label: "origin/main", Remote: "main"},
-		}},
-		{"remote branch with slash", "refs/remotes/upstream/foo/bar", []CommitRef{
-			{Label: "upstream/foo/bar", Remote: "foo/bar"},
-		}},
-		{"tag", "tag: refs/tags/v1.0", []CommitRef{
-			{Label: "tag: v1.0"},
-		}},
-		{"multiple", "HEAD -> refs/heads/main, tag: refs/tags/v1", []CommitRef{
-			{Label: "main", Local: "main", Head: true},
-			{Label: "tag: v1"},
-		}},
-		{"unknown format", "weird", []CommitRef{
-			{Label: "weird"},
-		}},
+		{"local", Branch{Name: "main"}, "main"},
+		{"remote", Branch{Name: "origin/main", Remote: true, RemoteName: "origin"}, "main"},
+		{"remote nested", Branch{Name: "origin/feature/x", Remote: true, RemoteName: "origin"}, "feature/x"},
+		{"remote without name", Branch{Name: "origin/main", Remote: true}, "main"},
+		{"remote without slash", Branch{Name: "main", Remote: true}, "main"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := parseCommitRefs(tt.refs); !slices.Equal(got, tt.want) {
-				t.Errorf("parseCommitRefs(%q) = %+v, want %+v", tt.refs, got, tt.want)
+			if got := tt.branch.LocalName(); got != tt.want {
+				t.Errorf("LocalName() = %q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -87,24 +69,86 @@ func TestCommitDiffBase(t *testing.T) {
 	}
 }
 
-func TestBranchLocalName(t *testing.T) {
+func TestParseCommitRefs(t *testing.T) {
 	tests := []struct {
-		name   string
-		branch Branch
-		want   string
+		name string
+		refs string
+		want []CommitRef
 	}{
-		{"local", Branch{Name: "main"}, "main"},
-		{"remote", Branch{Name: "origin/main", Remote: true, RemoteName: "origin"}, "main"},
-		{"remote nested", Branch{Name: "origin/feature/x", Remote: true, RemoteName: "origin"}, "feature/x"},
-		{"remote without name", Branch{Name: "origin/main", Remote: true}, "main"},
-		{"remote without slash", Branch{Name: "main", Remote: true}, "main"},
+		{"empty", "", nil},
+		{"head branch", "HEAD -> refs/heads/main", []CommitRef{
+			{Label: "main", Local: "main", Head: true},
+		}},
+		{"local branch", "refs/heads/feature", []CommitRef{
+			{Label: "feature", Local: "feature"},
+		}},
+		{"remote branch", "refs/remotes/origin/main", []CommitRef{
+			{Label: "origin/main", Remote: "main"},
+		}},
+		{"remote branch with slash", "refs/remotes/upstream/foo/bar", []CommitRef{
+			{Label: "upstream/foo/bar", Remote: "foo/bar"},
+		}},
+		{"tag", "tag: refs/tags/v1.0", []CommitRef{
+			{Label: "tag: v1.0"},
+		}},
+		{"multiple", "HEAD -> refs/heads/main, tag: refs/tags/v1", []CommitRef{
+			{Label: "main", Local: "main", Head: true},
+			{Label: "tag: v1"},
+		}},
+		{"unknown format", "weird", []CommitRef{
+			{Label: "weird"},
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.branch.LocalName(); got != tt.want {
-				t.Errorf("LocalName() = %q, want %q", got, tt.want)
+			if got := parseCommitRefs(tt.refs); !slices.Equal(got, tt.want) {
+				t.Errorf("parseCommitRefs(%q) = %+v, want %+v", tt.refs, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestResetModeString(t *testing.T) {
+	tests := []struct {
+		mode ResetMode
+		want string
+	}{
+		{ResetSoft, "soft"},
+		{ResetMixed, "mixed"},
+		{ResetHard, "hard"},
+		{ResetMode(3), "unknown(3)"},
+	}
+	for _, tt := range tests {
+		if got := tt.mode.String(); got != tt.want {
+			t.Errorf("ResetMode(%d).String() = %q, want %q", tt.mode, got, tt.want)
+		}
+	}
+}
+
+func TestMergeModeString(t *testing.T) {
+	tests := []struct {
+		mode MergeMode
+		want string
+	}{
+		{MergeFF, "ff"},
+		{MergeNoFF, "no-ff"},
+		{MergeSquash, "squash"},
+		{MergeMode(3), "unknown(3)"},
+	}
+	for _, tt := range tests {
+		if got := tt.mode.String(); got != tt.want {
+			t.Errorf("MergeMode(%d).String() = %q, want %q", tt.mode, got, tt.want)
+		}
+	}
+}
+
+func TestFileChangePaths(t *testing.T) {
+	if got := (FileChange{Path: "a.go"}).paths(); !slices.Equal(got, []string{"a.go"}) {
+		t.Errorf("paths() = %v, want [a.go]", got)
+	}
+	got := (FileChange{Path: "new.go", OldPath: "old.go"}).paths()
+	if want := []string{"old.go", "new.go"}; !slices.Equal(got, want) {
+		t.Errorf("paths() = %v, want %v", got, want)
 	}
 }
 
@@ -143,16 +187,6 @@ func TestParseNameStatusScope(t *testing.T) {
 	got := parseNameStatus("M\x00a.go\x00", ScopeStaged)
 	if len(got) != 1 || got[0].Scope != ScopeStaged {
 		t.Errorf("got %+v, want one ScopeStaged change", got)
-	}
-}
-
-func TestFileChangePaths(t *testing.T) {
-	if got := (FileChange{Path: "a.go"}).paths(); !slices.Equal(got, []string{"a.go"}) {
-		t.Errorf("paths() = %v, want [a.go]", got)
-	}
-	got := (FileChange{Path: "new.go", OldPath: "old.go"}).paths()
-	if want := []string{"old.go", "new.go"}; !slices.Equal(got, want) {
-		t.Errorf("paths() = %v, want %v", got, want)
 	}
 }
 
@@ -212,39 +246,5 @@ func TestDiffArgs(t *testing.T) {
 				t.Errorf("diffArgs() = %v, want %v", got, tt.want)
 			}
 		})
-	}
-}
-
-func TestResetModeString(t *testing.T) {
-	tests := []struct {
-		mode ResetMode
-		want string
-	}{
-		{ResetSoft, "soft"},
-		{ResetMixed, "mixed"},
-		{ResetHard, "hard"},
-		{ResetMode(3), "unknown(3)"},
-	}
-	for _, tt := range tests {
-		if got := tt.mode.String(); got != tt.want {
-			t.Errorf("ResetMode(%d).String() = %q, want %q", tt.mode, got, tt.want)
-		}
-	}
-}
-
-func TestMergeModeString(t *testing.T) {
-	tests := []struct {
-		mode MergeMode
-		want string
-	}{
-		{MergeFF, "ff"},
-		{MergeNoFF, "no-ff"},
-		{MergeSquash, "squash"},
-		{MergeMode(3), "unknown(3)"},
-	}
-	for _, tt := range tests {
-		if got := tt.mode.String(); got != tt.want {
-			t.Errorf("MergeMode(%d).String() = %q, want %q", tt.mode, got, tt.want)
-		}
 	}
 }
