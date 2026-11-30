@@ -166,6 +166,83 @@ func TestGitRoot(t *testing.T) {
 	}
 }
 
+func TestGitDir(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	got, err := GitDir(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(filepath.Join(repo.dir, ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = filepath.EvalSymlinks(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Errorf("GitDir = %q, want %q", got, want)
+	}
+}
+
+func TestGitTrackedDirs(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	root, err := filepath.EvalSymlinks(repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dirs, err := GitTrackedDirs(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dirs) != 1 {
+		t.Fatalf("GitTrackedDirs empty repo = %v, want only root", dirs)
+	}
+	gotRoot, err := filepath.EvalSymlinks(dirs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotRoot != root {
+		t.Errorf("GitTrackedDirs empty repo root = %q, want %q", gotRoot, root)
+	}
+
+	repo.write("root.txt", "root\n")
+	repo.write("src/a.go", "a\n")
+	repo.write("src/deep/b.go", "b\n")
+	repo.write("lib/deep/c.go", "c\n")
+	repo.commit("init")
+
+	dirs, err = GitTrackedDirs(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, len(dirs))
+	for _, dir := range dirs {
+		dir, err = filepath.EvalSymlinks(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, dir)
+	}
+	slices.Sort(got)
+	want := []string{
+		root,
+		filepath.Join(root, "src"),
+		filepath.Join(root, "src", "deep"),
+		filepath.Join(root, "lib"),
+		filepath.Join(root, "lib", "deep"),
+	}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("GitTrackedDirs = %v, want %v", got, want)
+	}
+}
+
 func TestGitRepoHead(t *testing.T) {
 	repo := newTestRepo(t)
 	ctx := context.Background()
@@ -1240,82 +1317,5 @@ func TestGitEmptyRepo(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(repo.dir, "new.txt")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("new.txt still exists, err = %v", err)
-	}
-}
-
-func TestGitDir(t *testing.T) {
-	repo := newTestRepo(t)
-	ctx := context.Background()
-
-	got, err := GitDir(ctx, repo.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, err := filepath.EvalSymlinks(filepath.Join(repo.dir, ".git"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err = filepath.EvalSymlinks(got)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != want {
-		t.Errorf("GitDir = %q, want %q", got, want)
-	}
-}
-
-func TestGitTrackedDirs(t *testing.T) {
-	repo := newTestRepo(t)
-	ctx := context.Background()
-
-	root, err := filepath.EvalSymlinks(repo.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	dirs, err := GitTrackedDirs(ctx, repo.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(dirs) != 1 {
-		t.Fatalf("GitTrackedDirs empty repo = %v, want only root", dirs)
-	}
-	gotRoot, err := filepath.EvalSymlinks(dirs[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if gotRoot != root {
-		t.Errorf("GitTrackedDirs empty repo root = %q, want %q", gotRoot, root)
-	}
-
-	repo.write("root.txt", "root\n")
-	repo.write("src/a.go", "a\n")
-	repo.write("src/deep/b.go", "b\n")
-	repo.write("lib/deep/c.go", "c\n")
-	repo.commit("init")
-
-	dirs, err = GitTrackedDirs(ctx, repo.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := make([]string, 0, len(dirs))
-	for _, dir := range dirs {
-		dir, err = filepath.EvalSymlinks(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got = append(got, dir)
-	}
-	slices.Sort(got)
-	want := []string{
-		root,
-		filepath.Join(root, "src"),
-		filepath.Join(root, "src", "deep"),
-		filepath.Join(root, "lib"),
-		filepath.Join(root, "lib", "deep"),
-	}
-	slices.Sort(want)
-	if !slices.Equal(got, want) {
-		t.Errorf("GitTrackedDirs = %v, want %v", got, want)
 	}
 }
