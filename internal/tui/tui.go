@@ -982,6 +982,13 @@ func (t *TUI) setupUI() tview.Primitive {
 		SetDirection(tview.FlexRow).
 		AddItem(content, 0, 1, true).
 		AddItem(statusRow, 1, 0, false)
+	// 弹窗的挡板放行了鼠标移动，这里不让它触发下面控件的悬停。
+	mainPage.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
+		if action == tview.MouseMove && t.popupVisible() {
+			return action, nil
+		}
+		return action, event
+	})
 
 	root := tview.NewPages().
 		AddPage("main", mainPage, true, true)
@@ -1330,6 +1337,10 @@ func (t *TUI) openPopup(name string, page, focus tview.Primitive) {
 	// 空 Flex 不清背景，挡板对绘制完全透明；Box 会铺满自己的背景色，不能用。
 	blocker := tview.NewFlex()
 	blocker.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
+		// MouseConsumed 会让 tview 整屏重绘，鼠标移动不能走这里，改由主界面忽略。
+		if action == tview.MouseMove {
+			return action, nil
+		}
 		return tview.MouseConsumed, nil
 	})
 

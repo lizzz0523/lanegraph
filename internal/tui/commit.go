@@ -310,6 +310,21 @@ func renderGraph(commits []core.Commit, graph core.Graph, showRefs bool) []strin
 			drawEdge(e[1], e[0], false)
 		}
 
+		// 只在颜色变化时输出标签，空格沿用当前颜色：
+		// lane 多的仓库每格都包一层标签，tview 每帧要解析的标签会成倍增加。
+		var current themeColor
+		write := func(color themeColor, text string) {
+			if text != " " && color.tag != current.tag {
+				if color.tag == "" {
+					out.WriteString(colorReset)
+				} else {
+					out.WriteString(color.tag)
+				}
+				current = color
+			}
+			out.WriteString(text)
+		}
+
 		commit := commits[r]
 		// lane 数超过 maxLanes 时节点可能落在可视范围外，钳到最后一列保证每行都有节点
 		nodeCol := min(row.NodeCol, len(cells)-1)
@@ -329,7 +344,11 @@ func renderGraph(commits []core.Commit, graph core.Graph, showRefs bool) []strin
 					charColor = c.hColor
 				}
 			}
-			fmt.Fprintf(&out, "%s%s", charColor.markup(char), c.hColor.markup(conn))
+			write(charColor, char)
+			write(c.hColor, conn)
+		}
+		if current.tag != "" {
+			out.WriteString(colorReset)
 		}
 
 		fmt.Fprintf(&out, " %s", colorHash.markup(commit.ShortHash()))
