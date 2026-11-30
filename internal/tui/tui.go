@@ -3485,7 +3485,7 @@ func (t *TUI) diffOptions(view *diffView) core.DiffOptions {
 	return options
 }
 
-// drawDiffBadges 在当前 diff 面板标题右侧画加粗的 W / S 提示。
+// drawDiffBadges 在当前 diff 面板标题右侧画加粗的 W / S / U 提示。
 func (t *TUI) drawDiffBadges(screen tcell.Screen) {
 	view := t.diffView()
 	if view == nil {
@@ -3499,10 +3499,10 @@ func (t *TUI) drawDiffBadges(screen tcell.Screen) {
 	if t.SideBySide {
 		parts = append(parts, "S")
 	}
-	// 整文件用 F 表示；其它非默认上下文显示具体行数，避免出现 C1000000。
+	// 整文件用 U 表示；其它非默认上下文显示具体行数，避免出现 C1000000。
 	switch {
 	case t.ContextSize >= core.FullDiffContextSize:
-		parts = append(parts, "F")
+		parts = append(parts, "U")
 	case t.ContextSize != core.DefaultDiffContextSize:
 		parts = append(parts, fmt.Sprintf("C%d", t.ContextSize))
 	}
