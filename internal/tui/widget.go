@@ -1386,10 +1386,10 @@ func newConsoleView(log *core.DebugLog, stats *core.RepaintStats, focusColor tce
 
 	// 顶部留一行，重绘柱状图固定在日志上方，日志占据剩余空间。
 	inner := tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(nil, 1, 0, false).
+		AddItem(nil, 3, 0, false).
 		AddItem(chart, 6, 0, false).
 		AddItem(text, 0, 1, true).
-		AddItem(nil, 1, 0, false)
+		AddItem(nil, 3, 0, false)
 
 	v.view = tview.NewFlex().
 		AddItem(nil, 18, 0, false).
