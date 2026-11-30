@@ -417,10 +417,46 @@ func (v *listView) move(delta int) {
 	v.SetCurrentItem(index)
 }
 
+// textView 修正 tview.TextView 的纵向滚轮处理。
+type textView struct {
+	*tview.TextView
+}
+
+func newTextView() *textView {
+	return &textView{TextView: tview.NewTextView()}
+}
+
+// MouseHandler 纵向滚轮自己移动位置：整屏绘制被节流到一帧一次（见 tuiScreen），
+// 快速滚动时同一帧会连续处理多个滚轮事件，而 TextView 的行索引要到 Draw 才解析，
+// 它的滚轮处理会把索引落后误判成已到末尾并打开 trackEnd，下一帧直接跳到文件末尾。
+func (v *textView) MouseHandler() func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(p tview.Primitive)) (consumed bool, capture tview.Primitive) {
+	next := v.TextView.MouseHandler()
+	return func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(p tview.Primitive)) (consumed bool, capture tview.Primitive) {
+		switch action {
+		case tview.MouseScrollUp, tview.MouseScrollDown:
+			if v.InRect(event.Position()) {
+				// 滚轮在这里被提前消费，Box 的 mouseCapture 不会执行，焦点只能自己补。
+				if !v.HasFocus() {
+					setFocus(v)
+				}
+				row, column := v.GetScrollOffset()
+				if action == tview.MouseScrollUp {
+					row--
+				} else {
+					row++
+				}
+				v.ScrollTo(row, column)
+				return true, nil
+			}
+		}
+		return next(action, event, setFocus)
+	}
+}
+
 // diffView 在 TextView 之上增加鼠标悬停时的整行高亮。
 // hover 是逻辑行号，-1 表示当前没有高亮。
 type diffView struct {
-	*tview.TextView
+	*textView
 
 	hover        int
 	hoverEnabled bool
@@ -436,11 +472,12 @@ type diffCacheKey struct {
 }
 
 func newDiffView() *diffView {
+	text := newTextView()
+	text.SetDynamicColors(true).
+		SetScrollable(true).
+		SetWrap(false)
 	return &diffView{
-		TextView: tview.NewTextView().
-			SetDynamicColors(true).
-			SetScrollable(true).
-			SetWrap(false),
+		textView:     text,
 		hover:        -1,
 		hoverEnabled: true,
 	}
@@ -477,35 +514,15 @@ func (v *diffView) Draw(screen tcell.Screen) {
 }
 
 // MouseHandler 跟踪悬停行；只有行号变化时消费事件，让 tview 重绘一次。
-// 纵向滚轮自己移动位置：整屏绘制被节流到一帧一次（见 tuiScreen），
-// 快速滚动时同一帧会连续处理多个滚轮事件，而 TextView 的行索引要到 Draw 才解析，
-// 它的滚轮处理会把索引落后误判成已到末尾并打开 trackEnd，下一帧直接跳到文件末尾。
 func (v *diffView) MouseHandler() func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(p tview.Primitive)) (consumed bool, capture tview.Primitive) {
-	next := v.TextView.MouseHandler()
+	next := v.textView.MouseHandler()
 	return func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(p tview.Primitive)) (consumed bool, capture tview.Primitive) {
 		switch action {
 		case tview.MouseMove:
 			if v.hoverEnabled && v.hoverAt(event.Position()) {
 				return true, nil
 			}
-		case tview.MouseScrollUp, tview.MouseScrollDown:
-			v.hover = -1
-			if v.InRect(event.Position()) {
-				// 滚轮在这里被提前消费，Box 的 mouseCapture 不会执行，
-				// 所以 focusOnScroll 对 diffView 无效，焦点只能自己补。
-				if !v.HasFocus() {
-					setFocus(v)
-				}
-				row, column := v.GetScrollOffset()
-				if action == tview.MouseScrollUp {
-					row--
-				} else {
-					row++
-				}
-				v.ScrollTo(row, column)
-				return true, nil
-			}
-		case tview.MouseScrollLeft, tview.MouseScrollRight:
+		case tview.MouseScrollUp, tview.MouseScrollDown, tview.MouseScrollLeft, tview.MouseScrollRight:
 			v.hover = -1
 		}
 		return next(action, event, setFocus)
@@ -1385,7 +1402,7 @@ func newConsoleView(log *core.DebugLog, stats *core.RepaintStats, focusColor tce
 
 // consoleLog 是控制台的日志区，绘制时直接从 DebugLog 读取，日志追加后不需要外部刷新。
 type consoleLog struct {
-	*tview.TextView
+	*textView
 
 	log      *core.DebugLog
 	last     time.Time // 上次渲染的最后一条时间
@@ -1393,12 +1410,13 @@ type consoleLog struct {
 }
 
 func newConsoleLog(log *core.DebugLog, focusColor tcell.Color) *consoleLog {
+	text := newTextView()
+	text.SetDynamicColors(true).
+		SetScrollable(true).
+		SetWrap(true)
 	w := &consoleLog{
-		TextView: tview.NewTextView().
-			SetDynamicColors(true).
-			SetScrollable(true).
-			SetWrap(true),
-		log: log,
+		textView: text,
+		log:      log,
 	}
 
 	w.SetTitle(" console ").

@@ -1380,23 +1380,7 @@ type scrollFocusable interface {
 	SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse)) *tview.Box
 }
 
-// focusOnScroll 让滚轮滚动时同步聚焦。
-func (t *TUI) focusOnScroll(p scrollFocusable) {
-	p.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
-		if !p.InRect(event.Position()) {
-			return action, event
-		}
-		switch action {
-		case tview.MouseScrollUp, tview.MouseScrollDown:
-			if !p.HasFocus() {
-				t.app.SetFocus(p)
-			}
-		}
-		return action, event
-	})
-}
-
-// focusOnScrollTree 同上，并跳过 MouseLeftDown 的默认处理：
+// focusOnScrollTree 让滚轮滚动时同步聚焦，并跳过 MouseLeftDown 的默认处理：
 // TreeView 按下鼠标后会重绘，并把视口外的选中项拉回可见范围，
 // 导致随后的点击按新的 offsetY 命中错误的行。焦点只能在这里自己补。
 // onClick 在默认的点击处理之前调用，可为 nil，用来区分“点击移动光标”和“再次点击当前节点”。
@@ -2401,8 +2385,8 @@ func (t *TUI) openCommit() {
 		return
 	}
 
-	view := tview.NewTextView().
-		SetDynamicColors(true).
+	view := newTextView()
+	view.SetDynamicColors(true).
 		SetScrollable(true).
 		SetWrap(true).
 		SetText(renderCommitFull(commit))
@@ -2716,8 +2700,8 @@ func (t *TUI) openHelp() {
 		return
 	}
 
-	help := tview.NewTextView().
-		SetDynamicColors(true).
+	help := newTextView()
+	help.SetDynamicColors(true).
 		SetScrollable(true).
 		SetWrap(false).
 		SetText(renderKeyBindings())
@@ -2784,7 +2768,6 @@ func (t *TUI) openConsole() {
 	}
 
 	view := newConsoleView(t.DebugLog, t.Repaint, t.borderFocusColor)
-	t.focusOnScroll(view.text)
 
 	t.consoleView = view
 	t.consoleVisible = true
