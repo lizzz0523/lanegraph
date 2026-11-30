@@ -128,7 +128,7 @@ func (s *State) Refs(ctx context.Context) (Refs, error) {
 	if err != nil {
 		return Refs{}, err
 	}
-	headRef, headHash := GitRepoHead(ctx, s.Repo)
+	headRef, headHash := GitHead(ctx, s.Repo)
 	return Refs{
 		Snapshot:      snapshot,
 		Branches:      branches,

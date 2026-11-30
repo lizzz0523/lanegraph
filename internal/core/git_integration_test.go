@@ -166,6 +166,40 @@ func TestGitRoot(t *testing.T) {
 	}
 }
 
+func TestGitHead(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "1\n")
+	first := repo.commit("first")
+	repo.write("a.txt", "2\n")
+	second := repo.commit("second")
+	if _, err := GitCreateTag(ctx, repo.dir, "v1", first); err != nil {
+		t.Fatal(err)
+	}
+
+	ref, hash := GitHead(ctx, repo.dir)
+	if ref != "main" || hash != second {
+		t.Errorf("on branch = (%q, %q), want (main, %s)", ref, hash, second)
+	}
+
+	// detached 时优先显示指向该提交的 tag。
+	if _, err := GitCheckout(ctx, repo.dir, "v1"); err != nil {
+		t.Fatal(err)
+	}
+	ref, hash = GitHead(ctx, repo.dir)
+	if ref != "v1" || hash != first {
+		t.Errorf("detached at tag = (%q, %q), want (v1, %s)", ref, hash, first)
+	}
+
+	// 没有 tag 时回退到 7 位短 hash。
+	repo.checkout(second)
+	ref, hash = GitHead(ctx, repo.dir)
+	if want := shortHash(second); ref != want || hash != second {
+		t.Errorf("detached at commit = (%q, %q), want (%s, %s)", ref, hash, want, second)
+	}
+}
+
 func TestGitDir(t *testing.T) {
 	repo := newTestRepo(t)
 	ctx := context.Background()
@@ -240,40 +274,6 @@ func TestGitTrackedDirs(t *testing.T) {
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("GitTrackedDirs = %v, want %v", got, want)
-	}
-}
-
-func TestGitRepoHead(t *testing.T) {
-	repo := newTestRepo(t)
-	ctx := context.Background()
-
-	repo.write("a.txt", "1\n")
-	first := repo.commit("first")
-	repo.write("a.txt", "2\n")
-	second := repo.commit("second")
-	if _, err := GitCreateTag(ctx, repo.dir, "v1", first); err != nil {
-		t.Fatal(err)
-	}
-
-	ref, hash := GitRepoHead(ctx, repo.dir)
-	if ref != "main" || hash != second {
-		t.Errorf("on branch = (%q, %q), want (main, %s)", ref, hash, second)
-	}
-
-	// detached 时优先显示指向该提交的 tag。
-	if _, err := GitCheckout(ctx, repo.dir, "v1"); err != nil {
-		t.Fatal(err)
-	}
-	ref, hash = GitRepoHead(ctx, repo.dir)
-	if ref != "v1" || hash != first {
-		t.Errorf("detached at tag = (%q, %q), want (v1, %s)", ref, hash, first)
-	}
-
-	// 没有 tag 时回退到 7 位短 hash。
-	repo.checkout(second)
-	ref, hash = GitRepoHead(ctx, repo.dir)
-	if want := shortHash(second); ref != want || hash != second {
-		t.Errorf("detached at commit = (%q, %q), want (%s, %s)", ref, hash, want, second)
 	}
 }
 
@@ -1280,8 +1280,8 @@ func TestGitEmptyRepo(t *testing.T) {
 		t.Error("GitCommits on empty repo should fail")
 	}
 	// 还没有提交时 HEAD 仍指向分支，hash 为空。
-	if ref, hash := GitRepoHead(ctx, repo.dir); ref != "main" || hash != "" {
-		t.Errorf("GitRepoHead = (%q, %q), want (main, \"\")", ref, hash)
+	if ref, hash := GitHead(ctx, repo.dir); ref != "main" || hash != "" {
+		t.Errorf("GitHead = (%q, %q), want (main, \"\")", ref, hash)
 	}
 	branches, err := GitBranches(ctx, repo.dir)
 	if err != nil || len(branches) != 0 {
