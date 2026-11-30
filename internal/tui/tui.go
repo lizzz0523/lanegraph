@@ -2770,7 +2770,7 @@ func (t *TUI) openConsole() {
 		return
 	}
 
-	view := newConsoleView(t.DebugLog.Entries(), t.Repaint, t.borderFocusColor)
+	view := newConsoleView(t.DebugLog, t.Repaint, t.borderFocusColor)
 	t.focusOnScroll(view.text)
 
 	t.consoleView = view
@@ -4135,7 +4135,7 @@ func (t *TUI) statusCancel(slot string) {
 	t.renderStatus()
 }
 
-// recordStatus 写入 Debug 状态日志，并同步已打开的控制台。
+// recordStatus 写入 Debug 状态日志。
 func (t *TUI) recordStatus(slot, message string) {
 	if message == "" {
 		return
@@ -4145,9 +4145,6 @@ func (t *TUI) recordStatus(slot, message string) {
 		message = colorAccent.markup(tview.Escape("["+slot+"]")) + " " + message
 	}
 	t.AppendDebugLog(message)
-	if t.consoleVisible {
-		t.consoleView.SetMessages(t.DebugLog.Entries())
-	}
 }
 
 func (t *TUI) renderStatus() {

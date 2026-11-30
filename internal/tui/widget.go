@@ -1378,28 +1378,13 @@ func (v *historyView) focusables() []tview.Primitive {
 // consoleView 是 Debug 模式下按 F12 打开的状态信息控制台。
 type consoleView struct {
 	view *tview.Flex
-	text *tview.TextView
+	text *consoleLog
 }
 
-func newConsoleView(entries []core.DebugLogEntry, stats *core.RepaintStats, focusColor tcell.Color) *consoleView {
+func newConsoleView(log *core.DebugLog, stats *core.RepaintStats, focusColor tcell.Color) *consoleView {
 	v := &consoleView{}
 	chart := newRepaintChart(stats)
-
-	text := tview.NewTextView().
-		SetDynamicColors(true).
-		SetScrollable(true).
-		SetWrap(true)
-
-	text.SetTitle(" console ").
-		SetTitleAlign(tview.AlignLeft).
-		SetBorder(true).
-		SetBorderPadding(0, 0, 1, 1)
-
-	// TextView 会用自己的背景色重刷内容区，边框也要单独设底色。
-	text.SetBackgroundColor(colorPopup.cell)
-	text.SetBorderStyle(tcell.StyleDefault.
-		Foreground(focusColor).
-		Background(colorPopup.cell))
+	text := newConsoleLog(log, focusColor)
 
 	// 顶部留一行，重绘柱状图固定在日志上方，日志占据剩余空间。
 	inner := tview.NewFlex().SetDirection(tview.FlexRow).
@@ -1413,24 +1398,64 @@ func newConsoleView(entries []core.DebugLogEntry, stats *core.RepaintStats, focu
 		AddItem(inner, 0, 1, true).
 		AddItem(nil, 18, 0, false)
 	v.text = text
-	v.SetMessages(entries)
 
 	return v
 }
 
-// SetMessages 刷新控制台内容并滚动到最新一条。
-func (v *consoleView) SetMessages(entries []core.DebugLogEntry) {
-	if len(entries) == 0 {
-		v.text.SetText(colorMuted.markup("(no messages)"))
-		return
+// consoleLog 是控制台的日志区，绘制时直接从 DebugLog 读取，日志追加后不需要外部刷新。
+type consoleLog struct {
+	*tview.TextView
+
+	log      *core.DebugLog
+	last     time.Time // 上次渲染的最后一条时间
+	rendered bool
+}
+
+func newConsoleLog(log *core.DebugLog, focusColor tcell.Color) *consoleLog {
+	w := &consoleLog{
+		TextView: tview.NewTextView().
+			SetDynamicColors(true).
+			SetScrollable(true).
+			SetWrap(true),
+		log: log,
 	}
 
-	lines := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		lines = append(lines, colorMuted.markup(entry.Time.Format("15:04:05"))+" "+entry.Message)
+	w.SetTitle(" console ").
+		SetTitleAlign(tview.AlignLeft).
+		SetBorder(true).
+		SetBorderPadding(0, 0, 1, 1)
+
+	// TextView 会用自己的背景色重刷内容区，边框也要单独设底色。
+	w.SetBackgroundColor(colorPopup.cell)
+	w.SetBorderStyle(tcell.StyleDefault.
+		Foreground(focusColor).
+		Background(colorPopup.cell))
+
+	return w
+}
+
+// Draw 在日志变化时重建文本，再交给内嵌的 TextView 绘制。
+// 日志只追加不修改，比较最后一条时间即可识别变化；不重建时保留用户的滚动位置。
+func (w *consoleLog) Draw(screen tcell.Screen) {
+	entries := w.log.Entries()
+	var last time.Time
+	if len(entries) > 0 {
+		last = entries[len(entries)-1].Time
 	}
-	v.text.SetText(strings.Join(lines, "\n"))
-	v.text.ScrollToEnd()
+	if !w.rendered || !last.Equal(w.last) {
+		w.rendered, w.last = true, last
+		if len(entries) == 0 {
+			w.SetText(colorMuted.markup("(no messages)"))
+		} else {
+			lines := make([]string, 0, len(entries))
+			for _, entry := range entries {
+				lines = append(lines, colorMuted.markup(entry.Time.Format("15:04:05"))+" "+entry.Message)
+			}
+			w.SetText(strings.Join(lines, "\n"))
+			w.ScrollToEnd()
+		}
+	}
+	w.TextView.Draw(screen)
 }
 
 // focusables 返回 Tab 循环的焦点顺序。
