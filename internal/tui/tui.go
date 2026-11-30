@@ -99,7 +99,8 @@ type TUI struct {
 
 	quitting bool // 退出流程已启动，忽略重复退出
 
-	tasks tasks
+	tasks  tasks
+	notify *notify
 }
 
 func New(st *core.State) *TUI {
@@ -328,6 +329,8 @@ func (t *TUI) Run() error {
 	t.setupAnim()
 	t.setupTasks()
 	defer t.tasks.close()
+	t.setupNotify(screen)
+	defer t.notify.stop()
 
 	t.refreshTabStyles()
 	t.refreshRefs(t.HeadRef)
@@ -354,6 +357,26 @@ type tuiScreen struct {
 	// 重绘统计回调；tuiScreen 只上报原始时间，不做聚合，非 Debug 模式下由 State 直接返回。
 	onRequest func(at time.Time, skipped bool)
 	onFrame   func(start, drawn, flushed time.Time)
+	// onFocus 接收终端窗口的焦点变化，在 tview 的事件 goroutine 调用。
+	onFocus func(focused bool)
+}
+
+// Init 在初始化后开启焦点上报：tview 对预设的 screen 只会补开鼠标和粘贴。
+func (s *tuiScreen) Init() error {
+	if err := s.Screen.Init(); err != nil {
+		return err
+	}
+	s.Screen.EnableFocus()
+	return nil
+}
+
+// PollEvent 把焦点事件转给 onFocus；事件照常返回，tview 会忽略它。
+func (s *tuiScreen) PollEvent() tcell.Event {
+	event := s.Screen.PollEvent()
+	if focus, ok := event.(*tcell.EventFocus); ok && s.onFocus != nil {
+		s.onFocus(focus.Focused)
+	}
+	return event
 }
 
 // beforeDraw 作为 BeforeDrawFunc：距上次绘制不足一帧时跳过本次绘制，并安排到期后补画。
@@ -1047,6 +1070,11 @@ func (t *TUI) setupPrompt(name string, prompt *tview.Modal) {
 	t.openPopup(name, prompt, prompt)
 }
 
+// setupAnim 在 app 就绪后绑定同步动画。
+func (t *TUI) setupAnim() {
+	t.syncSpinner.init(t)
+}
+
 func (t *TUI) setupTasks() {
 	post := func(f func()) { t.app.QueueUpdateDraw(f) }
 
@@ -1303,9 +1331,18 @@ func (t *TUI) setupTasks() {
 	})
 }
 
-// setupAnim 在 app 就绪后绑定同步动画。
-func (t *TUI) setupAnim() {
-	t.syncSpinner.init(t)
+// setupNotify 在 app 就绪后启动外部变化监听，终端焦点事件由 screen 转给 notify。
+func (t *TUI) setupNotify(screen *tuiScreen) {
+	notify := &notify{
+		app:      t.app,
+		interval: notifyInterval,
+		snapshot: t.RefsSnapshot,
+		focused:  true,
+	}
+	screen.onFocus = notify.focus
+	notify.onEvent = t.refreshIfNeeded
+	t.notify = notify
+	t.notify.start()
 }
 
 // openPopup 记录打开前的焦点，并把弹窗页面覆盖到主界面上。
@@ -1479,6 +1516,25 @@ func (t *TUI) focusChain() []tview.Primitive {
 		chain = append(chain, t.continueButton, t.abortButton)
 	}
 	return chain
+}
+
+// refreshIfNeeded 在仓库可能被外部修改时刷新当前 tab。
+// 跳过时不更新基准指纹，变化会在下一轮轮询重新发现。
+func (t *TUI) refreshIfNeeded(ev notifyEvent) {
+	// 写操作结束后本来就会刷新。
+	if t.tasks.busy() {
+		return
+	}
+	if ev.kind == notifyRefs {
+		if t.Snapshot == "" || ev.snapshot == t.Snapshot {
+			return
+		}
+		// refs 加载超过一个轮询间隔时，避免被反复取消重来。
+		if t.tasks.refs.Running() {
+			return
+		}
+	}
+	t.refreshTab(t.activeTab)
 }
 
 func (t *TUI) switchTab(tag string) {
@@ -2808,6 +2864,7 @@ func (t *TUI) showRefs(_ refsRequest, refs core.Refs, err error) {
 	}
 	t.statusDone("refs", "")
 
+	t.Snapshot = refs.Snapshot
 	t.Branches = refs.Branches
 	t.Tags = refs.Tags
 	t.HeadRef = refs.HeadRef

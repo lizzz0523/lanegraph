@@ -1089,6 +1089,59 @@ func TestGitRepoHead(t *testing.T) {
 	}
 }
 
+func TestGitRefsSnapshot(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	snapshot := func() string {
+		t.Helper()
+		s, err := GitRefsSnapshot(ctx, repo.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	repo.write("a.txt", "1\n")
+	first := repo.commit("first")
+	base := snapshot()
+	if again := snapshot(); again != base {
+		t.Errorf("snapshot changed without ref changes: %q -> %q", base, again)
+	}
+
+	// 只改工作区不影响指纹。
+	repo.write("a.txt", "2\n")
+	if got := snapshot(); got != base {
+		t.Errorf("snapshot changed after editing worktree: %q -> %q", base, got)
+	}
+
+	repo.commit("second")
+	afterCommit := snapshot()
+	if afterCommit == base {
+		t.Error("snapshot unchanged after commit")
+	}
+
+	repo.git("branch", "feature")
+	afterBranch := snapshot()
+	if afterBranch == afterCommit {
+		t.Error("snapshot unchanged after creating branch")
+	}
+
+	if _, err := GitCreateTag(ctx, repo.dir, "v1", first); err != nil {
+		t.Fatal(err)
+	}
+	afterTag := snapshot()
+	if afterTag == afterBranch {
+		t.Error("snapshot unchanged after creating tag")
+	}
+
+	// 分支指向同一提交，只有 HEAD 的指向变化。
+	repo.checkout("feature")
+	if got := snapshot(); got == afterTag {
+		t.Error("snapshot unchanged after switching branch")
+	}
+}
+
 func TestGitRoot(t *testing.T) {
 	repo := newTestRepo(t)
 	ctx := context.Background()

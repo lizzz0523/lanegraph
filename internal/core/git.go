@@ -219,6 +219,34 @@ func GitDeleteTag(ctx context.Context, repo, name string) error {
 	return nil
 }
 
+// GitRefsSnapshot 返回分支、标签和 HEAD 的指纹，用于低成本判断 refs 是否被外部修改。
+// HEAD 取文件原文，"ref: refs/heads/foo" 和裸 hash 能区分 attached 与 detached；
+// reftable 后端的 HEAD 只是固定占位内容，读不到有效内容时退回 git 命令。
+func GitRefsSnapshot(ctx context.Context, repo string) (string, error) {
+	refs, err := gitOutput(ctx, repo, nil, "for-each-ref", "--format=%(objectname) %(refname)",
+		"refs/heads", "refs/remotes", "refs/tags")
+	if err != nil {
+		return "", fmt.Errorf("git for-each-ref error: %w", err)
+	}
+
+	if path, ok := gitPath(ctx, repo, "HEAD"); ok {
+		if content, err := os.ReadFile(path); err == nil {
+			head := strings.TrimSpace(string(content))
+			if head != "" && head != "ref: refs/heads/.invalid" {
+				return refs + head, nil
+			}
+		}
+	}
+	if ref, err := gitOutputTrimmed(ctx, repo, "symbolic-ref", "-q", "HEAD"); err == nil && ref != "" {
+		return refs + ref, nil
+	}
+	hash, err := gitOutputTrimmed(ctx, repo, "rev-parse", "HEAD")
+	if err != nil {
+		return "", fmt.Errorf("git rev-parse error: %w", err)
+	}
+	return refs + hash, nil
+}
+
 // GitCheckout 检出 ref；标签、提交或远端分支会让 HEAD 进入 detached 状态。返回 ref 名。
 func GitCheckout(ctx context.Context, repo, ref string) (string, error) {
 	if _, err := gitOutput(ctx, repo, nil, "checkout", ref); err != nil {

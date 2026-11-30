@@ -25,6 +25,8 @@ type State struct {
 	Reverting bool
 	// CherryPicking 表示仓库有未完成的 cherry-pick（冲突解决中）。
 	CherryPicking bool
+	// Snapshot 是最近一次加载 refs 时的指纹，用于判断外部是否修改了 refs。
+	Snapshot string
 
 	Branches []Branch
 	Tags     []Tag
@@ -83,6 +85,7 @@ func NewState(ctx context.Context, args Args) (State, error) {
 	s.Squashing = refs.Squashing
 	s.Reverting = refs.Reverting
 	s.CherryPicking = refs.CherryPicking
+	s.Snapshot = refs.Snapshot
 	s.Commits = commits
 	s.AllCommits = commits
 	return s, nil
@@ -99,6 +102,9 @@ const (
 
 // Refs 是仓库的分支、标签与 HEAD 快照。
 type Refs struct {
+	// Snapshot 是读取这组 refs 前的指纹，与 RefsSnapshot 比较可判断 refs 是否又被修改；
+	// 读取失败时为空。
+	Snapshot      string
 	Branches      []Branch
 	Tags          []Tag
 	HeadRef       string
@@ -112,6 +118,8 @@ type Refs struct {
 
 // Refs 返回仓库的分支、标签与 HEAD 快照。
 func (s *State) Refs(ctx context.Context) (Refs, error) {
+	// 指纹先于数据读取：期间 refs 有变化时指纹偏旧，下次比较会再刷新一次，不会漏掉。
+	snapshot, _ := GitRefsSnapshot(ctx, s.Repo)
 	branches, err := GitBranches(ctx, s.Repo)
 	if err != nil {
 		return Refs{}, err
@@ -122,6 +130,7 @@ func (s *State) Refs(ctx context.Context) (Refs, error) {
 	}
 	headRef, headHash := GitRepoHead(ctx, s.Repo)
 	return Refs{
+		Snapshot:      snapshot,
 		Branches:      branches,
 		Tags:          tags,
 		HeadRef:       headRef,
@@ -132,6 +141,11 @@ func (s *State) Refs(ctx context.Context) (Refs, error) {
 		Reverting:     GitRevertInProgress(ctx, s.Repo),
 		CherryPicking: GitCherryPickInProgress(ctx, s.Repo),
 	}, nil
+}
+
+// RefsSnapshot 返回分支、标签和 HEAD 的指纹。
+func (s *State) RefsSnapshot(ctx context.Context) (string, error) {
+	return GitRefsSnapshot(ctx, s.Repo)
 }
 
 // CheckoutBranch 切换分支并返回实际检出的本地分支名。
