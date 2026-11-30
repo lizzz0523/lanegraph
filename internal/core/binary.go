@@ -178,7 +178,7 @@ func binarySideImage(ctx context.Context, repo string, side binarySide) (string,
 		defer file.Close()
 		return decodeImageConfig(file)
 	case side.spec != "":
-		return gitBlobImageConfig(ctx, repo, side.spec)
+		return decodeGitImageConfig(ctx, repo, side.spec)
 	default:
 		return "", 0, 0, false
 	}
@@ -192,8 +192,8 @@ func decodeImageConfig(reader io.Reader) (string, int, int, bool) {
 	return format, config.Width, config.Height, true
 }
 
-// gitBlobImageConfig 从 git 对象流式读取文件头，避免把大文件整个读入内存。
-func gitBlobImageConfig(ctx context.Context, repo, spec string) (string, int, int, bool) {
+// decodeGitImageConfig 从 git 对象流式读取文件头，避免把大文件整个读入内存。
+func decodeGitImageConfig(ctx context.Context, repo, spec string) (string, int, int, bool) {
 	cmd := exec.CommandContext(ctx, "git", "cat-file", "blob", spec)
 	cmd.Dir = repo
 	stdout, err := cmd.StdoutPipe()
