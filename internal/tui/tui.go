@@ -1334,10 +1334,11 @@ func (t *TUI) setupTasks() {
 // setupNotify 在 app 就绪后启动外部变化监听，终端焦点事件由 screen 转给 notify。
 func (t *TUI) setupNotify(screen *tuiScreen) {
 	notify := &notify{
-		app:      t.app,
-		interval: notifyInterval,
-		snapshot: t.RefsSnapshot,
-		focused:  true,
+		app:           t.app,
+		snapshot:      t.RefsSnapshot,
+		interval:      notifyInterval,
+		forceInterval: notifyForceInterval,
+		focused:       true,
 	}
 	screen.onFocus = notify.focus
 	notify.onEvent = t.refreshIfNeeded
@@ -1518,11 +1519,18 @@ func (t *TUI) focusChain() []tview.Primitive {
 	return chain
 }
 
-// refreshIfNeeded 在仓库可能被外部修改时刷新当前 tab。
+// refreshIfNeeded 在仓库可能被外部修改时刷新当前 tab；
+// notifyForce 只刷新 change tab 的本地变更，对应 lazygit 的 files 定时刷新。
 // 跳过时不更新基准指纹，变化会在下一轮轮询重新发现。
 func (t *TUI) refreshIfNeeded(ev notifyEvent) {
 	// 写操作结束后本来就会刷新。
 	if t.tasks.busy() {
+		return
+	}
+	if ev.kind == notifyForce {
+		if t.activeTab == tabChange {
+			t.reloadLocal()
+		}
 		return
 	}
 	if ev.kind == notifyRefs {

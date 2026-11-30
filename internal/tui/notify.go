@@ -10,12 +10,16 @@ import (
 // notifyInterval 是轮询 refs 指纹的间隔。
 const notifyInterval = 2 * time.Second
 
+// notifyForceInterval 是强制刷新当前 tab 的间隔，兜底轮询可能漏掉的变化。
+const notifyForceInterval = 10 * time.Second
+
 // notifyKind 是外部变化事件的来源。
 type notifyKind uint8
 
 const (
 	notifyFocus notifyKind = iota // 终端重新获得焦点
 	notifyRefs                    // 轮询得到最新 refs 指纹
+	notifyForce                   // 定时强制刷新，不比较指纹
 )
 
 type notifyEvent struct {
@@ -26,10 +30,11 @@ type notifyEvent struct {
 // notify 统一收集仓库可能被外部修改的事件，在 UI 线程交给 onEvent；
 // 是否刷新由 onEvent 决定。stop 可重复调用；一律以指针方式使用。
 type notify struct {
-	app      *tview.Application
-	interval time.Duration
-	snapshot func(context.Context) (string, error) // 后台 goroutine 调用
-	onEvent  func(notifyEvent)                     // UI 线程
+	app           *tview.Application
+	snapshot      func(context.Context) (string, error) // 后台 goroutine 调用
+	interval      time.Duration
+	forceInterval time.Duration
+	onEvent       func(notifyEvent) // UI 线程
 
 	focused bool // 只在 tview 的事件 goroutine 里读写，初始为 true
 	cancel  context.CancelFunc
@@ -48,6 +53,8 @@ func (n *notify) start() {
 	go func() {
 		ticker := time.NewTicker(n.interval)
 		defer ticker.Stop()
+		forceTicker := time.NewTicker(n.forceInterval)
+		defer forceTicker.Stop()
 		for {
 			select {
 			case <-ctx.Done():
@@ -58,6 +65,8 @@ func (n *notify) start() {
 					continue
 				}
 				n.post(notifyEvent{kind: notifyRefs, snapshot: snapshot})
+			case <-forceTicker.C:
+				n.post(notifyEvent{kind: notifyForce})
 			}
 		}
 	}()
