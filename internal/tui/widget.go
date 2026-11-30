@@ -14,271 +14,6 @@ import (
 	"github.com/rivo/tview"
 )
 
-// folder 是树中的可折叠目录节点；key 是目录标识，name 是显示名。
-type folder struct {
-	key  string
-	name string
-}
-
-// folderLabel 返回目录节点的显示文本。
-func folderLabel(folder folder, expanded bool) string {
-	if expanded {
-		return "▼ " + tview.Escape(folder.name)
-	}
-	return "▶ " + tview.Escape(folder.name)
-}
-
-// folderPath 把目录层级拼成完整路径。
-// compactFolders 合并后的目录节点 name 已经是 a/b/c，未合并时只是单段名，两种都能拼对。
-func folderPath(path []*tview.TreeNode) string {
-	parts := make([]string, 0, len(path))
-	for _, node := range path {
-		if folder, ok := node.GetReference().(folder); ok {
-			parts = append(parts, folder.name)
-		}
-	}
-	return strings.Join(parts, "/")
-}
-
-// compactFolders 把只有一个子目录的连续目录链合并成一个节点，
-// 例如 a > b > c 显示为 a/b/c，类似 IDE 的紧凑中间目录。
-func compactFolders(node *tview.TreeNode) {
-	for _, child := range node.GetChildren() {
-		current, ok := child.GetReference().(folder)
-		if !ok {
-			continue
-		}
-
-		for {
-			children := child.GetChildren()
-			if len(children) != 1 {
-				break
-			}
-			sub, ok := children[0].GetReference().(folder)
-			if !ok {
-				break
-			}
-
-			current = folder{
-				key:  current.key + "/" + sub.key,
-				name: current.name + "/" + sub.name,
-			}
-			child.SetReference(current).
-				SetText(folderLabel(current, child.IsExpanded())).
-				SetChildren(children[0].GetChildren())
-		}
-
-		compactFolders(child)
-	}
-}
-
-// sortFoldersFirst 使用稳定排序：目录在前，同层再忽略大小写按名字字母排序；
-// 忽略大小写后同名时保持原有相对顺序。
-func sortFoldersFirst(node *tview.TreeNode) {
-	children := node.GetChildren()
-	// 文件和引用只按树中显示的最后一段名字排序，并统一转成小写忽略大小写。
-	name := func(node *tview.TreeNode) string {
-		var name string
-		switch value := node.GetReference().(type) {
-		case folder:
-			return strings.ToLower(value.name)
-		case core.FileChange:
-			name = value.Path
-		case core.Branch:
-			name = value.LocalName()
-		case core.Tag:
-			name = value.Name
-		default:
-			return ""
-		}
-		if i := strings.LastIndex(name, "/"); i >= 0 {
-			name = name[i+1:]
-		}
-		return strings.ToLower(name)
-	}
-	sort.SliceStable(children, func(i, j int) bool {
-		iFolder := len(children[i].GetChildren()) > 0
-		jFolder := len(children[j].GetChildren()) > 0
-		if iFolder != jFolder {
-			return iFolder
-		}
-		return name(children[i]) < name(children[j])
-	})
-	node.SetChildren(children)
-
-	for _, child := range children {
-		sortFoldersFirst(child)
-	}
-}
-
-// setFolderExpanded 同步目录节点的展开状态和箭头图标。
-func setFolderExpanded(node *tview.TreeNode, expanded bool) {
-	node.SetExpanded(expanded)
-	if folder, ok := node.GetReference().(folder); ok {
-		node.SetText(folderLabel(folder, expanded))
-	}
-}
-
-// modalForm 是居中的输入弹窗，布局和交互方式类似 tview.Modal。
-// SetText 需要先于 SetLabel 调用，保证提示文字在输入框上方。
-type modalForm struct {
-	*tview.Form
-
-	width   int
-	text    *formText
-	input   *tview.InputField
-	buttons []string
-	done    func(buttonIndex int, buttonLabel string)
-}
-
-func newModalForm(width int) *modalForm {
-	f := &modalForm{width: width}
-	f.Form = tview.NewForm().
-		SetButtonsAlign(tview.AlignCenter)
-	f.SetLabelColor(colorMuted.cell).
-		SetFieldTextColor(tview.Styles.PrimaryTextColor).
-		SetFieldBackgroundColor(colorPopup.cell).
-		SetButtonBackgroundColor(colorPopup.cell).
-		SetButtonActivatedStyle(tcell.StyleDefault.
-			Background(colorText.cell).
-			Foreground(colorOnAccent.cell)).
-		SetBackgroundColor(colorPopup.cell).
-		SetBorder(true).
-		SetBorderPadding(1, 1, 2, 2).
-		SetBorderStyle(tcell.StyleDefault.
-			Foreground(tview.Styles.BorderColor).
-			Background(colorPopup.cell))
-
-	// 焦点在按钮上时 Esc 也要能关闭弹窗。
-	f.SetCancelFunc(func() {
-		f.finish(-1, "")
-	})
-
-	return f
-}
-
-func (f *modalForm) Draw(screen tcell.Screen) {
-	screenWidth, screenHeight := screen.Size()
-	width := min(f.width, screenWidth)
-	height := f.height()
-	x := (screenWidth - width) / 2
-	y := (screenHeight - height) / 2
-	f.SetRect(x, y, width, height)
-	f.Form.Draw(screen)
-}
-
-// SetText 设置输入框上方的提示文字；text 中的 tview 标签会被转义。
-func (f *modalForm) SetText(text string) *modalForm {
-	// 可用宽度 = 弹窗宽度 - 左右边框各 1 列 - 左右 border padding 各 2 列。
-	lines := tview.WordWrap(tview.Escape(text), f.width-6)
-	if f.text == nil {
-		f.text = &formText{TextView: tview.NewTextView().
-			SetDynamicColors(true).
-			SetScrollable(false).
-			SetTextAlign(tview.AlignCenter)}
-		f.AddFormItem(f.text)
-	}
-	f.text.SetText(strings.Join(lines, "\n"))
-	f.text.SetSize(len(lines), 0)
-	return f
-}
-
-func (f *modalForm) SetLabel(label string) *modalForm {
-	f.input = tview.NewInputField().
-		SetLabel(label).
-		SetFieldWidth(30)
-	f.input.SetBackgroundColor(colorPopup.cell)
-	f.input.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		switch event.Key() {
-		case tcell.KeyEnter:
-			f.accept()
-			return nil
-		case tcell.KeyEscape:
-			f.finish(-1, "")
-			return nil
-		}
-		return event
-	})
-	f.AddFormItem(f.input)
-	return f
-}
-
-func (f *modalForm) SetButtons(labels []string) *modalForm {
-	f.ClearButtons()
-	f.buttons = labels
-	for index, label := range labels {
-		f.AddButton(label, func() {
-			f.finish(index, label)
-		})
-		// 和 tview.Modal 一样，方向键在按钮之间移动。
-		button := f.GetButton(f.GetButtonCount() - 1)
-		button.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-			switch event.Key() {
-			case tcell.KeyDown, tcell.KeyRight:
-				return tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone)
-			case tcell.KeyUp, tcell.KeyLeft:
-				return tcell.NewEventKey(tcell.KeyBacktab, 0, tcell.ModNone)
-			}
-			return event
-		})
-	}
-	return f
-}
-
-func (f *modalForm) SetDoneFunc(handler func(buttonIndex int, buttonLabel string)) *modalForm {
-	f.done = handler
-	return f
-}
-
-// GetInputText 返回输入框当前内容。
-func (f *modalForm) GetInputText() string {
-	if f.input == nil {
-		return ""
-	}
-	return f.input.GetText()
-}
-
-// accept 触发最后一个按钮，作为输入框回车时的默认操作。
-func (f *modalForm) accept() {
-	if len(f.buttons) > 0 {
-		f.finish(len(f.buttons)-1, f.buttons[len(f.buttons)-1])
-	}
-}
-
-func (f *modalForm) finish(buttonIndex int, buttonLabel string) {
-	if f.done != nil {
-		f.done(buttonIndex, buttonLabel)
-	}
-}
-
-// height 按 Form 的垂直布局计算弹窗高度：边框和 padding、各表单项及间距、按钮行。
-func (f *modalForm) height() int {
-	height := 4
-	items := 0
-	if f.text != nil {
-		height += f.text.GetFieldHeight()
-		items++
-	}
-	if f.input != nil {
-		height++
-		items++
-	}
-	height += items
-	if len(f.buttons) > 0 {
-		height++
-	}
-	return height
-}
-
-// formText 是表单里的多行只读文本，忽略表单的 label 列，按整行宽度显示。
-type formText struct {
-	*tview.TextView
-}
-
-func (m *formText) SetFormAttributes(_ int, labelColor, bgColor, fieldTextColor, fieldBgColor tcell.Color) tview.FormItem {
-	return m.TextView.SetFormAttributes(0, labelColor, bgColor, fieldTextColor, fieldBgColor)
-}
-
 // screenCell 是从屏幕上读回的一个格子，用来原样画回去。
 type screenCell struct {
 	mainc rune
@@ -682,68 +417,6 @@ func (v *listView) move(delta int) {
 	v.SetCurrentItem(index)
 }
 
-// treeView 在 tview.TreeView 选中行上补整行底色。
-// tview 只把 selectedTextStyle 应用到节点文字本身，行尾仍是普通背景；
-// 这里在绘制之后逐格重写整行，只替换背景色，保留每段文字自己的前景色。
-type treeView struct {
-	*tview.TreeView
-}
-
-func newTreeView() *treeView {
-	return &treeView{TreeView: tview.NewTreeView().
-		SetTopLevel(1).
-		SetGraphics(false)}
-}
-
-func (v *treeView) Draw(screen tcell.Screen) {
-	v.TreeView.Draw(screen)
-
-	node := v.TreeView.GetCurrentNode()
-	if node == nil {
-		return
-	}
-	row := v.row(node) - v.TreeView.GetScrollOffset()
-	x, y, width, height := v.TreeView.GetInnerRect()
-	if row < 0 || row >= height {
-		return
-	}
-	for column := x; column < x+width; column++ {
-		mainc, combc, style, _ := screen.GetContent(column, y+row)
-		screen.SetContent(column, y+row, mainc, combc, style.Background(colorSelection.cell))
-	}
-}
-
-// row 返回节点的可见行号；root 本身不显示，从它的子节点按层级 1 开始计数，找不到返回 -1。
-func (v *treeView) row(node *tview.TreeNode) int {
-	root := v.TreeView.GetRoot()
-	if root == nil || node == nil {
-		return -1
-	}
-	row := -1
-	var walk func(n *tview.TreeNode) bool
-	walk = func(n *tview.TreeNode) bool {
-		row++
-		if n == node {
-			return false
-		}
-		if !n.IsExpanded() {
-			return true
-		}
-		for _, child := range n.GetChildren() {
-			if !walk(child) {
-				return false
-			}
-		}
-		return true
-	}
-	for _, n := range root.GetChildren() {
-		if !walk(n) {
-			return row
-		}
-	}
-	return -1
-}
-
 // diffView 在 TextView 之上增加鼠标悬停时的整行高亮。
 // hover 是逻辑行号，-1 表示当前没有高亮。
 type diffView struct {
@@ -880,6 +553,68 @@ func (v *diffView) hoverAt(posX, posY int) bool {
 	return true
 }
 
+// treeView 在 tview.TreeView 选中行上补整行底色。
+// tview 只把 selectedTextStyle 应用到节点文字本身，行尾仍是普通背景；
+// 这里在绘制之后逐格重写整行，只替换背景色，保留每段文字自己的前景色。
+type treeView struct {
+	*tview.TreeView
+}
+
+func newTreeView() *treeView {
+	return &treeView{TreeView: tview.NewTreeView().
+		SetTopLevel(1).
+		SetGraphics(false)}
+}
+
+func (v *treeView) Draw(screen tcell.Screen) {
+	v.TreeView.Draw(screen)
+
+	node := v.TreeView.GetCurrentNode()
+	if node == nil {
+		return
+	}
+	row := v.row(node) - v.TreeView.GetScrollOffset()
+	x, y, width, height := v.TreeView.GetInnerRect()
+	if row < 0 || row >= height {
+		return
+	}
+	for column := x; column < x+width; column++ {
+		mainc, combc, style, _ := screen.GetContent(column, y+row)
+		screen.SetContent(column, y+row, mainc, combc, style.Background(colorSelection.cell))
+	}
+}
+
+// row 返回节点的可见行号；root 本身不显示，从它的子节点按层级 1 开始计数，找不到返回 -1。
+func (v *treeView) row(node *tview.TreeNode) int {
+	root := v.TreeView.GetRoot()
+	if root == nil || node == nil {
+		return -1
+	}
+	row := -1
+	var walk func(n *tview.TreeNode) bool
+	walk = func(n *tview.TreeNode) bool {
+		row++
+		if n == node {
+			return false
+		}
+		if !n.IsExpanded() {
+			return true
+		}
+		for _, child := range n.GetChildren() {
+			if !walk(child) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, n := range root.GetChildren() {
+		if !walk(n) {
+			return row
+		}
+	}
+	return -1
+}
+
 // refTree 让滚轮滚动后的视口不被重绘拉回选中项。
 // tview.TreeView 每次 Draw 都会把选中节点移进视口，跑马灯重绘时会把滚轮滚动的位置抹掉；
 // 选中项在视口外时跳过这一步，滚动位置才能留住。
@@ -948,6 +683,166 @@ func (v *refTree) offscreen(node *tview.TreeNode) bool {
 	_, _, _, height := v.GetInnerRect()
 	offset := v.GetScrollOffset()
 	return row < offset || row >= offset+height
+}
+
+// modalForm 是居中的输入弹窗，布局和交互方式类似 tview.Modal。
+// SetText 需要先于 SetLabel 调用，保证提示文字在输入框上方。
+type modalForm struct {
+	*tview.Form
+
+	width   int
+	text    *formText
+	input   *tview.InputField
+	buttons []string
+	done    func(buttonIndex int, buttonLabel string)
+}
+
+func newModalForm(width int) *modalForm {
+	f := &modalForm{width: width}
+	f.Form = tview.NewForm().
+		SetButtonsAlign(tview.AlignCenter)
+	f.SetLabelColor(colorMuted.cell).
+		SetFieldTextColor(tview.Styles.PrimaryTextColor).
+		SetFieldBackgroundColor(colorPopup.cell).
+		SetButtonBackgroundColor(colorPopup.cell).
+		SetButtonActivatedStyle(tcell.StyleDefault.
+			Background(colorText.cell).
+			Foreground(colorOnAccent.cell)).
+		SetBackgroundColor(colorPopup.cell).
+		SetBorder(true).
+		SetBorderPadding(1, 1, 2, 2).
+		SetBorderStyle(tcell.StyleDefault.
+			Foreground(tview.Styles.BorderColor).
+			Background(colorPopup.cell))
+
+	// 焦点在按钮上时 Esc 也要能关闭弹窗。
+	f.SetCancelFunc(func() {
+		f.finish(-1, "")
+	})
+
+	return f
+}
+
+func (f *modalForm) Draw(screen tcell.Screen) {
+	screenWidth, screenHeight := screen.Size()
+	width := min(f.width, screenWidth)
+	height := f.height()
+	x := (screenWidth - width) / 2
+	y := (screenHeight - height) / 2
+	f.SetRect(x, y, width, height)
+	f.Form.Draw(screen)
+}
+
+// SetText 设置输入框上方的提示文字；text 中的 tview 标签会被转义。
+func (f *modalForm) SetText(text string) *modalForm {
+	// 可用宽度 = 弹窗宽度 - 左右边框各 1 列 - 左右 border padding 各 2 列。
+	lines := tview.WordWrap(tview.Escape(text), f.width-6)
+	if f.text == nil {
+		f.text = &formText{TextView: tview.NewTextView().
+			SetDynamicColors(true).
+			SetScrollable(false).
+			SetTextAlign(tview.AlignCenter)}
+		f.AddFormItem(f.text)
+	}
+	f.text.SetText(strings.Join(lines, "\n"))
+	f.text.SetSize(len(lines), 0)
+	return f
+}
+
+func (f *modalForm) SetLabel(label string) *modalForm {
+	f.input = tview.NewInputField().
+		SetLabel(label).
+		SetFieldWidth(30)
+	f.input.SetBackgroundColor(colorPopup.cell)
+	f.input.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		switch event.Key() {
+		case tcell.KeyEnter:
+			f.accept()
+			return nil
+		case tcell.KeyEscape:
+			f.finish(-1, "")
+			return nil
+		}
+		return event
+	})
+	f.AddFormItem(f.input)
+	return f
+}
+
+func (f *modalForm) SetButtons(labels []string) *modalForm {
+	f.ClearButtons()
+	f.buttons = labels
+	for index, label := range labels {
+		f.AddButton(label, func() {
+			f.finish(index, label)
+		})
+		// 和 tview.Modal 一样，方向键在按钮之间移动。
+		button := f.GetButton(f.GetButtonCount() - 1)
+		button.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+			switch event.Key() {
+			case tcell.KeyDown, tcell.KeyRight:
+				return tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone)
+			case tcell.KeyUp, tcell.KeyLeft:
+				return tcell.NewEventKey(tcell.KeyBacktab, 0, tcell.ModNone)
+			}
+			return event
+		})
+	}
+	return f
+}
+
+func (f *modalForm) SetDoneFunc(handler func(buttonIndex int, buttonLabel string)) *modalForm {
+	f.done = handler
+	return f
+}
+
+// GetInputText 返回输入框当前内容。
+func (f *modalForm) GetInputText() string {
+	if f.input == nil {
+		return ""
+	}
+	return f.input.GetText()
+}
+
+// accept 触发最后一个按钮，作为输入框回车时的默认操作。
+func (f *modalForm) accept() {
+	if len(f.buttons) > 0 {
+		f.finish(len(f.buttons)-1, f.buttons[len(f.buttons)-1])
+	}
+}
+
+func (f *modalForm) finish(buttonIndex int, buttonLabel string) {
+	if f.done != nil {
+		f.done(buttonIndex, buttonLabel)
+	}
+}
+
+// height 按 Form 的垂直布局计算弹窗高度：边框和 padding、各表单项及间距、按钮行。
+func (f *modalForm) height() int {
+	height := 4
+	items := 0
+	if f.text != nil {
+		height += f.text.GetFieldHeight()
+		items++
+	}
+	if f.input != nil {
+		height++
+		items++
+	}
+	height += items
+	if len(f.buttons) > 0 {
+		height++
+	}
+	return height
+}
+
+// formText 是表单里的多行只读文本，忽略表单的 label 列，按整行宽度显示。
+type formText struct {
+	*tview.TextView
+}
+
+func (m *formText) SetFormAttributes(_ int, labelColor, bgColor, fieldTextColor, fieldBgColor tcell.Color) tview.FormItem {
+	return m.TextView.SetFormAttributes(0, labelColor, bgColor, fieldTextColor, fieldBgColor)
 }
 
 // rebaseForm 是 interactive rebase 弹窗，布局为说明、动作列表、提示和按钮三段。
