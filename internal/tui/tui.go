@@ -3494,9 +3494,12 @@ func (t *TUI) syncHistoryDiffWidth() {
 
 func (t *TUI) setDiff(view *diffView, slot string, change core.FileChange, text, message string) {
 	t.statusDone(slot, message)
-	view.SetTitle(" file diff: " + tview.Escape(change.Path) + " ")
+	title := " file diff: " + tview.Escape(change.Path) + " "
+	if view.GetTitle() != title {
+		view.ScrollToBeginning()
+	}
+	view.SetTitle(title)
 	view.SetText(text)
-	view.ScrollToBeginning()
 }
 
 func (t *TUI) clearDiff(view *diffView, slot, message string) {
