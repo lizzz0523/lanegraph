@@ -793,7 +793,6 @@ func (v *diffView) Draw(screen tcell.Screen) {
 	if v.hover < 0 {
 		return
 	}
-
 	row := y + v.hover - key.top
 	if row < y || row >= y+height {
 		return
