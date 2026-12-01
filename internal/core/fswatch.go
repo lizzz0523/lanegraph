@@ -114,7 +114,9 @@ func (w *FSWatcher) run(ctx context.Context) {
 			if !ok {
 				return
 			}
-			// 常见于事件队列溢出；事件已经不可信，刷新一次后重建 watch。
+			// 常见于事件队列溢出或 FSEvents 报告 RootChanged；事件已经不可信，
+			// 发一次脉冲让消费方刷新。fsnotify 后端顺带重建 watch 集合；
+			// FSEvents 的递归流跟随 inode 不需要重建，Sync 只刷新过滤集合。
 			w.schedule()
 			_ = w.syncWatches(ctx)
 		case <-resync.C:
@@ -132,8 +134,10 @@ func (w *FSWatcher) handleEvent(ctx context.Context, ev watchEvent) {
 		case "index":
 			w.schedule()
 			w.maybeSyncWatches(ctx)
-		case "index.lock":
-			// 有的平台只报告 lock 文件；同样按本地变更处理，让防抖合并后续 index 事件。
+		default:
+			// index.lock、objects、refs 等 .git 内事件同样按本地变更处理，
+			// 防抖会把一次 git 操作成批产生的事件合并成一个脉冲；
+			// 也保证后端缓冲满丢事件时，已入队的事件一定能触发 schedule。
 			w.schedule()
 		}
 		return

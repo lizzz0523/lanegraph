@@ -4,6 +4,7 @@ package core
 
 import (
 	"context"
+	"path/filepath"
 	"sync"
 
 	"github.com/fsnotify/fsnotify"
@@ -15,6 +16,7 @@ type fsnotifyBackend struct {
 	rootDir   string
 	watcher   *fsnotify.Watcher
 	watched   map[string]struct{}
+	watchedMu sync.Mutex // 保护 watched；forward 在目录被删/改名时清理失效条目
 	eventCh   chan watchEvent
 	errorCh   chan error
 	doneCh    chan struct{}
@@ -58,22 +60,36 @@ func (b *fsnotifyBackend) Sync(ctx context.Context) error {
 		next[dir] = struct{}{}
 	}
 
+	// 锁只包住 watched，Add/Remove 放到锁外：Windows 后端的 Add 要等读事件的
+	// goroutine 回复，forward 卡在锁上不再读 Events 时会互相等待。
+	b.watchedMu.Lock()
+	var removed, added []string
 	for dir := range b.watched {
 		if _, ok := next[dir]; ok {
 			continue
 		}
-		_ = b.watcher.Remove(dir)
 		delete(b.watched, dir)
+		removed = append(removed, dir)
 	}
-
 	for dir := range next {
 		if _, ok := b.watched[dir]; ok {
 			continue
 		}
-		if err := b.watcher.Add(dir); err != nil {
-			continue
-		}
+		// 先记上再 Add：Add 后目录马上被删时，forward 的清理一定落在记录之后。
 		b.watched[dir] = struct{}{}
+		added = append(added, dir)
+	}
+	b.watchedMu.Unlock()
+
+	for _, dir := range removed {
+		_ = b.watcher.Remove(dir)
+	}
+	for _, dir := range added {
+		if err := b.watcher.Add(dir); err != nil {
+			b.watchedMu.Lock()
+			delete(b.watched, dir)
+			b.watchedMu.Unlock()
+		}
 	}
 
 	return nil
@@ -97,6 +113,13 @@ func (b *fsnotifyBackend) forward() {
 		case ev, ok := <-b.watcher.Events:
 			if !ok {
 				return
+			}
+			// 目录被删除或改名后内核会自动移除对它的 watch，这里同步清掉
+			// watched 中的条目；否则目录重建后 Sync 仍认为在监听，不会重新 Add。
+			if ev.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
+				b.watchedMu.Lock()
+				delete(b.watched, filepath.Clean(ev.Name))
+				b.watchedMu.Unlock()
 			}
 			// macOS Spotlight 等会产生大量 Chmod，忽略纯属性变化。
 			if ev.Op&fsnotify.Chmod != 0 && ev.Op&^fsnotify.Chmod == 0 {
