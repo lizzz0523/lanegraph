@@ -7,24 +7,24 @@ import (
 	"time"
 )
 
-// 文件事件防抖：静默 fsDebounce 后发出脉冲；持续有事件时最长等 fsMaxWait。
+// 文件事件防抖：静默 watchDebounce 后发出脉冲；持续有事件时最长等 watchMaxWait。
 const (
-	fsDebounce       = 200 * time.Millisecond
-	fsMaxWait        = 2 * time.Second
-	fsSyncInterval   = time.Second      // 重建 watch 集合的最短间隔
-	fsResyncInterval = 30 * time.Second // 定期补上 checkout 期间新建的目录
+	watchDebounce       = 200 * time.Millisecond
+	watchMaxWait        = 2 * time.Second
+	watchSyncInterval   = time.Second      // 重建 watch 集合的最短间隔
+	watchResyncInterval = 30 * time.Second // 定期补上 checkout 期间新建的目录
 )
 
-// fsEvent 是底层监听器上报的文件事件；公共层只关心路径。
-type fsEvent struct {
+// watchEvent 是底层监听器上报的文件事件；公共层只关心路径。
+type watchEvent struct {
 	path string
 }
 
-// fsBackend 屏蔽各平台文件监听实现的差异。
+// watchBackend 屏蔽各平台文件监听实现的差异。
 // Sync 由后端自行决定要监听的范围：fsnotify 按 tracked 目录增删 watch，
 // FSEvents 是递归流，只需要刷新过滤集合。
-type fsBackend interface {
-	Events() <-chan fsEvent
+type watchBackend interface {
+	Events() <-chan watchEvent
 	Errors() <-chan error
 	Sync(ctx context.Context) error
 	Close() error
@@ -34,7 +34,7 @@ type fsBackend interface {
 // 检测到变化时只向 Events 发脉冲，不关心消费者是谁。
 type FSWatcher struct {
 	gitDir  string
-	backend fsBackend
+	backend watchBackend
 	eventCh chan struct{}
 	stopCh  chan struct{}
 
@@ -55,7 +55,7 @@ func NewFSWatcher(ctx context.Context, rootDir string) (*FSWatcher, error) {
 	}
 	gitDir = resolveSymlinks(gitDir)
 
-	backend, err := newFSBackend(ctx, rootDir, gitDir)
+	backend, err := newWatchBackend(ctx, rootDir, gitDir)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +95,7 @@ func (w *FSWatcher) run(ctx context.Context) {
 		close(w.eventCh)
 	}()
 
-	resync := time.NewTicker(fsResyncInterval)
+	resync := time.NewTicker(watchResyncInterval)
 	defer resync.Stop()
 
 	for {
@@ -124,7 +124,7 @@ func (w *FSWatcher) run(ctx context.Context) {
 	}
 }
 
-func (w *FSWatcher) handleEvent(ctx context.Context, ev fsEvent) {
+func (w *FSWatcher) handleEvent(ctx context.Context, ev watchEvent) {
 	path := filepath.Clean(ev.path)
 	if isWithinDir(w.gitDir, path) {
 		switch filepath.Base(path) {
@@ -141,15 +141,15 @@ func (w *FSWatcher) handleEvent(ctx context.Context, ev fsEvent) {
 	w.schedule()
 }
 
-// schedule 重置防抖定时器；持续有事件时也不会超过 first+fsMaxWait。
+// schedule 重置防抖定时器；持续有事件时也不会超过 first+watchMaxWait。
 func (w *FSWatcher) schedule() {
 	now := time.Now()
 	if w.first.IsZero() {
 		w.first = now
 	}
 
-	deadline := now.Add(fsDebounce)
-	if max := w.first.Add(fsMaxWait); max.Before(deadline) {
+	deadline := now.Add(watchDebounce)
+	if max := w.first.Add(watchMaxWait); max.Before(deadline) {
 		deadline = max
 	}
 	wait := time.Until(deadline)
@@ -180,7 +180,7 @@ func (w *FSWatcher) syncWatches(ctx context.Context) error {
 }
 
 func (w *FSWatcher) maybeSyncWatches(ctx context.Context) {
-	if time.Since(w.lastSync) < fsSyncInterval {
+	if time.Since(w.lastSync) < watchSyncInterval {
 		return
 	}
 	_ = w.syncWatches(ctx)

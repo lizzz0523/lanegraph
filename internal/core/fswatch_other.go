@@ -15,13 +15,13 @@ type fsnotifyBackend struct {
 	rootDir   string
 	watcher   *fsnotify.Watcher
 	watched   map[string]struct{}
-	events    chan fsEvent
-	errors    chan error
-	done      chan struct{}
+	eventCh   chan watchEvent
+	errorCh   chan error
+	doneCh    chan struct{}
 	closeOnce sync.Once
 }
 
-func newFSBackend(_ context.Context, rootDir, gitDir string) (fsBackend, error) {
+func newWatchBackend(_ context.Context, rootDir, gitDir string) (watchBackend, error) {
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, err
@@ -31,9 +31,9 @@ func newFSBackend(_ context.Context, rootDir, gitDir string) (fsBackend, error) 
 		rootDir: rootDir,
 		watcher: watcher,
 		watched: make(map[string]struct{}),
-		events:  make(chan fsEvent, 1),
-		errors:  make(chan error, 1),
-		done:    make(chan struct{}),
+		eventCh: make(chan watchEvent, 1),
+		errorCh: make(chan error, 1),
+		doneCh:  make(chan struct{}),
 	}
 	// git dir 只监听第一层；index 写入失败也不致命，调用方仍有轮询兜底。
 	_ = watcher.Add(gitDir)
@@ -42,9 +42,9 @@ func newFSBackend(_ context.Context, rootDir, gitDir string) (fsBackend, error) 
 	return b, nil
 }
 
-func (b *fsnotifyBackend) Events() <-chan fsEvent { return b.events }
+func (b *fsnotifyBackend) Events() <-chan watchEvent { return b.eventCh }
 
-func (b *fsnotifyBackend) Errors() <-chan error { return b.errors }
+func (b *fsnotifyBackend) Errors() <-chan error { return b.errorCh }
 
 // Sync 按当前 tracked 目录增删 watch；已经加上的目录失败时保留部分监听。
 func (b *fsnotifyBackend) Sync(ctx context.Context) error {
@@ -81,16 +81,16 @@ func (b *fsnotifyBackend) Sync(ctx context.Context) error {
 
 func (b *fsnotifyBackend) Close() error {
 	b.closeOnce.Do(func() { _ = b.watcher.Close() })
-	<-b.done
+	<-b.doneCh
 	return nil
 }
 
 // forward 把 fsnotify 的事件转成平台无关的事件；使用非阻塞发送，
 // 消费端停止后不会把 forward 卡在发送上。
 func (b *fsnotifyBackend) forward() {
-	defer close(b.done)
-	defer close(b.events)
-	defer close(b.errors)
+	defer close(b.doneCh)
+	defer close(b.eventCh)
+	defer close(b.errorCh)
 
 	for {
 		select {
@@ -103,7 +103,7 @@ func (b *fsnotifyBackend) forward() {
 				continue
 			}
 			select {
-			case b.events <- fsEvent{path: ev.Name}:
+			case b.eventCh <- watchEvent{path: ev.Name}:
 			default:
 			}
 		case err, ok := <-b.watcher.Errors:
@@ -111,7 +111,7 @@ func (b *fsnotifyBackend) forward() {
 				return
 			}
 			select {
-			case b.errors <- err:
+			case b.errorCh <- err:
 			default:
 			}
 		}

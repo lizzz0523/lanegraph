@@ -13,7 +13,7 @@ import (
 	"github.com/fsnotify/fsevents"
 )
 
-const fsFSEventsLatency = 100 * time.Millisecond
+const fseventsLatency = 100 * time.Millisecond
 
 var errFSEventsRescan = errors.New("fsevents: changes dropped or root changed")
 
@@ -42,17 +42,18 @@ func (s ignoreSet) matches(path string) bool {
 type fseventsBackend struct {
 	rootDir string
 	stream  *fsevents.EventStream
-	events  chan fsEvent
-	errors  chan error
+	eventCh chan watchEvent
+	errorCh chan error
 	stopCh  chan struct{}
-	done    chan struct{}
+	doneCh  chan struct{}
 
-	closeOnce  sync.Once
 	ignored    atomic.Pointer[ignoreSet]
 	lastIgnore time.Time
+
+	closeOnce sync.Once
 }
 
-func newFSBackend(ctx context.Context, rootDir, gitDir string) (fsBackend, error) {
+func newWatchBackend(ctx context.Context, rootDir, gitDir string) (watchBackend, error) {
 	paths := []string{rootDir}
 	// linked worktree/submodule 的 gitDir 可能在仓库外，需要单独加一条监听路径。
 	if !isWithinDir(rootDir, gitDir) {
@@ -61,17 +62,17 @@ func newFSBackend(ctx context.Context, rootDir, gitDir string) (fsBackend, error
 
 	b := &fseventsBackend{
 		rootDir: rootDir,
-		events:  make(chan fsEvent, 1),
-		errors:  make(chan error, 1),
+		eventCh: make(chan watchEvent, 1),
+		errorCh: make(chan error, 1),
 		stopCh:  make(chan struct{}),
-		done:    make(chan struct{}),
+		doneCh:  make(chan struct{}),
 	}
 	// 启动前先装好过滤集合，避免启动窗口内把 ignored 目录的事件报上去。
 	b.loadIgnored(ctx)
 
 	stream := &fsevents.EventStream{
 		Paths:   paths,
-		Latency: fsFSEventsLatency,
+		Latency: fseventsLatency,
 		Flags:   fsevents.FileEvents | fsevents.NoDefer,
 		// 回调是阻塞发送，必须留缓冲；关闭时也要继续 drain。
 		Events: make(chan []fsevents.Event, 16),
@@ -85,14 +86,14 @@ func newFSBackend(ctx context.Context, rootDir, gitDir string) (fsBackend, error
 	return b, nil
 }
 
-func (b *fseventsBackend) Events() <-chan fsEvent { return b.events }
+func (b *fseventsBackend) Events() <-chan watchEvent { return b.eventCh }
 
-func (b *fseventsBackend) Errors() <-chan error { return b.errors }
+func (b *fseventsBackend) Errors() <-chan error { return b.errorCh }
 
 // Sync 只定期刷新 ignored 目录集合；递归流本身不需要调整监听范围。
 func (b *fseventsBackend) Sync(ctx context.Context) error {
 	// index 变化也会走到这里，节流避免频繁执行 git ls-files。
-	if time.Since(b.lastIgnore) < fsResyncInterval/2 {
+	if time.Since(b.lastIgnore) < watchResyncInterval/2 {
 		return nil
 	}
 	b.loadIgnored(ctx)
@@ -101,8 +102,47 @@ func (b *fseventsBackend) Sync(ctx context.Context) error {
 
 func (b *fseventsBackend) Close() error {
 	b.closeOnce.Do(func() { close(b.stopCh) })
-	<-b.done
+	<-b.doneCh
 	return nil
+}
+
+func (b *fseventsBackend) run() {
+	defer close(b.doneCh)
+	for {
+		select {
+		case batch, ok := <-b.stream.Events:
+			if !ok {
+				b.stream.Stop()
+				close(b.eventCh)
+				close(b.errorCh)
+				return
+			}
+			b.handleBatch(batch)
+		case <-b.stopCh:
+			b.stop()
+			close(b.eventCh)
+			close(b.errorCh)
+			return
+		}
+	}
+}
+
+// stop 在后台调用 Stop，同时继续 drain 回调；回调是阻塞发送，
+// 先停止读取会让 Stop 等不到回调返回。
+func (b *fseventsBackend) stop() {
+	stoppedCh := make(chan struct{})
+	go func() {
+		b.stream.Stop()
+		close(stoppedCh)
+	}()
+	for {
+		select {
+		case <-b.stream.Events:
+			// 关闭前的残留事件直接丢弃
+		case <-stoppedCh:
+			return
+		}
+	}
 }
 
 func (b *fseventsBackend) loadIgnored(ctx context.Context) {
@@ -119,52 +159,13 @@ func (b *fseventsBackend) loadIgnored(ctx context.Context) {
 	b.ignored.Store(&set)
 }
 
-func (b *fseventsBackend) run() {
-	defer close(b.done)
-	for {
-		select {
-		case batch, ok := <-b.stream.Events:
-			if !ok {
-				b.stream.Stop()
-				close(b.events)
-				close(b.errors)
-				return
-			}
-			b.handleBatch(batch)
-		case <-b.stopCh:
-			b.stop()
-			close(b.events)
-			close(b.errors)
-			return
-		}
-	}
-}
-
-// stop 在后台调用 Stop，同时继续 drain 回调；回调是阻塞发送，
-// 先停止读取会让 Stop 等不到回调返回。
-func (b *fseventsBackend) stop() {
-	stopped := make(chan struct{})
-	go func() {
-		b.stream.Stop()
-		close(stopped)
-	}()
-	for {
-		select {
-		case <-b.stream.Events:
-			// 关闭前的残留事件直接丢弃
-		case <-stopped:
-			return
-		}
-	}
-}
-
 func (b *fseventsBackend) handleBatch(batch []fsevents.Event) {
 	ignored := b.ignored.Load()
 	for _, ev := range batch {
 		// 事件被合并或丢弃后，这一批 path 已经不可信，交给公共层刷新。
 		if ev.Flags&(fsevents.MustScanSubDirs|fsevents.UserDropped|fsevents.KernelDropped|fsevents.RootChanged) != 0 {
 			select {
-			case b.errors <- errFSEventsRescan:
+			case b.errorCh <- errFSEventsRescan:
 			default:
 			}
 			continue
@@ -186,7 +187,7 @@ func (b *fseventsBackend) handleBatch(batch []fsevents.Event) {
 		}
 
 		select {
-		case b.events <- fsEvent{path: path}:
+		case b.eventCh <- watchEvent{path: path}:
 		default:
 		}
 	}
