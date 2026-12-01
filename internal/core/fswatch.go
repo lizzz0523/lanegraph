@@ -49,6 +49,7 @@ type FSWatcher struct {
 func NewFSWatcher(ctx context.Context, rootDir string) (*FSWatcher, error) {
 	// FSEvents 回报的是真实路径；先解析软链接，避免事件路径和 repo 前缀对不上。
 	rootDir = resolveSymlinks(rootDir)
+
 	gitDir, err := GitDir(ctx, rootDir)
 	if err != nil {
 		return nil, err
