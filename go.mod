@@ -3,6 +3,7 @@ module github.com/lizzz0523/lanegraph
 go 1.24
 
 require (
+	github.com/fsnotify/fsevents v0.2.0
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/gdamore/tcell/v2 v2.8.1
 	github.com/mattn/go-runewidth v0.0.16

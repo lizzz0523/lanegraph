@@ -277,6 +277,34 @@ func TestGitTrackedDirs(t *testing.T) {
 	}
 }
 
+func TestGitIgnoredDirs(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write(".gitignore", "node_modules/\ndist/\nsrc/generated/\n*.log\n")
+	repo.write("node_modules/pkg/a.js", "a\n")
+	repo.write("dist/a.js", "a\n")
+	repo.write("src/generated/a.go", "a\n")
+	repo.write("src/keep/a.go", "keep\n")
+	repo.write("src/keep/ignored.log", "log\n")
+	repo.commit("init")
+
+	dirs, err := GitIgnoredDirs(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{
+		filepath.Join(repo.dir, "dist"),
+		filepath.Join(repo.dir, "node_modules"),
+		filepath.Join(repo.dir, "src", "generated"),
+	}
+	slices.Sort(want)
+	if !slices.Equal(dirs, want) {
+		t.Errorf("GitIgnoredDirs = %v, want %v", dirs, want)
+	}
+}
+
 func TestGitBranches(t *testing.T) {
 	repo := newTestRepo(t)
 	ctx := context.Background()

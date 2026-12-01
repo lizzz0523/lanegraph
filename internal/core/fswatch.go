@@ -5,25 +5,36 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
-
-	"github.com/fsnotify/fsnotify"
 )
 
-// 文件事件防抖：静默 fswatchDebounce 后发出脉冲；持续有事件时最长等 fswatchMaxWait。
+// 文件事件防抖：静默 fsDebounce 后发出脉冲；持续有事件时最长等 fsMaxWait。
 const (
-	fswatchDebounce       = 200 * time.Millisecond
-	fswatchMaxWait        = 2 * time.Second
-	fswatchSyncInterval   = time.Second      // 重建 watch 集合的最短间隔
-	fswatchResyncInterval = 30 * time.Second // 定期补上 checkout 期间新建的目录
+	fsDebounce       = 200 * time.Millisecond
+	fsMaxWait        = 2 * time.Second
+	fsSyncInterval   = time.Second      // 重建 watch 集合的最短间隔
+	fsResyncInterval = 30 * time.Second // 定期补上 checkout 期间新建的目录
 )
+
+// fsEvent 是底层监听器上报的文件事件；公共层只关心路径。
+type fsEvent struct {
+	path string
+}
+
+// fsBackend 屏蔽各平台文件监听实现的差异。
+// Sync 由后端自行决定要监听的范围：fsnotify 按 tracked 目录增删 watch，
+// FSEvents 是递归流，只需要刷新过滤集合。
+type fsBackend interface {
+	Events() <-chan fsEvent
+	Errors() <-chan error
+	Sync(ctx context.Context) error
+	Close() error
+}
 
 // FSWatcher 是工作区和 index 的文件事件源。
 // 检测到变化时只向 Events 发脉冲，不关心消费者是谁。
 type FSWatcher struct {
 	gitDir  string
-	rootDir string // 工作区根目录，GitTrackedDirs 返回的相对路径以它为基准
-	watcher *fsnotify.Watcher
-	watched map[string]struct{}
+	backend fsBackend
 	eventCh chan struct{}
 	stopCh  chan struct{}
 
@@ -36,31 +47,29 @@ type FSWatcher struct {
 
 // NewFSWatcher 创建并启动监听器；任何一步失败都返回错误，由调用方决定是否退回轮询。
 func NewFSWatcher(ctx context.Context, rootDir string) (*FSWatcher, error) {
+	// FSEvents 回报的是真实路径；先解析软链接，避免事件路径和 repo 前缀对不上。
+	rootDir = resolveSymlinks(rootDir)
 	gitDir, err := GitDir(ctx, rootDir)
 	if err != nil {
 		return nil, err
 	}
+	gitDir = resolveSymlinks(gitDir)
 
-	watcher, err := fsnotify.NewWatcher()
+	backend, err := newFSBackend(ctx, rootDir, gitDir)
 	if err != nil {
 		return nil, err
 	}
 
 	w := &FSWatcher{
 		gitDir:  gitDir,
-		rootDir: rootDir,
-		watcher: watcher,
-		watched: make(map[string]struct{}),
+		backend: backend,
 		eventCh: make(chan struct{}, 1),
 		stopCh:  make(chan struct{}),
 	}
 	if err := w.syncWatches(ctx); err != nil {
-		_ = watcher.Close()
+		_ = backend.Close()
 		return nil, err
 	}
-
-	// git dir 只监听第一层；index 写入失败也不致命，调用方仍有轮询兜底。
-	_ = watcher.Add(gitDir)
 
 	go w.run(ctx)
 	return w, nil
@@ -82,11 +91,11 @@ func (w *FSWatcher) run(ctx context.Context) {
 			w.timer.Stop()
 			w.timer = nil
 		}
-		_ = w.watcher.Close()
+		_ = w.backend.Close()
 		close(w.eventCh)
 	}()
 
-	resync := time.NewTicker(fswatchResyncInterval)
+	resync := time.NewTicker(fsResyncInterval)
 	defer resync.Stop()
 
 	for {
@@ -95,12 +104,12 @@ func (w *FSWatcher) run(ctx context.Context) {
 			return
 		case <-w.stopCh:
 			return
-		case ev, ok := <-w.watcher.Events:
+		case ev, ok := <-w.backend.Events():
 			if !ok {
 				return
 			}
 			w.handleEvent(ctx, ev)
-		case _, ok := <-w.watcher.Errors:
+		case _, ok := <-w.backend.Errors():
 			if !ok {
 				return
 			}
@@ -115,14 +124,9 @@ func (w *FSWatcher) run(ctx context.Context) {
 	}
 }
 
-func (w *FSWatcher) handleEvent(ctx context.Context, ev fsnotify.Event) {
-	// macOS Spotlight 等会产生大量 Chmod，忽略纯属性变化。
-	if ev.Op&fsnotify.Chmod != 0 && ev.Op&^fsnotify.Chmod == 0 {
-		return
-	}
-
-	path := filepath.Clean(ev.Name)
-	if w.isWithinGitDir(path) {
+func (w *FSWatcher) handleEvent(ctx context.Context, ev fsEvent) {
+	path := filepath.Clean(ev.path)
+	if isWithinDir(w.gitDir, path) {
 		switch filepath.Base(path) {
 		case "index":
 			w.schedule()
@@ -137,20 +141,15 @@ func (w *FSWatcher) handleEvent(ctx context.Context, ev fsnotify.Event) {
 	w.schedule()
 }
 
-func (w *FSWatcher) isWithinGitDir(path string) bool {
-	rel, err := filepath.Rel(w.gitDir, path)
-	return err == nil && filepath.IsLocal(rel)
-}
-
-// schedule 重置防抖定时器；持续有事件时也不会超过 first+fswatchMaxWait。
+// schedule 重置防抖定时器；持续有事件时也不会超过 first+fsMaxWait。
 func (w *FSWatcher) schedule() {
 	now := time.Now()
 	if w.first.IsZero() {
 		w.first = now
 	}
 
-	deadline := now.Add(fswatchDebounce)
-	if max := w.first.Add(fswatchMaxWait); max.Before(deadline) {
+	deadline := now.Add(fsDebounce)
+	if max := w.first.Add(fsMaxWait); max.Before(deadline) {
 		deadline = max
 	}
 	wait := time.Until(deadline)
@@ -171,42 +170,17 @@ func (w *FSWatcher) schedule() {
 	w.timer.Reset(wait)
 }
 
-// syncWatches 按当前 tracked 目录增删 watch；已经加上的目录失败时保留部分监听。
+// syncWatches 让后端同步监听范围；后端返回错误时保留现有监听。
 func (w *FSWatcher) syncWatches(ctx context.Context) error {
-	dirs, err := GitTrackedDirs(ctx, w.rootDir)
-	if err != nil {
+	if err := w.backend.Sync(ctx); err != nil {
 		return err
 	}
-
-	next := make(map[string]struct{}, len(dirs))
-	for _, dir := range dirs {
-		next[dir] = struct{}{}
-	}
-
-	for dir := range w.watched {
-		if _, ok := next[dir]; ok {
-			continue
-		}
-		_ = w.watcher.Remove(dir)
-		delete(w.watched, dir)
-	}
-
-	for dir := range next {
-		if _, ok := w.watched[dir]; ok {
-			continue
-		}
-		if err := w.watcher.Add(dir); err != nil {
-			continue
-		}
-		w.watched[dir] = struct{}{}
-	}
-
 	w.lastSync = time.Now()
 	return nil
 }
 
 func (w *FSWatcher) maybeSyncWatches(ctx context.Context) {
-	if time.Since(w.lastSync) < fswatchSyncInterval {
+	if time.Since(w.lastSync) < fsSyncInterval {
 		return
 	}
 	_ = w.syncWatches(ctx)
@@ -230,4 +204,19 @@ func (w *FSWatcher) emitEvent() {
 	case w.eventCh <- struct{}{}:
 	default: // 已有待处理事件，合并
 	}
+}
+
+// isWithinDir 判断 path 是否在 dir 内（含 dir 本身）。
+func isWithinDir(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && filepath.IsLocal(rel)
+}
+
+// resolveSymlinks 尽量返回真实路径；解析失败时保留原路径，由底层监听继续报错。
+func resolveSymlinks(path string) string {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return path
+	}
+	return resolved
 }

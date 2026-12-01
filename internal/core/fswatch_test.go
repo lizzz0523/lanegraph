@@ -28,21 +28,20 @@ func TestFSWatcherEvents(t *testing.T) {
 	}
 }
 
-func TestIsWithinGitDir(t *testing.T) {
-	gitDir := filepath.Join(os.TempDir(), "repo", ".git")
-	w := &FSWatcher{gitDir: gitDir}
+func TestIsWithinDir(t *testing.T) {
+	dir := filepath.Join(os.TempDir(), "repo", ".git")
 	tests := []struct {
 		path string
 		want bool
 	}{
-		{gitDir, true},
-		{filepath.Join(gitDir, "objects"), true},
-		{filepath.Join(gitDir, "..", "other"), false},
-		{gitDir + "2", false},
+		{dir, true},
+		{filepath.Join(dir, "objects"), true},
+		{filepath.Join(dir, "..", "other"), false},
+		{dir + "2", false},
 	}
 	for _, tt := range tests {
-		if got := w.isWithinGitDir(tt.path); got != tt.want {
-			t.Errorf("isWithinGitDir(%q) = %v, want %v", tt.path, got, tt.want)
+		if got := isWithinDir(dir, tt.path); got != tt.want {
+			t.Errorf("isWithinDir(%q, %q) = %v, want %v", dir, tt.path, got, tt.want)
 		}
 	}
 }

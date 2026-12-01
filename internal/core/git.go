@@ -95,6 +95,27 @@ func GitTrackedDirs(ctx context.Context, repo string) ([]string, error) {
 	return result, nil
 }
 
+// GitIgnoredDirs 返回被 gitignore 规则完整忽略的目录（绝对路径）。
+// FSEvents 会递归监听整个工作区，用它过滤 ignored 目录里的事件；
+// 只返回目录，tracked 目录里被忽略的文件仍按现有行为触发事件。
+func GitIgnoredDirs(ctx context.Context, repo string) ([]string, error) {
+	output, err := gitOutput(ctx, repo, nil, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
+	if err != nil {
+		return nil, fmt.Errorf("git ls-files error: %w", gitStderr(err))
+	}
+
+	dirs := make([]string, 0)
+	for _, path := range strings.Split(output, "\x00") {
+		// --directory 会把“整个目录都被忽略”折叠成 dir/，文件条目不带斜杠。
+		if path == "" || !strings.HasSuffix(path, "/") {
+			continue
+		}
+		dirs = append(dirs, filepath.Clean(filepath.Join(repo, filepath.FromSlash(path))))
+	}
+	sort.Strings(dirs)
+	return dirs, nil
+}
+
 type Branch struct {
 	Name   string
 	Hash   string
