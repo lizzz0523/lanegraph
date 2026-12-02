@@ -290,7 +290,36 @@ func GitDeleteTag(ctx context.Context, repo string, tag Tag) error {
 	return nil
 }
 
-// GitRefsSnapshot 返回分支、标签和 HEAD 的指纹，用于低成本判断 refs 是否被外部修改。
+// Stash 是仓库中的一条 stash 记录，Subject 是它的说明信息。
+type Stash struct {
+	Name    string
+	Hash    string
+	Subject string
+}
+
+func GitStashes(ctx context.Context, repo string) ([]Stash, error) {
+	// 按 git stash list 的顺序返回，最新的 stash 排在前面。
+	output, err := gitOutput(ctx, repo, nil, "stash", "list", "--format=%gd%x00%H%x00%gs")
+	if err != nil {
+		return nil, fmt.Errorf("git stash list error: %w", gitStderr(err))
+	}
+
+	var stashes []Stash
+	for line := range strings.Lines(output) {
+		line = strings.TrimRight(line, "\r\n")
+		if line == "" {
+			continue
+		}
+		parts := strings.Split(line, "\x00")
+		if len(parts) != 3 {
+			continue
+		}
+		stashes = append(stashes, Stash{Name: parts[0], Hash: parts[1], Subject: parts[2]})
+	}
+	return stashes, nil
+}
+
+// GitRefsSnapshot 返回分支、标签、stash 和 HEAD 的指纹，用于低成本判断 refs 是否被外部修改。
 // HEAD 取文件原文，"ref: refs/heads/foo" 和裸 hash 能区分 attached 与 detached；
 // reftable 后端的 HEAD 只是固定占位内容，读不到有效内容时退回 git 命令。
 func GitRefsSnapshot(ctx context.Context, repo string) (string, error) {
@@ -300,22 +329,29 @@ func GitRefsSnapshot(ctx context.Context, repo string) (string, error) {
 		return "", fmt.Errorf("git for-each-ref error: %w", err)
 	}
 
+	// stash 列表来自 refs/stash 的 reflog，for-each-ref 只能看到栈顶，
+	// 这里读取全部 hash，删除中间某条 stash 时指纹也会变化。
+	stashRefs, err := gitOutput(ctx, repo, nil, "stash", "list", "--format=%H")
+	if err != nil {
+		return "", fmt.Errorf("git stash list error: %w", gitStderr(err))
+	}
+
 	if path, ok := gitPath(ctx, repo, "HEAD"); ok {
 		if content, err := os.ReadFile(path); err == nil {
 			head := strings.TrimSpace(string(content))
 			if head != "" && head != "ref: refs/heads/.invalid" {
-				return refs + head, nil
+				return refs + stashRefs + head, nil
 			}
 		}
 	}
 	if ref, err := gitOutputTrimmed(ctx, repo, "symbolic-ref", "-q", "HEAD"); err == nil && ref != "" {
-		return refs + ref, nil
+		return refs + stashRefs + ref, nil
 	}
 	hash, err := gitOutputTrimmed(ctx, repo, "rev-parse", "HEAD")
 	if err != nil {
 		return "", fmt.Errorf("git rev-parse error: %w", err)
 	}
-	return refs + hash, nil
+	return refs + stashRefs + hash, nil
 }
 
 // GitCheckout 检出 ref；标签、提交或远端分支会让 HEAD 进入 detached 状态。返回 ref 名。

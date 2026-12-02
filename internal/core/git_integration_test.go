@@ -524,6 +524,45 @@ func TestGitTags(t *testing.T) {
 	}
 }
 
+func TestGitStashes(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "base\n")
+	repo.commit("base")
+
+	repo.write("a.txt", "one\n")
+	repo.git("stash", "push", "-q", "-m", "first stash")
+	first := strings.TrimSpace(repo.git("rev-parse", "stash@{0}"))
+
+	repo.write("a.txt", "two\n")
+	repo.git("stash", "push", "-q", "-m", "second stash")
+	second := strings.TrimSpace(repo.git("rev-parse", "stash@{0}"))
+
+	stashes, err := GitStashes(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stashes) != 2 {
+		t.Fatalf("len(stashes) = %d (%+v), want 2", len(stashes), stashes)
+	}
+	if stashes[0].Name != "stash@{0}" || stashes[0].Hash != second || !strings.Contains(stashes[0].Subject, "second stash") {
+		t.Errorf("stashes[0] = %+v, want stash@{0} %s containing %q", stashes[0], second, "second stash")
+	}
+	if stashes[1].Name != "stash@{1}" || stashes[1].Hash != first || !strings.Contains(stashes[1].Subject, "first stash") {
+		t.Errorf("stashes[1] = %+v, want stash@{1} %s containing %q", stashes[1], first, "first stash")
+	}
+
+	repo.git("stash", "drop", "-q", "stash@{0}")
+	stashes, err = GitStashes(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stashes) != 1 || stashes[0].Hash != first {
+		t.Errorf("after drop stashes = %+v, want [%s]", stashes, first)
+	}
+}
+
 func TestGitRefsSnapshot(t *testing.T) {
 	repo := newTestRepo(t)
 	ctx := context.Background()
@@ -570,9 +609,16 @@ func TestGitRefsSnapshot(t *testing.T) {
 		t.Error("snapshot unchanged after creating tag")
 	}
 
+	repo.write("a.txt", "3\n")
+	repo.git("stash", "push", "-q", "-m", "snapshot stash")
+	afterStash := snapshot()
+	if afterStash == afterTag {
+		t.Error("snapshot unchanged after creating stash")
+	}
+
 	// 分支指向同一提交，只有 HEAD 的指向变化。
 	repo.checkout("feature")
-	if got := snapshot(); got == afterTag {
+	if got := snapshot(); got == afterStash {
 		t.Error("snapshot unchanged after switching branch")
 	}
 }
@@ -1384,6 +1430,10 @@ func TestGitEmptyRepo(t *testing.T) {
 	tags, err := GitTags(ctx, repo.dir)
 	if err != nil || len(tags) != 0 {
 		t.Errorf("GitTags = %+v, %v, want none", tags, err)
+	}
+	stashes, err := GitStashes(ctx, repo.dir)
+	if err != nil || len(stashes) != 0 {
+		t.Errorf("GitStashes = %+v, %v, want none", stashes, err)
 	}
 	changes, err := GitLocalChanges(ctx, repo.dir)
 	if err != nil || len(changes) != 0 {

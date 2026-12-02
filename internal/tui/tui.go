@@ -1611,7 +1611,7 @@ func (t *TUI) setTabStyle(button *tview.Button, active bool) {
 	button.SetStyle(t.tabStyle).SetActivatedStyle(t.selectedStyle)
 }
 
-// refreshRefs 按当前 Branches / Tags 重建引用树；selected 为要选中的引用名，
+// refreshRefs 按当前 Branches / Tags / Stashes 重建引用树；selected 为要选中的引用名，
 // 为空或找不到时默认选中第一个引用。
 func (t *TUI) refreshRefs(selected string) {
 	if t.refList == nil {
@@ -1624,7 +1624,7 @@ func (t *TUI) refreshRefs(selected string) {
 		filter = strings.ToLower(strings.TrimSpace(t.refFilter.GetText()))
 	}
 
-	refRoot := buildRefTree(t.Branches, t.Tags, t.RefSelection, filter, t.HeadRef, t.syncRef, t.syncSpinner.frame(), t.refFolderExpanded, t.headerStyle, t.headerSelectedStyle, t.selectedStyle)
+	refRoot := buildRefTree(t.Branches, t.Tags, t.Stashes, t.RefSelection, filter, t.HeadRef, t.syncRef, t.syncSpinner.frame(), t.refFolderExpanded, t.headerStyle, t.headerSelectedStyle, t.selectedStyle)
 	t.refList.SetRoot(refRoot)
 
 	if node := t.refNode(selected); node != nil {
@@ -2864,7 +2864,7 @@ func (t *TUI) closeConsole() {
 
 /** REFS */
 
-// reloadRefs 重新读取仓库级 refs（分支、标签和 HEAD）。
+// reloadRefs 重新读取仓库级 refs（分支、标签、stash 和 HEAD）。
 func (t *TUI) reloadRefs() {
 	t.tasks.refs.Execute(refsRequest{})
 }
@@ -2889,6 +2889,7 @@ func (t *TUI) showRefs(_ refsRequest, refs core.Refs, err error) {
 	t.Snapshot = refs.Snapshot
 	t.Branches = refs.Branches
 	t.Tags = refs.Tags
+	t.Stashes = refs.Stashes
 	t.HeadRef = refs.HeadRef
 	t.HeadHash = refs.HeadHash
 	t.Rebasing = refs.Rebasing
@@ -3012,6 +3013,8 @@ func (t *TUI) refMarqueeLabel(node *tview.TreeNode) (string, string, bool, bool)
 		return prefix, refLabel(ref.LocalName()), isHead, true
 	case core.Tag:
 		return "", refLabel(ref.Name), false, true
+	case core.Stash:
+		return "", ref.Subject, false, true
 	}
 	return "", "", false, false
 }

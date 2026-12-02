@@ -30,6 +30,7 @@ type State struct {
 
 	Branches []Branch
 	Tags     []Tag
+	Stashes  []Stash
 	// RefSelection 记录各分支参与提交过滤的方式，key 为分支名；未出现表示不过滤。
 	RefSelection map[string]RefSelectMode
 
@@ -77,6 +78,7 @@ func NewState(ctx context.Context, args Args) (State, error) {
 
 	s.Branches = refs.Branches
 	s.Tags = refs.Tags
+	s.Stashes = refs.Stashes
 	s.RepoName = filepath.Base(repo)
 	s.HeadRef = refs.HeadRef
 	s.HeadHash = refs.HeadHash
@@ -100,13 +102,14 @@ const (
 	RefSelectExclude
 )
 
-// Refs 是仓库的分支、标签与 HEAD 快照。
+// Refs 是仓库的分支、标签、stash 与 HEAD 快照。
 type Refs struct {
 	// Snapshot 是读取这组 refs 前的指纹，与 RefsSnapshot 比较可判断 refs 是否又被修改；
 	// 读取失败时为空。
 	Snapshot      string
 	Branches      []Branch
 	Tags          []Tag
+	Stashes       []Stash
 	HeadRef       string
 	HeadHash      string
 	Rebasing      bool
@@ -116,7 +119,7 @@ type Refs struct {
 	CherryPicking bool
 }
 
-// Refs 返回仓库的分支、标签与 HEAD 快照。
+// Refs 返回仓库的分支、标签、stash 与 HEAD 快照。
 func (s *State) Refs(ctx context.Context) (Refs, error) {
 	// 指纹先于数据读取：期间 refs 有变化时指纹偏旧，下次比较会再刷新一次，不会漏掉。
 	snapshot, _ := GitRefsSnapshot(ctx, s.Repo)
@@ -128,11 +131,16 @@ func (s *State) Refs(ctx context.Context) (Refs, error) {
 	if err != nil {
 		return Refs{}, err
 	}
+	stashes, err := GitStashes(ctx, s.Repo)
+	if err != nil {
+		return Refs{}, err
+	}
 	headRef, headHash := GitHead(ctx, s.Repo)
 	return Refs{
 		Snapshot:      snapshot,
 		Branches:      branches,
 		Tags:          tags,
+		Stashes:       stashes,
 		HeadRef:       headRef,
 		HeadHash:      headHash,
 		Rebasing:      GitRebaseInProgress(ctx, s.Repo),
