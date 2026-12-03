@@ -2898,8 +2898,9 @@ func (t *TUI) showRefs(_ refsRequest, refs core.Refs, err error) {
 	t.CherryPicking = refs.CherryPicking
 
 	// 分支删除后清掉残留的过滤条件，提交列表也立即恢复完整。
-	// stash 增删后同样要重建列表，才能同步 stash 行。
-	if pruned := t.pruneRefSelection(); stashesChanged || pruned {
+	// stash 增删后同样要重建列表，才能同步 stash 行；commits 正在刷新时交给 showCommits，
+	// 免得用旧的 AllCommits 重绘一遍再被覆盖。
+	if pruned := t.pruneRefSelection(); (stashesChanged || pruned) && !t.tasks.commits.Running() {
 		t.setCommits(t.displayCommits())
 	}
 	t.refreshRefs(selected)
