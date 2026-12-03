@@ -80,7 +80,7 @@ func (r deleteRequest) name() string {
 	return r.branch.Name
 }
 
-// syncOp 是当前分支的远程同步操作类型。
+// syncOp 是远程同步操作类型。
 type syncOp uint8
 
 const (
@@ -88,11 +88,13 @@ const (
 	opPush
 	opPushForce
 	opFetch
+	opFastForward
 )
 
 type syncOpRequest struct {
-	op    syncOp
-	track bool // 仅 push 使用：同时把远端分支设为 upstream
+	op     syncOp
+	track  bool        // 仅 push 使用：同时把远端分支设为 upstream
+	branch core.Branch // 仅 fast-forward 使用：要快进的本地分支
 }
 
 // commitOp 是 commit 列表上的操作类型。

@@ -73,7 +73,7 @@ func (m *refMarquee) drop(t *TUI) bool {
 	return false
 }
 
-// syncSpinner 把点阵动画绑定到 HEAD 分支前的标记。
+// syncSpinner 把点阵动画绑定到正在同步的分支前的标记。
 type syncSpinner struct {
 	spin
 	anim
@@ -116,20 +116,25 @@ func isBranchHead(b core.Branch, headRef string) bool {
 }
 
 // branchPrefix 返回分支前面的标记和分隔空格，包含提交过滤的圆点；
-// 远端分支没有 HEAD/本地分支标记。
-func branchPrefix(b core.Branch, mode core.RefSelectMode, headRef, spinFrame string) string {
+// 远端分支没有 HEAD/本地分支标记。spinRef 是当前播放同步动画的分支名。
+func branchPrefix(b core.Branch, mode core.RefSelectMode, headRef, spinRef, spinFrame string) string {
+	spinning := b.Name == spinRef && spinFrame != ""
 	var prefix string
 	switch {
 	case isBranchHead(b, headRef):
 		// HEAD 指向的本地分支前面加绿色对勾；同步操作期间换成点阵动画。
 		mark := "✓"
-		if spinFrame != "" {
+		if spinning {
 			mark = spinFrame
 		}
 		prefix = colorSuccess.markup(mark, true) + " "
 	case !b.Remote:
-		// 其余本地分支用分支符号占位对齐。
-		prefix = colorMuted.markup("↘") + " "
+		// 其余本地分支用分支符号占位对齐；同步操作期间换成绿色点阵动画。
+		if spinning {
+			prefix = colorSuccess.markup(spinFrame, true) + " "
+		} else {
+			prefix = colorMuted.markup("↘") + " "
+		}
 	}
 	switch mode {
 	case core.RefSelectInclude:
@@ -140,14 +145,14 @@ func branchPrefix(b core.Branch, mode core.RefSelectMode, headRef, spinFrame str
 	return prefix
 }
 
-// branchLabel 返回分支在列表中的显示文本；spinFrame 非空时用动画帧代替 HEAD 对勾。
-func branchLabel(b core.Branch, mode core.RefSelectMode, headRef, spinFrame string) string {
+// branchLabel 返回分支在列表中的显示文本；spinFrame 非空时用动画帧代替 spinRef 分支的标记。
+func branchLabel(b core.Branch, mode core.RefSelectMode, headRef, spinRef, spinFrame string) string {
 	name := tview.Escape(refLabel(b.LocalName()))
 	if isBranchHead(b, headRef) {
 		name = colorText.markup(name, true)
 	}
 	// remote 目录和分支前缀目录已经体现了路径，分支节点只显示最后一段。
-	return branchPrefix(b, mode, headRef, spinFrame) + name
+	return branchPrefix(b, mode, headRef, spinRef, spinFrame) + name
 }
 
 // tagLabel 返回标签在列表中的显示文本。
@@ -218,9 +223,10 @@ func buildPrefixTree(refs []refLeaf, selectedStyle tcell.Style) *tview.TreeNode 
 
 // buildRefTree 根据分支和标签列表构建引用树。
 // selection 记录各分支参与提交过滤的方式，用来画名字前的圆点；
+// spinRef 是当前播放同步动画的分支，spinFrame 是动画帧；
 // 过滤激活时临时展开所有目录，让匹配的引用可见；
 // folderExpanded 记录用户手动切换过的目录，remote 和 tags 目录默认折叠。
-func buildRefTree(branches []core.Branch, tags []core.Tag, selection map[string]core.RefSelectMode, filter, headRef, spinFrame string, folderExpanded map[string]bool, headerStyle, headerSelectedStyle, selectedStyle tcell.Style) *tview.TreeNode {
+func buildRefTree(branches []core.Branch, tags []core.Tag, selection map[string]core.RefSelectMode, filter, headRef, spinRef, spinFrame string, folderExpanded map[string]bool, headerStyle, headerSelectedStyle, selectedStyle tcell.Style) *tview.TreeNode {
 	rootNode := tview.NewTreeNode("")
 
 	// 隐藏 root，用 Local / Remote / Refs 作为分组标题。
@@ -250,7 +256,7 @@ func buildRefTree(branches []core.Branch, tags []core.Tag, selection map[string]
 		ref := refLeaf{
 			group:     "local",
 			name:      branch.Name,
-			label:     branchLabel(branch, selection[branch.Name], headRef, spinFrame),
+			label:     branchLabel(branch, selection[branch.Name], headRef, spinRef, spinFrame),
 			reference: branch,
 		}
 		if !branch.Remote {

@@ -472,6 +472,45 @@ func GitPull(ctx context.Context, repo string) (string, error) {
 	return output, nil
 }
 
+// GitFastForwardBranch 把本地分支快进到它的 upstream。
+// 当前分支会同时更新工作区；其他分支只移动引用，不切换。
+func GitFastForwardBranch(ctx context.Context, repo, name string) error {
+	// 一次取出 upstream 的本地跟踪引用和远端侧信息，分支名带 / 时也能正确对应。
+	line, err := gitOutputTrimmed(ctx, repo, "for-each-ref",
+		"--format=%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)",
+		"refs/heads/"+name)
+	if err != nil {
+		return fmt.Errorf("git for-each-ref error: %w", err)
+	}
+	parts := strings.Split(line, "\x00")
+	if len(parts) != 3 || parts[0] == "" || parts[2] == "" {
+		return fmt.Errorf("branch %s has no upstream", name)
+	}
+	upstream, remote, remoteRef := parts[0], parts[1], parts[2]
+
+	// 先从远端更新本地跟踪引用。远端被 force push 时用 + 覆盖跟踪引用；
+	// 本地分支的更新仍然不带 +，只允许快进。
+	if remote != "" && remote != "." {
+		if _, err := gitOutput(ctx, repo, gitRemoteEnv(), "fetch", remote, "+"+remoteRef+":"+upstream); err != nil {
+			return fmt.Errorf("git fetch error: %w", gitStderr(err))
+		}
+	}
+
+	current, _ := gitOutputTrimmed(ctx, repo, "symbolic-ref", "--short", "-q", "HEAD")
+	if current == name {
+		if _, err := gitOutput(ctx, repo, nil, "merge", "--ff-only", upstream); err != nil {
+			return fmt.Errorf("git merge error: %w", gitStderr(err))
+		}
+		return nil
+	}
+
+	// 非当前分支不能直接 merge，用本地 fetch 更新引用，git 同样会拒绝非快进。
+	if _, err := gitOutput(ctx, repo, nil, "fetch", ".", upstream+":refs/heads/"+name); err != nil {
+		return fmt.Errorf("git fetch error: %w", gitStderr(err))
+	}
+	return nil
+}
+
 // ErrNonFastForward 表示 push 因非快进被拒绝：远端含有本地缺失的提交，
 // 常见于 rebase / amend 之后，需要 force push。
 var ErrNonFastForward = errors.New("push rejected: non-fast-forward")

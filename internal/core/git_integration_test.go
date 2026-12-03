@@ -415,6 +415,72 @@ func TestGitCheckoutRemoteBranch(t *testing.T) {
 	}
 }
 
+func TestGitFastForwardBranch(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	// 用裸仓库模拟远端，让快进真正从远端取最新提交。
+	remoteDir := t.TempDir()
+	repo.git("init", "--bare", "-q", filepath.Join(remoteDir, "remote.git"))
+	repo.git("remote", "add", "origin", filepath.Join(remoteDir, "remote.git"))
+
+	repo.write("a.txt", "1\n")
+	repo.commit("first")
+	repo.git("push", "-q", "-u", "origin", "main")
+
+	repo.git("checkout", "-q", "-b", "feature")
+	repo.git("branch", "--set-upstream-to=origin/main", "feature")
+	repo.checkout("main")
+	repo.write("a.txt", "2\n")
+	second := repo.commit("second")
+	repo.git("push", "-q", "origin", "main")
+
+	// 非当前分支只移动引用，不切换 HEAD。
+	if err := GitFastForwardBranch(ctx, repo.dir, "feature"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(repo.git("rev-parse", "feature")); got != second {
+		t.Errorf("feature = %s, want %s", got, second)
+	}
+	if current := strings.TrimSpace(repo.git("symbolic-ref", "--short", "HEAD")); current != "main" {
+		t.Errorf("current branch = %q, want main", current)
+	}
+
+	// 当前分支快进时同时更新工作区。
+	repo.write("a.txt", "3\n")
+	third := repo.commit("third")
+	repo.git("push", "-q", "origin", "main")
+	repo.checkout("feature")
+	if err := GitFastForwardBranch(ctx, repo.dir, "feature"); err != nil {
+		t.Fatal(err)
+	}
+	if got := repo.head(); got != third {
+		t.Errorf("HEAD = %s, want %s", got, third)
+	}
+	if got := repo.read("a.txt"); got != "3\n" {
+		t.Errorf("a.txt = %q, want 3", got)
+	}
+
+	repo.git("branch", "local-only")
+	if err := GitFastForwardBranch(ctx, repo.dir, "local-only"); err == nil || !strings.Contains(err.Error(), "no upstream") {
+		t.Errorf("no upstream error = %v", err)
+	}
+
+	// 本地有提交、上游也前进时已分叉，快进应被拒绝且分支保持不变。
+	repo.write("feature.txt", "local\n")
+	featureHead := repo.commit("feature local")
+	repo.checkout("main")
+	repo.write("a.txt", "4\n")
+	repo.commit("fourth")
+	repo.git("push", "-q", "origin", "main")
+	if err := GitFastForwardBranch(ctx, repo.dir, "feature"); err == nil {
+		t.Error("want non-fast-forward error")
+	}
+	if got := strings.TrimSpace(repo.git("rev-parse", "feature")); got != featureHead {
+		t.Errorf("feature = %s, want unchanged %s", got, featureHead)
+	}
+}
+
 func TestGitTags(t *testing.T) {
 	repo := newTestRepo(t)
 	ctx := context.Background()

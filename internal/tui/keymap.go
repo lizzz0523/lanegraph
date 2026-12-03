@@ -40,10 +40,11 @@ var keymap = struct {
 	changeStage   rune
 	changeDiscard rune
 
-	refCheckout rune
-	refDelete   rune
-	refInclude  rune
-	refExclude  rune
+	refCheckout    rune
+	refDelete      rune
+	refFastForward rune
+	refInclude     rune
+	refExclude     rune
 
 	diffWhitespace  rune
 	diffSideBySide  rune
@@ -94,10 +95,11 @@ var keymap = struct {
 	changeStage:   ' ',
 	changeDiscard: 'd',
 
-	refCheckout: ' ',
-	refDelete:   'd',
-	refInclude:  'y',
-	refExclude:  'Y',
+	refCheckout:    ' ',
+	refDelete:      'd',
+	refFastForward: 'F',
+	refInclude:     'y',
+	refExclude:     'Y',
 
 	diffWhitespace:  'w',
 	diffSideBySide:  's',
@@ -152,6 +154,7 @@ var keyBindings = []struct {
 	{"Branches & Tags", []keyBinding{
 		{keyLabel(keymap.refCheckout), "Checkout branch or tag"},
 		{keyLabel(keymap.refDelete), "Delete branch or tag"},
+		{keyLabel(keymap.refFastForward), "Fast-forward local branch from its upstream"},
 		{keyLabel(keymap.refInclude), "Show only commits of branch"},
 		{keyLabel(keymap.refExclude), "Hide commits of branch"},
 	}},

@@ -83,6 +83,7 @@ type TUI struct {
 	refMarquee        *refMarquee       // 引用列表当前的跑马灯状态；nil 表示没有
 	refHover          *refHover         // 鼠标停稳后待启动的跑马灯；nil 表示没有
 	syncSpinner       syncSpinner       // 分支同步动画状态；未播放时 frame 返回空串
+	syncRef           string            // 当前播放同步动画的分支名
 	statusMsg         string            // 最近一次操作结果，进行中项清空后保留
 	statusBusy        map[string]string // statusBar 当前展示的进行中项，key 为槽位
 
@@ -857,6 +858,9 @@ func (t *TUI) setupUI() tview.Primitive {
 				t.checkoutRef(node)
 			}
 			return nil
+		case keymap.refFastForward:
+			t.fastForwardRef(node)
+			return nil
 		case keymap.refDelete:
 			t.deleteRef(node)
 			return nil
@@ -1235,9 +1239,13 @@ func (t *TUI) setupTasks() {
 	})
 
 	t.tasks.sync = async.New(async.Config[string, syncOpRequest]{
-		Key: func(req syncOpRequest) string { return fmt.Sprintf("%d\x00%t", req.op, req.track) },
+		Key: func(req syncOpRequest) string {
+			return fmt.Sprintf("%d\x00%t\x00%s", req.op, req.track, req.branch.Name)
+		},
 		Run: func(ctx context.Context, req syncOpRequest) (string, error) {
 			switch req.op {
+			case opFastForward:
+				return req.branch.Name, t.FastForwardBranch(ctx, req.branch.Name)
 			case opPull:
 				return t.Pull(ctx)
 			case opPush:
@@ -1616,7 +1624,7 @@ func (t *TUI) refreshRefs(selected string) {
 		filter = strings.ToLower(strings.TrimSpace(t.refFilter.GetText()))
 	}
 
-	refRoot := buildRefTree(t.Branches, t.Tags, t.RefSelection, filter, t.HeadRef, t.syncSpinner.frame(), t.refFolderExpanded, t.headerStyle, t.headerSelectedStyle, t.selectedStyle)
+	refRoot := buildRefTree(t.Branches, t.Tags, t.RefSelection, filter, t.HeadRef, t.syncRef, t.syncSpinner.frame(), t.refFolderExpanded, t.headerStyle, t.headerSelectedStyle, t.selectedStyle)
 	t.refList.SetRoot(refRoot)
 
 	if node := t.refNode(selected); node != nil {
@@ -1687,6 +1695,18 @@ func (t *TUI) checkoutRef(node *tview.TreeNode) {
 		return
 	}
 	t.executeCheckout(node)
+}
+
+// fastForwardRef 把选中的本地分支快进到它的 upstream；远端分支和标签不处理。
+func (t *TUI) fastForwardRef(node *tview.TreeNode) {
+	if t.tasks.sync == nil || t.tasks.busy() {
+		return
+	}
+	branch, ok := node.GetReference().(core.Branch)
+	if !ok || branch.Remote {
+		return
+	}
+	t.tasks.sync.Execute(syncOpRequest{op: opFastForward, branch: branch})
 }
 
 // createRefFromCommit 从选中的 commit 创建引用。
@@ -2994,7 +3014,7 @@ func (t *TUI) cancelRefHover() {
 func (t *TUI) refMarqueeLabel(node *tview.TreeNode) (string, string, bool, bool) {
 	switch ref := node.GetReference().(type) {
 	case core.Branch:
-		prefix := branchPrefix(ref, t.RefSelection[ref.Name], t.HeadRef, t.syncSpinner.frame())
+		prefix := branchPrefix(ref, t.RefSelection[ref.Name], t.HeadRef, t.syncRef, t.syncSpinner.frame())
 		isHead := isBranchHead(ref, t.HeadRef)
 		return prefix, refLabel(ref.LocalName()), isHead, true
 	case core.Tag:
@@ -3732,7 +3752,11 @@ func (t *TUI) executeSync(op syncOp, track bool) {
 
 func (t *TUI) showSyncRunning(req syncOpRequest) {
 	t.statusStart("sync", t.syncOpLabel(req, false))
-	t.startSyncSpinner()
+	ref := t.HeadRef
+	if req.op == opFastForward {
+		ref = req.branch.Name
+	}
+	t.startSyncSpinner(ref)
 }
 
 func (t *TUI) showSync(req syncOpRequest, _ string, err error) {
@@ -3743,6 +3767,8 @@ func (t *TUI) showSync(req syncOpRequest, _ string, err error) {
 		// git 的错误可能是多行，压成一行避免撑坏单行 statusBar。
 		message = strings.Join(strings.Fields(err.Error()), " ")
 		switch req.op {
+		case opFastForward:
+			message = "fast-forward failed: " + req.branch.Name + ": " + message
 		case opPull:
 			message = "pull failed: " + message
 		case opPush, opPushForce:
@@ -3753,8 +3779,8 @@ func (t *TUI) showSync(req syncOpRequest, _ string, err error) {
 	}
 	t.statusDone("sync", message)
 
-	// pull 成功后 HEAD 会前进，等 refs 刷新拿到新的 HeadHash 再选中它。
-	if req.op == opPull && err == nil {
+	// pull / 当前分支 fast-forward 成功后 HEAD 会前进，等 refs 刷新拿到新的 HeadHash 再选中它。
+	if err == nil && (req.op == opPull || (req.op == opFastForward && req.branch.Name == t.HeadRef)) {
 		t.pendingHead = true
 	}
 
@@ -3775,6 +3801,11 @@ func (t *TUI) showSync(req syncOpRequest, _ string, err error) {
 // syncOpLabel 返回同步操作的进行中/完成文案。
 func (t *TUI) syncOpLabel(req syncOpRequest, done bool) string {
 	switch req.op {
+	case opFastForward:
+		if done {
+			return "fast-forwarded " + req.branch.Name
+		}
+		return "fast-forwarding " + req.branch.Name
 	case opPull:
 		if done {
 			return "pulled " + t.HeadRef
@@ -3849,20 +3880,25 @@ func (t *TUI) promptSetUpstream() {
 	t.setupPrompt(page, prompt)
 }
 
-// startSyncSpinner 启动当前分支前的点阵动画；已有动画时不重复启动。
-func (t *TUI) startSyncSpinner() {
+// startSyncSpinner 启动 ref 前面的点阵动画；已有动画时不重复启动。
+func (t *TUI) startSyncSpinner(ref string) {
+	t.syncRef = ref
 	t.syncSpinner.start()
 }
 
-// stopSyncSpinner 停止动画并把当前分支前的标记恢复成对勾。
+// stopSyncSpinner 停止动画并把正在同步的分支标记恢复成静止状态。
 func (t *TUI) stopSyncSpinner() {
+	// restore 仍需要 syncRef 定位节点，先停止再清空。
 	t.syncSpinner.stop()
+	t.syncRef = ""
 }
 
-// renderSyncIndicator 按当前动画帧更新 HEAD 所在的本地分支节点标记；
-// HEAD 对应标签或其他 ref 时没有可更新的分支节点。
+// renderSyncIndicator 按当前动画帧更新正在同步的分支节点标记。
 func (t *TUI) renderSyncIndicator() {
-	node := t.refNode(t.HeadRef)
+	if t.syncRef == "" {
+		return
+	}
+	node := t.refNode(t.syncRef)
 	if node == nil {
 		return
 	}
@@ -3873,7 +3909,7 @@ func (t *TUI) renderSyncIndicator() {
 	if t.refMarquee != nil && t.refMarquee.node == node {
 		t.stopRefMarquee()
 	}
-	node.SetText(branchLabel(branch, t.RefSelection[branch.Name], t.HeadRef, t.syncSpinner.frame()))
+	node.SetText(branchLabel(branch, t.RefSelection[branch.Name], t.HeadRef, t.syncRef, t.syncSpinner.frame()))
 }
 
 /** COMMIT OP */

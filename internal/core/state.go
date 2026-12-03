@@ -212,6 +212,11 @@ func (s *State) Push(ctx context.Context, force, track bool) (string, error) {
 	return GitPush(ctx, s.Repo, force, track)
 }
 
+// FastForwardBranch 把本地分支快进到它的 upstream。
+func (s *State) FastForwardBranch(ctx context.Context, name string) error {
+	return GitFastForwardBranch(ctx, s.Repo, name)
+}
+
 // Fetch 拉取远端引用。
 func (s *State) Fetch(ctx context.Context) (string, error) {
 	return GitFetch(ctx, s.Repo)
