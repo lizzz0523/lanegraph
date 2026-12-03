@@ -1272,12 +1272,12 @@ func GitCommitFiles(ctx context.Context, repo string, commit Commit, compare *Co
 // GitLocalChanges 返回本地工作区的全部变更：
 // 暂存区（index vs HEAD）、未暂存（worktree vs index）和未跟踪文件。
 func GitLocalChanges(ctx context.Context, repo string) ([]FileChange, error) {
-	staged, err := gitOutput(ctx, repo, nil, "diff", "--cached", "--name-status", "-z", "-M")
+	staged, err := gitOutput(ctx, repo, gitReadOnlyEnv(), "diff", "--cached", "--name-status", "-z", "-M")
 	if err != nil {
 		return nil, fmt.Errorf("git staged changes error: %w", err)
 	}
 
-	unstaged, err := gitOutput(ctx, repo, nil, "diff", "--name-status", "-z", "-M")
+	unstaged, err := gitOutput(ctx, repo, gitReadOnlyEnv(), "diff", "--name-status", "-z", "-M")
 	if err != nil {
 		return nil, fmt.Errorf("git unstaged changes error: %w", err)
 	}
@@ -1296,6 +1296,12 @@ func GitLocalChanges(ctx context.Context, repo string) ([]FileChange, error) {
 		changes = append(changes, FileChange{Status: "?", Path: path, Scope: ScopeUntracked})
 	}
 	return changes, nil
+}
+
+// gitReadOnlyEnv 禁止只读查询顺手刷新 index：含 submodule 时 git diff 会在
+// .git/modules/*/index.lock 上加锁，触发文件监听后又回到这里，形成刷新死循环。
+func gitReadOnlyEnv() []string {
+	return append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
 }
 
 // parseNameStatus 解析 git --name-status -z 的输出：
