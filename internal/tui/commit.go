@@ -14,9 +14,10 @@ import (
 )
 
 var (
-	colorHash = colorSecondary
-	colorDate = colorMuted
-	colorRefs = colorAccent
+	colorHash  = colorSecondary
+	colorDate  = colorMuted
+	colorRefs  = colorAccent
+	colorStash = colorSecondary
 )
 
 var laneColors = []themeColor{
@@ -73,44 +74,38 @@ func commitDate(date, now time.Time) string {
 	return date.Format("Jan _2  2006")
 }
 
-// formatRefs 生成 commit 列表中的 refs 文本：远端分支前加灰色 ↗，和同一提交上的同名本地分支
-// 合并成 "↗ | local"；HEAD 指向的分支用绿色对勾。只有对勾是绿色，引用名用 accent 色。
-func formatRefs(entries []core.CommitRef) string {
-	locals := make(map[string]bool, len(entries))
-	remotes := make(map[string]bool, len(entries))
-	for _, entry := range entries {
-		if entry.Local != "" {
-			locals[entry.Local] = true
+// stashCommits 把 stash 转成提交行，保持 git stash list 的顺序（最新在前）。
+// stash 的 index/untracked parent 不参与 graph，只保留基准提交，避免多出无法汇合的 lane。
+func stashCommits(stashes []core.Stash) []core.Commit {
+	commits := make([]core.Commit, 0, len(stashes))
+	for _, stash := range stashes {
+		var parents []string
+		if len(stash.Parents) > 0 {
+			parents = stash.Parents[:1]
 		}
-		if entry.Remote != "" {
-			remotes[entry.Remote] = true
+		commits = append(commits, core.Commit{
+			Hash:    stash.Hash,
+			Parents: parents,
+			Refs:    []core.CommitRef{{Label: stash.Name, Stash: true}},
+			Author:  stash.Author,
+			Date:    stash.Date,
+			Subject: stash.Subject,
+		})
+	}
+	return commits
+}
+
+// sameStashes 判断两个 stash 列表是否相同；顺序变化也算变化，因为列表里的行顺序依赖它。
+func sameStashes(a, b []core.Stash) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Name != b[i].Name || a[i].Hash != b[i].Hash || a[i].Subject != b[i].Subject {
+			return false
 		}
 	}
-
-	var parts []string
-	for _, entry := range entries {
-		var symbol string
-		switch {
-		case entry.Remote != "":
-			// 同一提交上已有同名本地分支时，远端信息合并到本地分支的标记里。
-			if locals[entry.Remote] {
-				continue
-			}
-			symbol = colorMuted.markup("↗") + " "
-		case entry.Local != "":
-			if remotes[entry.Local] {
-				symbol = colorMuted.markup("↗") + " " + colorRefs.markup("❘") + " "
-			}
-			if entry.Head {
-				symbol += colorSuccess.markup("✓", true) + " "
-			}
-		}
-		parts = append(parts, symbol+colorRefs.markup(tview.Escape(entry.Label), true))
-	}
-
-	return colorRefs.markup("(", true) +
-		strings.Join(parts, colorRefs.markup(", ", true)) +
-		colorRefs.markup(")", true)
+	return true
 }
 
 // 线从格子上/下边缘进入后的走向
@@ -260,7 +255,18 @@ func renderGraph(commits []core.Commit, graph core.Graph, showRefs bool) []strin
 	now := time.Now()
 
 	lines := make([]string, 0, len(graph.Rows))
+	// stashLanes 记录正在汇入基准提交的 stash 连线，统一用 muted 色和普通分支区分。
+	var stashLanes map[int]bool
 	for r, row := range graph.Rows {
+		commit := commits[r]
+		isStash := commit.IsStash()
+		if isStash {
+			if stashLanes == nil {
+				stashLanes = make(map[int]bool)
+			}
+			stashLanes[row.NodeCol] = true
+		}
+
 		var out strings.Builder
 		cells := make([]cell, graph.LaneCount)
 
@@ -270,6 +276,9 @@ func renderGraph(commits []core.Commit, graph core.Graph, showRefs bool) []strin
 		// 在节点 node 与 lane end 之间画一条边；isTop 表示边从上方进入，否则向下方离开
 		drawEdge := func(end, node int, isTop bool) {
 			color := laneColor(end)
+			if stashLanes[end] {
+				color = colorMuted
+			}
 			if inRange(end) {
 				// 竖线在 lane end 处拐向节点所在的一侧
 				line := straight
@@ -306,6 +315,10 @@ func renderGraph(commits []core.Commit, graph core.Graph, showRefs bool) []strin
 		for _, e := range row.Top {
 			drawEdge(e[0], e[1], true)
 		}
+		// 基准提交行画完来自 stash 的入线后，后续边恢复普通 lane 颜色。
+		if !isStash {
+			stashLanes = nil
+		}
 		for _, e := range row.Bottom {
 			drawEdge(e[1], e[0], false)
 		}
@@ -325,7 +338,6 @@ func renderGraph(commits []core.Commit, graph core.Graph, showRefs bool) []strin
 			out.WriteString(text)
 		}
 
-		commit := commits[r]
 		// lane 数超过 maxLanes 时节点可能落在可视范围外，钳到最后一列保证每行都有节点
 		nodeCol := min(row.NodeCol, len(cells)-1)
 		for i, c := range cells {
@@ -334,6 +346,9 @@ func renderGraph(commits []core.Commit, graph core.Graph, showRefs bool) []strin
 			if i == nodeCol {
 				char = c.nodeGlyph(len(commit.Parents) > 1)
 				charColor = laneColor(i)
+				if isStash {
+					charColor = colorMuted
+				}
 				conn = " "
 				if c.right {
 					conn = "─"
@@ -355,7 +370,7 @@ func renderGraph(commits []core.Commit, graph core.Graph, showRefs bool) []strin
 		fmt.Fprintf(&out, " %s", colorOf[commit.Author].markup(tview.Escape(authorInitial(commit.Author)), true))
 		fmt.Fprintf(&out, " %s", colorDate.markup(tview.Escape(commitDate(commit.Date, now))))
 		if showRefs && len(commit.Refs) > 0 {
-			fmt.Fprintf(&out, " %s", formatRefs(commit.Refs))
+			fmt.Fprintf(&out, " %s", renderCommitRefs(commit.Refs))
 		}
 		fmt.Fprintf(&out, " %s", tview.Escape(commit.Subject))
 
@@ -365,8 +380,61 @@ func renderGraph(commits []core.Commit, graph core.Graph, showRefs bool) []strin
 	return lines
 }
 
-// renderCommit 生成 commit 信息面板的文本；width 用于截断正文首行。
-func renderCommit(commit core.Commit, width int) string {
+// renderCommitRefs 生成 commit 列表中的 refs 文本：远端分支前加灰色 ↗，和同一提交上的同名本地分支
+// 合并成 "↗ | local"；HEAD 指向的分支用绿色对勾。引用名默认用 accent 色，stash 引用用 yellow，
+// 只有 stash 引用时括号和分隔符也跟随 yellow。
+func renderCommitRefs(entries []core.CommitRef) string {
+	locals := make(map[string]bool, len(entries))
+	remotes := make(map[string]bool, len(entries))
+	allStash := len(entries) > 0
+	for _, entry := range entries {
+		if entry.Local != "" {
+			locals[entry.Local] = true
+		}
+		if entry.Remote != "" {
+			remotes[entry.Remote] = true
+		}
+		if !entry.Stash {
+			allStash = false
+		}
+	}
+
+	var parts []string
+	for _, entry := range entries {
+		var symbol string
+		switch {
+		case entry.Remote != "":
+			// 同一提交上已有同名本地分支时，远端信息合并到本地分支的标记里。
+			if locals[entry.Remote] {
+				continue
+			}
+			symbol = colorMuted.markup("↗") + " "
+		case entry.Local != "":
+			if remotes[entry.Local] {
+				symbol = colorMuted.markup("↗") + " " + colorRefs.markup("❘") + " "
+			}
+			if entry.Head {
+				symbol += colorSuccess.markup("✓", true) + " "
+			}
+		}
+		labelColor := colorRefs
+		if entry.Stash {
+			labelColor = colorStash
+		}
+		parts = append(parts, symbol+labelColor.markup(tview.Escape(entry.Label), true))
+	}
+
+	edgeColor := colorRefs
+	if allStash {
+		edgeColor = colorStash
+	}
+	return edgeColor.markup("(", true) +
+		strings.Join(parts, edgeColor.markup(", ", true)) +
+		edgeColor.markup(")", true)
+}
+
+// renderCommitInfo 生成 commit 信息面板的文本；width 用于截断正文首行。
+func renderCommitInfo(commit core.Commit, width int) string {
 	if commit.Hash == "" {
 		return ""
 	}

@@ -397,6 +397,8 @@ func refHash(node *tview.TreeNode) string {
 		return ref.Hash
 	case core.Tag:
 		return ref.Hash
+	case core.Stash:
+		return ref.Hash
 	}
 	return ""
 }

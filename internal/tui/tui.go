@@ -530,6 +530,7 @@ func (t *TUI) setupUI() tview.Primitive {
 		return event
 	})
 
+	t.Commits = t.displayCommits()
 	commitList.SetLines(renderGraph(t.Commits, core.ComputeGraph(t.Commits), true))
 
 	commitList.SetSelectedFunc(func() {
@@ -1677,7 +1678,7 @@ func (t *TUI) toggleRefSelection(node *tview.TreeNode, mode core.RefSelectMode) 
 	}
 	// 重建引用树画出圆点，并把过滤立即应用到已有提交列表。
 	t.refreshRefs(branch.Name)
-	t.setCommits(t.filteredCommits())
+	t.setCommits(t.displayCommits())
 }
 
 // syncBranch 拉取当前分支、推送当前分支或拉取远端引用；写操作同一时间只允许一个。
@@ -1711,11 +1712,10 @@ func (t *TUI) fastForwardRef(node *tview.TreeNode) {
 
 // createRefFromCommit 从选中的 commit 创建引用。
 func (t *TUI) createRefFromCommit(op createOp) {
-	row := t.commitList.CurrentItem()
-	if row < 0 || row >= len(t.Commits) {
+	commit, ok := t.actionCommit()
+	if !ok {
 		return
 	}
-	commit := t.Commits[row]
 	t.createRef(op, &commit)
 }
 
@@ -1876,7 +1876,7 @@ func (t *TUI) refreshCommit(selected string) {
 
 	// selected 非空表示显式定位，和原来的 force 一样无条件重绘。
 	if selected != "" || changed {
-		t.commitInfo.SetText(renderCommit(commit, t.infoWidth))
+		t.commitInfo.SetText(renderCommitInfo(commit, t.infoWidth))
 	}
 	t.requestFiles(commit, t.CompareCommit)
 }
@@ -1923,7 +1923,11 @@ func (t *TUI) jumpToChild() {
 	}
 	hash := t.Commits[row].Hash
 	// topo-order 下 child 都在当前行上方，从近到远查找；只认 first-parent 以和 jumpToParent 对偶。
+	// stash 不是提交历史的一部分，跳过 stash 行。
 	for i := row - 1; i >= 0; i-- {
+		if t.Commits[i].IsStash() {
+			continue
+		}
 		if parents := t.Commits[i].Parents; len(parents) > 0 && parents[0] == hash {
 			t.commitList.SetCurrentItem(i)
 			return
@@ -1936,11 +1940,10 @@ func (t *TUI) resetCommit() {
 	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
 		return
 	}
-	row := t.commitList.CurrentItem()
-	if row < 0 || row >= len(t.Commits) {
+	commit, ok := t.actionCommit()
+	if !ok {
 		return
 	}
-	commit := t.Commits[row]
 
 	message := fmt.Sprintf("Reset %s to %s?\n\n%s\n\n",
 		tview.Escape(t.HeadRef), tview.Escape(commit.ShortHash()), tview.Escape(commit.Subject))
@@ -1975,11 +1978,10 @@ func (t *TUI) rebaseCommit() {
 	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
 		return
 	}
-	row := t.commitList.CurrentItem()
-	if row < 0 || row >= len(t.Commits) {
+	base, ok := t.actionCommit()
+	if !ok {
 		return
 	}
-	base := t.Commits[row]
 
 	message := fmt.Sprintf("Rebase %s onto %s?\n\n%s\n\n",
 		tview.Escape(t.HeadRef), tview.Escape(base.ShortHash()), tview.Escape(base.Subject))
@@ -2007,11 +2009,10 @@ func (t *TUI) rebaseCommitInteractive() {
 	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.rebaseVisible || t.tasks.busy() {
 		return
 	}
-	row := t.commitList.CurrentItem()
-	if row < 0 || row >= len(t.Commits) {
+	base, ok := t.actionCommit()
+	if !ok {
 		return
 	}
-	base := t.Commits[row]
 
 	commits := rebaseCommits(t.Commits, t.HeadHash, base.Hash)
 	if len(commits) == 0 {
@@ -2109,11 +2110,10 @@ func (t *TUI) rewordCommit() {
 	if t.tasks.commit == nil || t.root == nil || t.popupVisible() || t.tasks.busy() {
 		return
 	}
-	row := t.commitList.CurrentItem()
-	if row < 0 || row >= len(t.Commits) {
+	commit, ok := t.actionCommit()
+	if !ok {
 		return
 	}
-	commit := t.Commits[row]
 
 	popup := &rewordPopup{commit: commit}
 
@@ -2198,11 +2198,10 @@ func (t *TUI) mergeCommit() {
 	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
 		return
 	}
-	row := t.commitList.CurrentItem()
-	if row < 0 || row >= len(t.Commits) {
+	commit, ok := t.actionCommit()
+	if !ok {
 		return
 	}
-	commit := t.Commits[row]
 
 	message := fmt.Sprintf("Merge %s into %s?\n\n%s\n\n",
 		tview.Escape(commit.ShortHash()), tview.Escape(t.HeadRef), tview.Escape(commit.Subject))
@@ -2298,11 +2297,10 @@ func (t *TUI) revertCommit() {
 	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
 		return
 	}
-	row := t.commitList.CurrentItem()
-	if row < 0 || row >= len(t.Commits) {
+	commit, ok := t.actionCommit()
+	if !ok {
 		return
 	}
-	commit := t.Commits[row]
 
 	message := fmt.Sprintf("Revert %s on %s?\n\n%s\n\n",
 		tview.Escape(commit.ShortHash()), tview.Escape(t.HeadRef), tview.Escape(commit.Subject))
@@ -2360,11 +2358,10 @@ func (t *TUI) cherryPickCommit() {
 	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
 		return
 	}
-	row := t.commitList.CurrentItem()
-	if row < 0 || row >= len(t.Commits) {
+	commit, ok := t.actionCommit()
+	if !ok {
 		return
 	}
-	commit := t.Commits[row]
 
 	message := fmt.Sprintf("Cherry-pick %s onto %s?\n\n%s\n\n",
 		tview.Escape(commit.ShortHash()), tview.Escape(t.HeadRef), tview.Escape(commit.Subject))
@@ -2886,6 +2883,8 @@ func (t *TUI) showRefs(_ refsRequest, refs core.Refs, err error) {
 	}
 	t.statusDone("refs", "")
 
+	stashesChanged := !sameStashes(t.Stashes, refs.Stashes)
+
 	t.Snapshot = refs.Snapshot
 	t.Branches = refs.Branches
 	t.Tags = refs.Tags
@@ -2899,8 +2898,9 @@ func (t *TUI) showRefs(_ refsRequest, refs core.Refs, err error) {
 	t.CherryPicking = refs.CherryPicking
 
 	// 分支删除后清掉残留的过滤条件，提交列表也立即恢复完整。
-	if t.pruneRefSelection() {
-		t.setCommits(t.filteredCommits())
+	// stash 增删后同样要重建列表，才能同步 stash 行。
+	if pruned := t.pruneRefSelection(); stashesChanged || pruned {
+		t.setCommits(t.displayCommits())
 	}
 	t.refreshRefs(selected)
 	t.refreshHeadLabel()
@@ -3071,7 +3071,7 @@ func (t *TUI) showCommits(_ commitsRequest, commits []core.Commit, err error) {
 	t.statusDone("commits", "")
 
 	t.AllCommits = commits
-	t.setCommits(t.filteredCommits())
+	t.setCommits(t.displayCommits())
 }
 
 // filteredCommits 返回按 RefSelection 过滤后的提交：
@@ -3091,6 +3091,49 @@ func (t *TUI) filteredCommits() []core.Commit {
 	}
 	// 选中的分支可能已经不存在，此时两边都为空，退回完整列表。
 	return core.FilterCommits(t.AllCommits, included, excluded)
+}
+
+// displayCommits 返回提交列表实际展示的行：在每条 stash 的基准提交上方插入 stash 行。
+// 多个 stash 共享基准提交时按 git stash list 的顺序堆叠；基准提交不在列表里的放最上方兜底。
+func (t *TUI) displayCommits() []core.Commit {
+	commits := t.filteredCommits()
+	if len(t.Stashes) == 0 {
+		return commits
+	}
+
+	// 有分支过滤时，只保留基准提交仍在结果里的 stash，避免连线悬空。
+	visible := make(map[string]bool, len(commits))
+	for _, commit := range commits {
+		visible[commit.Hash] = true
+	}
+	filtered := len(t.RefSelection) > 0
+
+	byBase := make(map[string][]core.Commit, len(t.Stashes))
+	var orphan []core.Commit
+	for _, stash := range stashCommits(t.Stashes) {
+		if len(stash.Parents) == 0 {
+			if !filtered {
+				orphan = append(orphan, stash)
+			}
+			continue
+		}
+		if !visible[stash.Parents[0]] {
+			// 过滤时基准提交不可见就不显示；无过滤时基准提交不在历史里则放最上方。
+			if !filtered {
+				orphan = append(orphan, stash)
+			}
+			continue
+		}
+		byBase[stash.Parents[0]] = append(byBase[stash.Parents[0]], stash)
+	}
+
+	rows := make([]core.Commit, 0, len(commits)+len(t.Stashes))
+	rows = append(rows, orphan...)
+	for _, commit := range commits {
+		rows = append(rows, byBase[commit.Hash]...)
+		rows = append(rows, commit)
+	}
+	return rows
 }
 
 // setCommits 用 commits 重建提交列表，并按 hash 恢复选中项。
@@ -3183,6 +3226,20 @@ func (t *TUI) commitRow(hash string) int {
 	return -1
 }
 
+// actionCommit 返回提交列表当前选中的、可执行提交操作的 commit。
+// stash 行只用于查看，不能执行 reset / rebase 等提交操作。
+func (t *TUI) actionCommit() (core.Commit, bool) {
+	row := t.commitList.CurrentItem()
+	if row < 0 || row >= len(t.Commits) {
+		return core.Commit{}, false
+	}
+	commit := t.Commits[row]
+	if commit.IsStash() {
+		return core.Commit{}, false
+	}
+	return commit, true
+}
+
 // syncCommitInfoWidth 在 commit 信息面板宽度变化时重排文本。
 func (t *TUI) syncCommitInfoWidth(view *tview.TextView) {
 	_, _, width, _ := view.GetInnerRect()
@@ -3191,7 +3248,7 @@ func (t *TUI) syncCommitInfoWidth(view *tview.TextView) {
 	}
 	t.infoWidth = width
 	// 宽度变化只需重排文本，不修改选择状态。
-	view.SetText(renderCommit(t.CurrentCommit, width))
+	view.SetText(renderCommitInfo(t.CurrentCommit, width))
 }
 
 /** FILES */

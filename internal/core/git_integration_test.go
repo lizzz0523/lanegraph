@@ -530,6 +530,7 @@ func TestGitStashes(t *testing.T) {
 
 	repo.write("a.txt", "base\n")
 	repo.commit("base")
+	base := strings.TrimSpace(repo.git("rev-parse", "HEAD"))
 
 	repo.write("a.txt", "one\n")
 	repo.git("stash", "push", "-q", "-m", "first stash")
@@ -548,6 +549,12 @@ func TestGitStashes(t *testing.T) {
 	}
 	if stashes[0].Name != "stash@{0}" || stashes[0].Hash != second || !strings.Contains(stashes[0].Subject, "second stash") {
 		t.Errorf("stashes[0] = %+v, want stash@{0} %s containing %q", stashes[0], second, "second stash")
+	}
+	if len(stashes[0].Parents) == 0 || stashes[0].Parents[0] != base {
+		t.Errorf("stashes[0].Parents = %v, want first parent %s", stashes[0].Parents, base)
+	}
+	if stashes[0].Author != "Test" || stashes[0].Date.IsZero() {
+		t.Errorf("stashes[0] author/date = %q %v, want Test and non-zero time", stashes[0].Author, stashes[0].Date)
 	}
 	if stashes[1].Name != "stash@{1}" || stashes[1].Hash != first || !strings.Contains(stashes[1].Subject, "first stash") {
 		t.Errorf("stashes[1] = %+v, want stash@{1} %s containing %q", stashes[1], first, "first stash")

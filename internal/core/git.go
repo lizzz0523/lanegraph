@@ -291,15 +291,20 @@ func GitDeleteTag(ctx context.Context, repo string, tag Tag) error {
 }
 
 // Stash 是仓库中的一条 stash 记录，Subject 是它的说明信息。
+// 其余字段来自 stash 对应的提交，用于在提交列表中作为一个提交行展示。
 type Stash struct {
 	Name    string
 	Hash    string
+	Parents []string
+	Author  string
+	Date    time.Time
 	Subject string
 }
 
 func GitStashes(ctx context.Context, repo string) ([]Stash, error) {
 	// 按 git stash list 的顺序返回，最新的 stash 排在前面。
-	output, err := gitOutput(ctx, repo, nil, "stash", "list", "--format=%gd%x00%H%x00%gs")
+	// 和 GitCommits 一样把提交的 parents、作者和时间一起取出，避免为展示 stash 再查一次 git。
+	output, err := gitOutput(ctx, repo, nil, "stash", "list", "--format=%gd%x00%H%x00%P%x00%an%x00%cI%x00%gs")
 	if err != nil {
 		return nil, fmt.Errorf("git stash list error: %w", gitStderr(err))
 	}
@@ -311,10 +316,21 @@ func GitStashes(ctx context.Context, repo string) ([]Stash, error) {
 			continue
 		}
 		parts := strings.Split(line, "\x00")
-		if len(parts) != 3 {
+		if len(parts) != 6 {
 			continue
 		}
-		stashes = append(stashes, Stash{Name: parts[0], Hash: parts[1], Subject: parts[2]})
+		date := time.Unix(0, 0)
+		if parsed, err := time.Parse(time.RFC3339, parts[4]); err == nil {
+			date = parsed
+		}
+		stashes = append(stashes, Stash{
+			Name:    parts[0],
+			Hash:    parts[1],
+			Parents: strings.Fields(parts[2]),
+			Author:  parts[3],
+			Date:    date,
+			Subject: parts[5],
+		})
 	}
 	return stashes, nil
 }
@@ -374,10 +390,21 @@ type Commit struct {
 
 // CommitRef 是 commit 装饰里的一条引用，只保留显示需要的信息。
 type CommitRef struct {
-	Label  string // 显示文本：分支名、远端分支名或 "tag: v1"
+	Label  string // 显示文本：分支名、远端分支名、"tag: v1" 或 stash 名
 	Local  string // 本地分支名；非本地分支为空
 	Remote string // 远端分支去掉 remote 前缀后的分支名；非远端分支为空
 	Head   bool   // 是 HEAD 指向的本地分支
+	Stash  bool   // 是 stash 引用，Label 为 stash 名
+}
+
+// IsStash 返回 commit 是否是提交列表中的 stash 行。
+func (c Commit) IsStash() bool {
+	for _, ref := range c.Refs {
+		if ref.Stash {
+			return true
+		}
+	}
+	return false
 }
 
 // shortHash 返回 7 位短 hash。
