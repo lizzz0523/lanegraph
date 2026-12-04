@@ -69,11 +69,22 @@ var (
 // split-diffs 的 hunk 标题和分隔线会铺满整个面板宽度，这里按面板内宽补齐。
 func rewriteDeltaOutput(output string, width int) string {
 	lines := strings.Split(strings.TrimLeft(output, "\n"), "\n")
+
+	out := make([]string, 0, len(lines))
 	for i, line := range lines {
+		// delta 在每个 hunk 前输出一个空行，split-diffs 没有这个间隔。
+		if line == "" && i+1 < len(lines) {
+			next := lines[i+1]
+			if deltaHunkDecoration.MatchString(next) || strings.HasPrefix(next, "@@") {
+				continue
+			}
+		}
+
 		if match := deltaHunkDecoration.FindStringSubmatch(line); match != nil {
 			if width > 0 {
-				lines[i] = match[1] + strings.Repeat("─", width) + match[3]
+				line = match[1] + strings.Repeat("─", width) + match[3]
 			}
+			out = append(out, line)
 			continue
 		}
 
@@ -83,14 +94,15 @@ func rewriteDeltaOutput(output string, width int) string {
 		} else if strings.HasPrefix(line, "@@") {
 			styled = diffHeaderFg + line
 		} else {
+			out = append(out, line)
 			continue
 		}
 		if padding := width - runewidth.StringWidth(line); padding > 0 {
 			styled += strings.Repeat(" ", padding)
 		}
-		lines[i] = styled + ansiDefaultFg
+		out = append(out, styled+ansiDefaultFg)
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(out, "\n")
 }
 
 // rewriteDeltaHunkHeader 给 delta 的原始 hunk 标题着色，
