@@ -388,31 +388,81 @@ func TestGitCreateDeleteBranch(t *testing.T) {
 	}
 }
 
-func TestGitCheckoutRemoteBranch(t *testing.T) {
-	repo := newTestRepo(t)
+func TestGitCheckoutBranch(t *testing.T) {
 	ctx := context.Background()
 
-	repo.write("a.txt", "1\n")
-	head := repo.commit("first")
-	// checkout --track 要求 origin 已配置，这里用一个空的裸仓库充当远端。
-	remoteDir := t.TempDir()
-	repo.git("init", "--bare", "-q", filepath.Join(remoteDir, "remote.git"))
-	repo.git("remote", "add", "origin", filepath.Join(remoteDir, "remote.git"))
-	repo.git("update-ref", "refs/remotes/origin/feature", head)
+	t.Run("local branch", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.txt", "1\n")
+		repo.commit("first")
+		repo.git("branch", "feature")
 
-	local, err := GitCheckoutBranch(ctx, repo.dir, Branch{Name: "origin/feature", Remote: true, RemoteName: "origin"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if local != "feature" {
-		t.Errorf("checkout returned %q, want feature", local)
-	}
-	if current := strings.TrimSpace(repo.git("symbolic-ref", "--short", "HEAD")); current != "feature" {
-		t.Errorf("current branch = %q, want feature", current)
-	}
-	if upstream := strings.TrimSpace(repo.git("rev-parse", "--abbrev-ref", "@{u}")); upstream != "origin/feature" {
-		t.Errorf("upstream = %q, want origin/feature", upstream)
-	}
+		local, err := GitCheckoutBranch(ctx, repo.dir, Branch{Name: "feature"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if local != "feature" {
+			t.Errorf("checkout returned %q, want feature", local)
+		}
+		if current := strings.TrimSpace(repo.git("symbolic-ref", "--short", "HEAD")); current != "feature" {
+			t.Errorf("current branch = %q, want feature", current)
+		}
+	})
+
+	t.Run("remote creates tracking branch", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.txt", "1\n")
+		head := repo.commit("first")
+		// checkout --track 要求 origin 已配置，这里用一个空的裸仓库充当远端。
+		remoteDir := t.TempDir()
+		repo.git("init", "--bare", "-q", filepath.Join(remoteDir, "remote.git"))
+		repo.git("remote", "add", "origin", filepath.Join(remoteDir, "remote.git"))
+		repo.git("update-ref", "refs/remotes/origin/feature", head)
+
+		local, err := GitCheckoutBranch(ctx, repo.dir, Branch{Name: "origin/feature", Remote: true, RemoteName: "origin"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if local != "feature" {
+			t.Errorf("checkout returned %q, want feature", local)
+		}
+		if current := strings.TrimSpace(repo.git("symbolic-ref", "--short", "HEAD")); current != "feature" {
+			t.Errorf("current branch = %q, want feature", current)
+		}
+		if upstream := strings.TrimSpace(repo.git("rev-parse", "--abbrev-ref", "@{u}")); upstream != "origin/feature" {
+			t.Errorf("upstream = %q, want origin/feature", upstream)
+		}
+	})
+
+	t.Run("remote with existing local branch", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.txt", "1\n")
+		head := repo.commit("first")
+		remoteDir := t.TempDir()
+		repo.git("init", "--bare", "-q", filepath.Join(remoteDir, "remote.git"))
+		repo.git("remote", "add", "origin", filepath.Join(remoteDir, "remote.git"))
+		repo.git("update-ref", "refs/remotes/origin/feature", head)
+
+		// 本地已有同名分支，直接切过去，不应重建分支或重置它指向的提交。
+		repo.git("checkout", "-q", "-b", "feature")
+		repo.write("local.txt", "local\n")
+		localHead := repo.commit("local feature")
+		repo.checkout("main")
+
+		local, err := GitCheckoutBranch(ctx, repo.dir, Branch{Name: "origin/feature", Remote: true, RemoteName: "origin"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if local != "feature" {
+			t.Errorf("checkout returned %q, want feature", local)
+		}
+		if current := strings.TrimSpace(repo.git("symbolic-ref", "--short", "HEAD")); current != "feature" {
+			t.Errorf("current branch = %q, want feature", current)
+		}
+		if got := strings.TrimSpace(repo.git("rev-parse", "feature")); got != localHead {
+			t.Errorf("feature = %s, want unchanged %s", got, localHead)
+		}
+	})
 }
 
 func TestGitFastForwardBranch(t *testing.T) {
@@ -522,6 +572,22 @@ func TestGitTags(t *testing.T) {
 	if len(tags) != 2 {
 		t.Errorf("after delete len(tags) = %d (%+v), want 2", len(tags), tags)
 	}
+
+	// annotated tag 也能删除。
+	if err := GitDeleteTag(ctx, repo.dir, Tag{Name: "annotated"}); err != nil {
+		t.Fatal(err)
+	}
+	tags, err = GitTags(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tags) != 1 || tags[0].Name != "latest" {
+		t.Errorf("after annotated delete tags = %+v, want [latest]", tags)
+	}
+
+	if err := GitDeleteTag(ctx, repo.dir, Tag{Name: "missing"}); err == nil {
+		t.Error("want error deleting a missing tag")
+	}
 }
 
 func TestGitStashes(t *testing.T) {
@@ -569,6 +635,33 @@ func TestGitStashes(t *testing.T) {
 	}
 	if len(stashes) != 1 || stashes[0].Hash != first {
 		t.Errorf("after drop stashes = %+v, want [%s]", stashes, first)
+	}
+
+	// 删除非栈顶 stash。
+	repo.write("a.txt", "three\n")
+	repo.git("stash", "push", "-q", "-m", "third stash")
+	repo.write("a.txt", "four\n")
+	repo.git("stash", "push", "-q", "-m", "fourth stash")
+	stashes, err = GitStashes(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stashes) != 3 {
+		t.Fatalf("before non-top drop len(stashes) = %d (%+v), want 3", len(stashes), stashes)
+	}
+	if err := GitDeleteStash(ctx, repo.dir, stashes[1]); err != nil {
+		t.Fatal(err)
+	}
+	stashes, err = GitStashes(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stashes) != 2 || !strings.Contains(stashes[0].Subject, "fourth stash") || !strings.Contains(stashes[1].Subject, "first stash") {
+		t.Errorf("after non-top drop stashes = %+v, want [fourth stash, first stash]", stashes)
+	}
+
+	if err := GitDeleteStash(ctx, repo.dir, Stash{Name: "stash@{9}"}); err == nil {
+		t.Error("want error deleting a missing stash")
 	}
 }
 
