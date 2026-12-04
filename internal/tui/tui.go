@@ -1775,31 +1775,25 @@ func (t *TUI) deleteRef(node *tview.TreeNode) {
 		return
 	}
 
-	var req deleteRequest
-	switch ref := node.GetReference().(type) {
-	case core.Branch:
-		req.branch = ref
-	case core.Tag:
-		req.tag = ref
-	default:
-		return
-	}
-
 	buttons := []string{"Cancel", "Delete"}
 	var message string
-	switch {
-	case req.tag.Name != "":
-		message = fmt.Sprintf("Delete tag %s?\n\n%s", tview.Escape(req.tag.Name),
-			colorDanger.markup("This cannot be undone."))
-	case req.branch.Remote:
-		message = fmt.Sprintf("Delete remote branch %s on %s?\n\n%s",
-			tview.Escape(req.branch.LocalName()), tview.Escape(req.branch.RemoteName),
+	switch ref := node.GetReference().(type) {
+	case core.Branch:
+		if ref.Remote {
+			message = fmt.Sprintf("Delete remote branch %s on %s?\n\n%s",
+				tview.Escape(ref.LocalName()), tview.Escape(ref.RemoteName),
+				colorDanger.markup("This cannot be undone."))
+		} else {
+			buttons = []string{"Cancel", "Delete", "Force"}
+			message = fmt.Sprintf("Delete branch %s?\n\n%s\n\n", tview.Escape(ref.Name),
+				colorDanger.markup("This cannot be undone."))
+			message += colorMuted.markup("Force") + " deletes the branch even if it has unmerged commits"
+		}
+	case core.Tag:
+		message = fmt.Sprintf("Delete tag %s?\n\n%s", tview.Escape(ref.Name),
 			colorDanger.markup("This cannot be undone."))
 	default:
-		buttons = []string{"Cancel", "Delete", "Force"}
-		message = fmt.Sprintf("Delete branch %s?\n\n%s\n\n", tview.Escape(req.branch.Name),
-			colorDanger.markup("This cannot be undone."))
-		message += colorMuted.markup("Force") + " deletes the branch even if it has unmerged commits"
+		return
 	}
 
 	const page = "delete-ref"
@@ -1812,10 +1806,9 @@ func (t *TUI) deleteRef(node *tview.TreeNode) {
 			t.closePopup(page)
 			switch buttonIndex {
 			case 1:
-				t.executeDelete(req)
+				t.executeDelete(node, false)
 			case 2:
-				req.force = true
-				t.executeDelete(req)
+				t.executeDelete(node, true)
 			}
 		})
 
@@ -3704,9 +3697,14 @@ func (t *TUI) createOpLabel(req createRequest, done bool) string {
 
 /** DELETE */
 
-// executeDelete 通过 Execute 强制执行，保证每次删除都真正执行 git 命令。
-func (t *TUI) executeDelete(req deleteRequest) {
-	t.tasks.delete.Execute(req)
+// executeDelete 通过节点引用取分支或标签并强制执行，保证每次删除都真正执行 git 命令。
+func (t *TUI) executeDelete(node *tview.TreeNode, force bool) {
+	switch ref := node.GetReference().(type) {
+	case core.Branch:
+		t.tasks.delete.Execute(deleteRequest{branch: ref, force: force})
+	case core.Tag:
+		t.tasks.delete.Execute(deleteRequest{tag: ref})
+	}
 }
 
 func (t *TUI) showDeleteRunning(req deleteRequest) {
@@ -3729,12 +3727,14 @@ func (t *TUI) showDelete(req deleteRequest, _ string, err error) {
 
 // deleteOpLabel 返回删除操作的进行中/完成文案。
 func (t *TUI) deleteOpLabel(req deleteRequest, done bool) string {
-	noun := "branch "
+	noun := ""
 	switch {
 	case req.tag.Name != "":
 		noun = "tag "
 	case req.branch.Remote:
 		noun = "remote branch "
+	case req.branch.Name != "":
+		noun = "branch "
 	}
 	if done {
 		return "deleted " + noun + req.name()
