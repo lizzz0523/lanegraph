@@ -1749,6 +1749,8 @@ const (
 	// diff 旧/新侧语义色
 	diffDeletedFg  = "\x1b[38;2;204;102;102m"
 	diffInsertedFg = "\x1b[38;2;102;204;102m"
+	// diff hunk 标题色，与 split-diffs 主题一致
+	diffHeaderFg = "\x1b[38;2;255;221;153m"
 
 	// 通用 ANSI 属性
 	ansiBold      = "\x1b[1m"
