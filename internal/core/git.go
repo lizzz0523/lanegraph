@@ -343,6 +343,30 @@ func GitStashes(ctx context.Context, repo string) ([]Stash, error) {
 	return stashes, nil
 }
 
+// GitStashPush 把工作区改动保存为 stash 并返回 stash 名；没有可保存的改动时返回空串。
+// subject 留空时由 git 生成默认说明；includeUntracked 为 true 时连同未跟踪文件一起保存。
+func GitStashPush(ctx context.Context, repo, subject string, includeUntracked bool) (string, error) {
+	// push 前后的 refs/stash 一样，说明没有产生新的 stash 条目。
+	before, _ := gitOutputTrimmed(ctx, repo, "rev-parse", "--verify", "refs/stash")
+
+	args := []string{"stash", "push"}
+	if subject != "" {
+		args = append(args, "-m", subject)
+	}
+	if includeUntracked {
+		args = append(args, "--include-untracked")
+	}
+	if _, err := gitOutput(ctx, repo, nil, args...); err != nil {
+		return "", fmt.Errorf("git stash push error: %w", gitStderr(err))
+	}
+
+	after, _ := gitOutputTrimmed(ctx, repo, "rev-parse", "--verify", "refs/stash")
+	if after == "" || after == before {
+		return "", nil
+	}
+	return "stash@{0}", nil
+}
+
 // GitDeleteStash 删除 stash。
 func GitDeleteStash(ctx context.Context, repo string, stash Stash) error {
 	if _, err := gitOutput(ctx, repo, nil, "stash", "drop", stash.Name); err != nil {

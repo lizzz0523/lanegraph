@@ -599,11 +599,19 @@ func TestGitStashes(t *testing.T) {
 	base := strings.TrimSpace(repo.git("rev-parse", "HEAD"))
 
 	repo.write("a.txt", "one\n")
-	repo.git("stash", "push", "-q", "-m", "first stash")
+	if name, err := GitStashPush(ctx, repo.dir, "first stash", false); err != nil {
+		t.Fatal(err)
+	} else if name != "stash@{0}" {
+		t.Errorf("GitStashPush first name = %q, want stash@{0}", name)
+	}
 	first := strings.TrimSpace(repo.git("rev-parse", "stash@{0}"))
 
 	repo.write("a.txt", "two\n")
-	repo.git("stash", "push", "-q", "-m", "second stash")
+	if name, err := GitStashPush(ctx, repo.dir, "second stash", false); err != nil {
+		t.Fatal(err)
+	} else if name != "stash@{0}" {
+		t.Errorf("GitStashPush second name = %q, want stash@{0}", name)
+	}
 	second := strings.TrimSpace(repo.git("rev-parse", "stash@{0}"))
 
 	stashes, err := GitStashes(ctx, repo.dir)
@@ -662,6 +670,44 @@ func TestGitStashes(t *testing.T) {
 
 	if err := GitDeleteStash(ctx, repo.dir, Stash{Name: "stash@{9}"}); err == nil {
 		t.Error("want error deleting a missing stash")
+	}
+}
+
+func TestGitStashPush(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "base\n")
+	repo.commit("base")
+
+	// 没有本地改动时不会生成 stash。
+	name, err := GitStashPush(ctx, repo.dir, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name != "" {
+		t.Errorf("GitStashPush with no changes = %q, want empty", name)
+	}
+
+	// 默认不保存 untracked 文件。
+	repo.write("new.txt", "untracked\n")
+	if name, err = GitStashPush(ctx, repo.dir, "", false); err != nil {
+		t.Fatal(err)
+	} else if name != "" {
+		t.Errorf("GitStashPush without untracked = %q, want empty", name)
+	}
+	if got := repo.read("new.txt"); got != "untracked\n" {
+		t.Errorf("new.txt = %q, want kept", got)
+	}
+
+	// includeUntracked 会把 untracked 文件一并保存。
+	if name, err = GitStashPush(ctx, repo.dir, "", true); err != nil {
+		t.Fatal(err)
+	} else if name != "stash@{0}" {
+		t.Errorf("GitStashPush with untracked = %q, want stash@{0}", name)
+	}
+	if _, err := os.Stat(filepath.Join(repo.dir, "new.txt")); !os.IsNotExist(err) {
+		t.Errorf("new.txt still exists after stashing untracked, err = %v", err)
 	}
 }
 

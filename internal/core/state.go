@@ -161,11 +161,6 @@ func (s *State) CheckoutBranch(ctx context.Context, branch Branch) (string, erro
 	return GitCheckoutBranch(ctx, s.Repo, branch)
 }
 
-// CheckoutTag 检出标签，HEAD 进入 detached 状态。
-func (s *State) CheckoutTag(ctx context.Context, tag Tag) (string, error) {
-	return GitCheckout(ctx, s.Repo, tag.Name)
-}
-
 // CreateBranch 从 commit 创建并检出分支；commit 为 nil 时从 HEAD 创建。
 func (s *State) CreateBranch(ctx context.Context, name string, commit *Commit) (string, error) {
 	startPoint := ""
@@ -173,15 +168,6 @@ func (s *State) CreateBranch(ctx context.Context, name string, commit *Commit) (
 		startPoint = commit.Hash
 	}
 	return GitCreateBranch(ctx, s.Repo, name, startPoint)
-}
-
-// CreateTag 从 commit 创建轻量标签；commit 为 nil 时从 HEAD 创建。
-func (s *State) CreateTag(ctx context.Context, name string, commit *Commit) (string, error) {
-	startPoint := ""
-	if commit != nil {
-		startPoint = commit.Hash
-	}
-	return GitCreateTag(ctx, s.Repo, name, startPoint)
 }
 
 // DeleteBranch 删除本地分支；force 为 true 时删除未合并的分支。
@@ -194,9 +180,28 @@ func (s *State) DeleteRemoteBranch(ctx context.Context, branch Branch) error {
 	return GitDeleteRemoteBranch(ctx, s.Repo, branch)
 }
 
+// CheckoutTag 检出标签，HEAD 进入 detached 状态。
+func (s *State) CheckoutTag(ctx context.Context, tag Tag) (string, error) {
+	return GitCheckout(ctx, s.Repo, tag.Name)
+}
+
+// CreateTag 从 commit 创建轻量标签；commit 为 nil 时从 HEAD 创建。
+func (s *State) CreateTag(ctx context.Context, name string, commit *Commit) (string, error) {
+	startPoint := ""
+	if commit != nil {
+		startPoint = commit.Hash
+	}
+	return GitCreateTag(ctx, s.Repo, name, startPoint)
+}
+
 // DeleteTag 删除标签。
 func (s *State) DeleteTag(ctx context.Context, tag Tag) error {
 	return GitDeleteTag(ctx, s.Repo, tag)
+}
+
+// Stash 把本地改动保存为 stash 并返回 stash 名；没有可保存的改动时返回空串。
+func (s *State) Stash(ctx context.Context, subject string, includeUntracked bool) (string, error) {
+	return GitStashPush(ctx, s.Repo, subject, includeUntracked)
 }
 
 // DeleteStash 删除 stash。

@@ -51,16 +51,6 @@ func (r checkoutRequest) name() string {
 	return r.branch.Name
 }
 
-// applyRequest 是一次应用 stash 操作；stash 应用后仍保留。
-type applyRequest struct {
-	stash core.Stash
-}
-
-// name 返回 task key 和状态栏文案使用的名字。
-func (r applyRequest) name() string {
-	return r.stash.Name
-}
-
 // createOp 是新建引用操作类型。
 type createOp uint8
 
@@ -93,6 +83,23 @@ func (r deleteRequest) name() string {
 	default:
 		return r.branch.Name
 	}
+}
+
+// stashRequest 是一次创建 stash 操作；subject 留空时使用 git 默认说明。
+type stashRequest struct {
+	subject          string
+	includeUntracked bool
+	files            int // 状态栏提示用：本次 stash 的文件数
+}
+
+// applyRequest 是一次应用 stash 操作；stash 应用后仍保留。
+type applyRequest struct {
+	stash core.Stash
+}
+
+// name 返回 task key 和状态栏文案使用的名字。
+func (r applyRequest) name() string {
+	return r.stash.Name
 }
 
 // syncOp 是远程同步操作类型。
@@ -182,9 +189,10 @@ type tasks struct {
 	// 操作任务不缓存，每次 Execute 都会真正执行；它们都标记为 Exclusive，
 	// 由 busy 统一判断，避免多个 git 写命令并发。
 	checkout *async.Task[string, checkoutRequest]
-	apply    *async.Task[string, applyRequest]
 	create   *async.Task[string, createRequest]
 	delete   *async.Task[string, deleteRequest]
+	stash    *async.Task[string, stashRequest]
+	apply    *async.Task[string, applyRequest]
 	sync     *async.Task[string, syncOpRequest]
 	commit   *async.Task[string, commitOpRequest]
 	change   *async.Task[string, changeOpRequest]
@@ -201,9 +209,10 @@ func (ts *tasks) all() []async.TaskHandle {
 		ts.fileHistory,
 		ts.fileHistoryDiff,
 		ts.checkout,
-		ts.apply,
 		ts.create,
 		ts.delete,
+		ts.stash,
+		ts.apply,
 		ts.sync,
 		ts.commit,
 		ts.change,

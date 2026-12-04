@@ -297,6 +297,11 @@ func (t *TUI) Run() error {
 			case keymap.globalCreateTag:
 				t.createRef(opCreateTag, nil)
 				return nil
+			case keymap.globalStash:
+				if t.activeTab == tabChange {
+					t.pushStash()
+					return nil
+				}
 			case keymap.globalContinue:
 				if _, _, continueFunc, _ := t.inProgressActions(); continueFunc != nil {
 					continueFunc()
@@ -1200,18 +1205,6 @@ func (t *TUI) setupTasks() {
 		Exclusive: true,
 	})
 
-	t.tasks.apply = async.New(async.Config[string, applyRequest]{
-		Key: func(req applyRequest) string { return req.name() },
-		Run: func(ctx context.Context, req applyRequest) (string, error) {
-			return t.ApplyStash(ctx, req.stash)
-		},
-		Post:      post,
-		OnRunning: t.showApplyRunning,
-		OnResult:  t.showApply,
-		NoCache:   true,
-		Exclusive: true,
-	})
-
 	t.tasks.create = async.New(async.Config[string, createRequest]{
 		Key: func(req createRequest) string {
 			return fmt.Sprintf("%d\x00%s", req.op, req.name)
@@ -1252,6 +1245,32 @@ func (t *TUI) setupTasks() {
 		Post:      post,
 		OnRunning: t.showDeleteRunning,
 		OnResult:  t.showDelete,
+		NoCache:   true,
+		Exclusive: true,
+	})
+
+	t.tasks.stash = async.New(async.Config[string, stashRequest]{
+		Key: func(req stashRequest) string {
+			return fmt.Sprintf("%t\x00%s", req.includeUntracked, req.subject)
+		},
+		Run: func(ctx context.Context, req stashRequest) (string, error) {
+			return t.Stash(ctx, req.subject, req.includeUntracked)
+		},
+		Post:      post,
+		OnRunning: t.showStashRunning,
+		OnResult:  t.showStash,
+		NoCache:   true,
+		Exclusive: true,
+	})
+
+	t.tasks.apply = async.New(async.Config[string, applyRequest]{
+		Key: func(req applyRequest) string { return req.name() },
+		Run: func(ctx context.Context, req applyRequest) (string, error) {
+			return t.ApplyStash(ctx, req.stash)
+		},
+		Post:      post,
+		OnRunning: t.showApplyRunning,
+		OnResult:  t.showApply,
 		NoCache:   true,
 		Exclusive: true,
 	})
@@ -1713,6 +1732,59 @@ func (t *TUI) checkoutRef(node *tview.TreeNode) {
 		return
 	}
 	t.executeCheckout(node)
+}
+
+// pushStash 弹出 stash 表单，让用户填写说明并选择是否包含未跟踪文件。
+func (t *TUI) pushStash() {
+	if t.tasks.stash == nil || t.root == nil || t.changeList == nil || t.promptVisible || t.tasks.busy() || t.tasks.localFiles.Running() {
+		return
+	}
+
+	root := t.changeList.GetRoot()
+	if root == nil {
+		return
+	}
+	changes := folderChanges(root)
+	if countLocalFiles(changes, true) == 0 {
+		t.statusDone("stash", "no local changes to stash")
+		return
+	}
+
+	const page = "stash"
+
+	stashMessage := func(includeUntracked bool) string {
+		count := countLocalFiles(changes, includeUntracked)
+		if count == 0 {
+			return "No local changes to stash."
+		}
+		return fmt.Sprintf("Stash %d files?", count)
+	}
+
+	prompt := newModalForm(80).
+		SetText(stashMessage(false)).
+		SetLabel("Stash subject").
+		SetCheck("Include untracked", false, t.selectedStyle).
+		SetButtons([]string{"Cancel", "Stash"})
+
+	prompt.SetCheckChangedFunc(func(checked bool) {
+		prompt.SetText(stashMessage(checked))
+	})
+
+	prompt.SetDoneFunc(func(buttonIndex int, _ string) {
+		subject := strings.TrimSpace(prompt.GetInputText())
+		includeUntracked := prompt.IsChecked()
+		files := countLocalFiles(changes, includeUntracked)
+
+		t.promptVisible = false
+		t.closePopup(page)
+
+		if buttonIndex == 1 {
+			t.executeStash(subject, includeUntracked, files)
+		}
+	})
+
+	t.promptVisible = true
+	t.openPopup(page, prompt, prompt)
 }
 
 // applyStash 把选中的 stash 应用到工作区；stash 应用后仍保留在列表里。
@@ -3741,36 +3813,6 @@ func (t *TUI) showCheckout(_ checkoutRequest, ref string, err error) {
 	t.app.SetFocus(t.commitList)
 }
 
-/** APPLY */
-
-// executeApply 通过 Execute 强制执行，保证每次应用 stash 都真正执行 git 命令。
-func (t *TUI) executeApply(stash core.Stash) {
-	t.tasks.apply.Execute(applyRequest{stash: stash})
-}
-
-func (t *TUI) showApplyRunning(req applyRequest) {
-	t.statusStart("apply", "applying "+req.name())
-}
-
-func (t *TUI) showApply(req applyRequest, _ string, err error) {
-	if err != nil {
-		// git 的错误可能是多行，压成一行避免撑坏单行 statusBar。
-		message := strings.Join(strings.Fields(err.Error()), " ")
-		t.statusDone("apply", "apply failed: "+message)
-	} else {
-		t.statusDone("apply", "applied "+req.name())
-	}
-
-	// stash apply 只改动工作区，stash 本身仍在；切到 Local Changes 查看结果或冲突。
-	if t.activeTab != tabChange {
-		t.switchTab(tabChange)
-	} else {
-		t.reloadRefs()
-		t.reloadLocal()
-	}
-	t.app.SetFocus(t.changeList)
-}
-
 /** CREATE */
 
 // executeCreate 通过 Execute 强制执行，保证每次创建都真正执行 git 命令。
@@ -3861,6 +3903,70 @@ func (t *TUI) deleteOpLabel(req deleteRequest, done bool) string {
 		return "deleted " + noun + req.name()
 	}
 	return "deleting " + noun + req.name()
+}
+
+/** STASH */
+
+// executeStash 通过 Execute 强制执行，保证每次 stash 都真正执行 git 命令。
+func (t *TUI) executeStash(subject string, includeUntracked bool, files int) {
+	t.tasks.stash.Execute(stashRequest{subject: subject, includeUntracked: includeUntracked, files: files})
+}
+
+func (t *TUI) showStashRunning(_ stashRequest) {
+	t.statusStart("stash", "stashing local changes")
+}
+
+func (t *TUI) showStash(req stashRequest, name string, err error) {
+	if err != nil {
+		// git 的错误可能是多行，压成一行避免撑坏单行 statusBar。
+		message := strings.Join(strings.Fields(err.Error()), " ")
+		t.statusDone("stash", "stash failed: "+message)
+		return
+	}
+
+	// 没有本地改动时 git 不会生成新的 stash，只刷新列表即可。
+	if name == "" {
+		t.statusDone("stash", "no local changes to stash")
+		t.reloadLocal()
+		return
+	}
+	message := "stashed local changes as " + name
+	if req.files > 0 {
+		message = fmt.Sprintf("stashed %d files as %s", req.files, name)
+	}
+	t.statusDone("stash", message)
+	t.reloadRefs()
+	t.reloadLocal()
+}
+
+/** APPLY */
+
+// executeApply 通过 Execute 强制执行，保证每次应用 stash 都真正执行 git 命令。
+func (t *TUI) executeApply(stash core.Stash) {
+	t.tasks.apply.Execute(applyRequest{stash: stash})
+}
+
+func (t *TUI) showApplyRunning(req applyRequest) {
+	t.statusStart("apply", "applying "+req.name())
+}
+
+func (t *TUI) showApply(req applyRequest, _ string, err error) {
+	if err != nil {
+		// git 的错误可能是多行，压成一行避免撑坏单行 statusBar。
+		message := strings.Join(strings.Fields(err.Error()), " ")
+		t.statusDone("apply", "apply failed: "+message)
+	} else {
+		t.statusDone("apply", "applied "+req.name())
+	}
+
+	// stash apply 只改动工作区，stash 本身仍在；切到 Local Changes 查看结果或冲突。
+	if t.activeTab != tabChange {
+		t.switchTab(tabChange)
+	} else {
+		t.reloadRefs()
+		t.reloadLocal()
+	}
+	t.app.SetFocus(t.changeList)
 }
 
 /** SYNC OP */

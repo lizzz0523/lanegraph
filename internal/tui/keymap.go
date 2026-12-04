@@ -17,6 +17,7 @@ var keymap = struct {
 	globalFetch        rune
 	globalCreateBranch rune
 	globalCreateTag    rune
+	globalStash        rune
 	globalContinue     rune
 	globalAbort        rune
 	globalToggleAmend  rune
@@ -72,6 +73,7 @@ var keymap = struct {
 	globalFetch:        'f',
 	globalCreateBranch: 'B',
 	globalCreateTag:    'T',
+	globalStash:        'S',
 	globalContinue:     'C',
 	globalAbort:        'A',
 	globalToggleAmend:  'a',
@@ -147,6 +149,7 @@ var keyBindings = []struct {
 		{keyLabel(keymap.globalFetch), "Fetch remote branches and tags"},
 		{keyLabel(keymap.globalCreateBranch), "Create and checkout branch from HEAD"},
 		{keyLabel(keymap.globalCreateTag), "Create tag from HEAD"},
+		{keyLabel(keymap.globalStash), "Stash local changes on Local Changes tab"},
 		{keyLabel(keymap.globalContinue), "Continue unfinished rebase, merge, squash, revert or cherry-pick"},
 		{keyLabel(keymap.globalAbort), "Abort unfinished rebase, merge, squash, revert or cherry-pick"},
 		{keyLabel(keymap.globalToggleAmend), "Toggle amend on Local Changes tab"},
