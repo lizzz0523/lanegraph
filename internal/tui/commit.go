@@ -17,7 +17,7 @@ var (
 	colorHash  = colorSecondary
 	colorDate  = colorMuted
 	colorRefs  = colorAccent
-	colorStash = colorSecondary
+	colorStash = colorInfo
 )
 
 var laneColors = []themeColor{
