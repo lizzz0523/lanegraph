@@ -35,6 +35,13 @@ brew install git-delta
 
 未安装时使用内置的基础着色。
 
+可以用 `--colorizer` 指定优先使用的着色器；本地没有对应命令时退回自动探测：
+
+```sh
+lanegraph --colorizer=split-diffs
+lanegraph --colorizer=delta
+```
+
 ## 使用
 
 ```sh

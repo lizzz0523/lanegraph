@@ -35,6 +35,13 @@ brew install git-delta
 
 Built-in basic highlighting is used when neither is installed.
 
+Pass `--colorizer` to prefer one of them; when the binary is missing, lanegraph falls back to auto-detection:
+
+```sh
+lanegraph --colorizer=split-diffs
+lanegraph --colorizer=delta
+```
+
 ## Usage
 
 ```sh

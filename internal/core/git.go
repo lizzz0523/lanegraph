@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -1756,8 +1757,9 @@ const (
 	ansiDefaultFg = "\x1b[39m"
 )
 
-// detectDiffColorizers 按优先级探测 PATH 中可用的 diff 着色器。
-func detectDiffColorizers() []DiffColorizer {
+// detectDiffColorizers 按优先级探测 PATH 中可用的 diff 着色器；
+// preferred 可用时排在最前，否则保持默认顺序。
+func detectDiffColorizers(preferred DiffColorizer) []DiffColorizer {
 	var colorizers []DiffColorizer
 	if _, err := exec.LookPath("git-split-diffs"); err == nil {
 		colorizers = append(colorizers, ColorizerSplitDiff)
@@ -1765,7 +1767,17 @@ func detectDiffColorizers() []DiffColorizer {
 	if _, err := exec.LookPath("delta"); err == nil {
 		colorizers = append(colorizers, ColorizerDelta)
 	}
-	return colorizers
+
+	if !slices.Contains(colorizers, preferred) {
+		return colorizers
+	}
+	ordered := []DiffColorizer{preferred}
+	for _, colorizer := range colorizers {
+		if colorizer != preferred {
+			ordered = append(ordered, colorizer)
+		}
+	}
+	return ordered
 }
 
 // colorizeDiff 按 options.Colorizers 的顺序依次尝试为原始 diff 着色；

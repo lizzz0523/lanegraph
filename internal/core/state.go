@@ -45,7 +45,7 @@ type State struct {
 	SideBySide bool
 	// ContextSize 是 diff 的 hunk 上下文行数。
 	ContextSize int
-	// Colorizers 是启动时探测到的可用 diff 着色器，按优先顺序排列。
+	// Colorizers 是启动时解析出的 diff 着色器，按优先顺序排列。
 	Colorizers []DiffColorizer
 
 	// Debug 表示启动时是否通过 --debug / -D 开启了调试模式。
@@ -57,7 +57,12 @@ type State struct {
 }
 
 func NewState(ctx context.Context, args Args) (State, error) {
-	s := State{IgnoreWhitespace: true, ContextSize: DefaultDiffContextSize, Colorizers: detectDiffColorizers(), Debug: args.Debug}
+	s := State{
+		IgnoreWhitespace: true,
+		ContextSize:      DefaultDiffContextSize,
+		Colorizers:       detectDiffColorizers(args.Colorizer),
+		Debug:            args.Debug,
+	}
 	if args.Debug {
 		s.DebugLog = &DebugLog{}
 		s.Repaint = &RepaintStats{}
