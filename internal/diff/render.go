@@ -8,12 +8,6 @@ import (
 	"github.com/rivo/uniseg"
 )
 
-type span struct {
-	text string
-	fg   string
-	bg   string
-}
-
 // Render 把原始 unified diff 渲染成带 ANSI 颜色的文本。
 func Render(input string, options Options) string {
 	options = options.normalized()
@@ -74,6 +68,12 @@ func renderHunkHeader(b *strings.Builder, h diffHunk, width int) {
 	b.WriteByte('\n')
 }
 
+type span struct {
+	text string
+	fg   string
+	bg   string
+}
+
 func renderUnified(b *strings.Builder, h diffHunk, highlighter *highlighter, width int) {
 	lnw := lineNoWidth(h)
 	prefixWidth := lnw + 4
@@ -104,11 +104,6 @@ func renderUnified(b *strings.Builder, h diffHunk, highlighter *highlighter, wid
 			b.WriteByte('\n')
 		}
 	}
-}
-
-type diffRow struct {
-	old *diffLine
-	new *diffLine
 }
 
 func renderSideBySide(b *strings.Builder, h diffHunk, highlighter *highlighter, width int) {
@@ -178,100 +173,6 @@ func renderSideBySide(b *strings.Builder, h diffHunk, highlighter *highlighter, 
 			b.WriteByte('\n')
 		}
 	}
-}
-
-func pairLines(h diffHunk) []diffRow {
-	var rows []diffRow
-	var deleted, added []*diffLine
-	flush := func() {
-		for i := 0; i < len(deleted) || i < len(added); i++ {
-			var oldLine, newLine *diffLine
-			if i < len(deleted) {
-				oldLine = deleted[i]
-			}
-			if i < len(added) {
-				newLine = added[i]
-			}
-			rows = append(rows, diffRow{old: oldLine, new: newLine})
-		}
-		deleted = nil
-		added = nil
-	}
-
-	for i := range h.lines {
-		line := &h.lines[i]
-		switch line.kind {
-		case contextLine:
-			flush()
-			rows = append(rows, diffRow{old: line, new: line})
-		case deletedLine:
-			if len(added) > 0 {
-				flush()
-			}
-			deleted = append(deleted, line)
-		case addedLine:
-			added = append(added, line)
-		}
-	}
-	flush()
-	return rows
-}
-
-func lineNoWidth(h diffHunk) int {
-	maxNo := 0
-	for _, line := range h.lines {
-		maxNo = max(maxNo, line.oldNo, line.newNo)
-	}
-	width := len(strconv.Itoa(maxNo))
-	if width < 5 {
-		width = 5
-	}
-	return width
-}
-
-func lineBackground(kind lineKind) string {
-	switch kind {
-	case deletedLine:
-		return bgDeleted
-	case addedLine:
-		return bgInserted
-	default:
-		return ""
-	}
-}
-
-func linePrefix(number int, sign string, kind lineKind, lnw int) string {
-	numberFg, numberBg, signFg := fgMuted, "", ""
-	switch kind {
-	case deletedLine:
-		numberFg, numberBg, signFg = fgDeletedNo, bgDeletedNo, fgDeleted
-	case addedLine:
-		numberFg, numberBg, signFg = fgInsertedNo, bgInsertedNo, fgInserted
-	}
-	background := lineBackground(kind)
-
-	var b strings.Builder
-	b.WriteString(numberFg)
-	b.WriteString(numberBg)
-	b.WriteString(fmt.Sprintf("%*d", lnw, number))
-	b.WriteString(ansiReset)
-	b.WriteString(background)
-	b.WriteString("  ")
-	b.WriteString(signFg)
-	b.WriteString(sign)
-	b.WriteString(" ")
-	b.WriteString(ansiReset)
-	return b.String()
-}
-
-func styledSpaces(width int, background string) string {
-	if width <= 0 {
-		return ""
-	}
-	if background == "" {
-		return strings.Repeat(" ", width)
-	}
-	return background + strings.Repeat(" ", width) + ansiReset
 }
 
 func renderSpans(spans []span, width int, lineBg string) string {
@@ -363,4 +264,103 @@ func wrapSpans(spans []span, width int) [][]span {
 		chunks = append(chunks, []span{})
 	}
 	return chunks
+}
+
+type diffRow struct {
+	old *diffLine
+	new *diffLine
+}
+
+func pairLines(hunk diffHunk) []diffRow {
+	var rows []diffRow
+	var deleted, added []*diffLine
+	flush := func() {
+		for i := 0; i < len(deleted) || i < len(added); i++ {
+			var oldLine, newLine *diffLine
+			if i < len(deleted) {
+				oldLine = deleted[i]
+			}
+			if i < len(added) {
+				newLine = added[i]
+			}
+			rows = append(rows, diffRow{old: oldLine, new: newLine})
+		}
+		deleted = nil
+		added = nil
+	}
+
+	for i := range hunk.lines {
+		line := &hunk.lines[i]
+		switch line.kind {
+		case contextLine:
+			flush()
+			rows = append(rows, diffRow{old: line, new: line})
+		case deletedLine:
+			if len(added) > 0 {
+				flush()
+			}
+			deleted = append(deleted, line)
+		case addedLine:
+			added = append(added, line)
+		}
+	}
+	flush()
+	return rows
+}
+
+func lineNoWidth(hunk diffHunk) int {
+	maxNo := 0
+	for _, line := range hunk.lines {
+		maxNo = max(maxNo, line.oldNo, line.newNo)
+	}
+	width := len(strconv.Itoa(maxNo))
+	if width < 5 {
+		width = 5
+	}
+	return width
+}
+
+func linePrefix(number int, sign string, kind lineKind, lnw int) string {
+	numberFg, numberBg, signFg := fgMuted, "", ""
+	switch kind {
+	case deletedLine:
+		numberFg, numberBg, signFg = fgDeletedNo, bgDeletedNo, fgDeleted
+	case addedLine:
+		numberFg, numberBg, signFg = fgInsertedNo, bgInsertedNo, fgInserted
+	}
+	background := lineBackground(kind)
+
+	var b strings.Builder
+	b.WriteString(numberFg)
+	b.WriteString(numberBg)
+	b.WriteString(fmt.Sprintf("%*d", lnw, number))
+	b.WriteString(ansiReset)
+	b.WriteString(background)
+	b.WriteString("  ")
+	b.WriteString(signFg)
+	b.WriteString(sign)
+	b.WriteString(" ")
+	b.WriteString(ansiReset)
+	return b.String()
+}
+
+func lineBackground(kind lineKind) string {
+	switch kind {
+	case deletedLine:
+		return bgDeleted
+	case addedLine:
+		return bgInserted
+	default:
+		return ""
+	}
+}
+
+func styledSpaces(width int, background string) string {
+	if width <= 0 {
+		return ""
+	}
+	if background == "" {
+		return strings.Repeat(" ", width)
+	}
+	return background + strings.Repeat(" ", width) + ansiReset
 }
