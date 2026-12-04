@@ -388,31 +388,81 @@ func TestGitCreateDeleteBranch(t *testing.T) {
 	}
 }
 
-func TestGitCheckoutRemoteBranch(t *testing.T) {
-	repo := newTestRepo(t)
+func TestGitCheckoutBranch(t *testing.T) {
 	ctx := context.Background()
 
-	repo.write("a.txt", "1\n")
-	head := repo.commit("first")
-	// checkout --track 要求 origin 已配置，这里用一个空的裸仓库充当远端。
-	remoteDir := t.TempDir()
-	repo.git("init", "--bare", "-q", filepath.Join(remoteDir, "remote.git"))
-	repo.git("remote", "add", "origin", filepath.Join(remoteDir, "remote.git"))
-	repo.git("update-ref", "refs/remotes/origin/feature", head)
+	t.Run("local branch", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.txt", "1\n")
+		repo.commit("first")
+		repo.git("branch", "feature")
 
-	local, err := GitCheckoutBranch(ctx, repo.dir, Branch{Name: "origin/feature", Remote: true, RemoteName: "origin"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if local != "feature" {
-		t.Errorf("checkout returned %q, want feature", local)
-	}
-	if current := strings.TrimSpace(repo.git("symbolic-ref", "--short", "HEAD")); current != "feature" {
-		t.Errorf("current branch = %q, want feature", current)
-	}
-	if upstream := strings.TrimSpace(repo.git("rev-parse", "--abbrev-ref", "@{u}")); upstream != "origin/feature" {
-		t.Errorf("upstream = %q, want origin/feature", upstream)
-	}
+		local, err := GitCheckoutBranch(ctx, repo.dir, Branch{Name: "feature"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if local != "feature" {
+			t.Errorf("checkout returned %q, want feature", local)
+		}
+		if current := strings.TrimSpace(repo.git("symbolic-ref", "--short", "HEAD")); current != "feature" {
+			t.Errorf("current branch = %q, want feature", current)
+		}
+	})
+
+	t.Run("remote creates tracking branch", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.txt", "1\n")
+		head := repo.commit("first")
+		// checkout --track 要求 origin 已配置，这里用一个空的裸仓库充当远端。
+		remoteDir := t.TempDir()
+		repo.git("init", "--bare", "-q", filepath.Join(remoteDir, "remote.git"))
+		repo.git("remote", "add", "origin", filepath.Join(remoteDir, "remote.git"))
+		repo.git("update-ref", "refs/remotes/origin/feature", head)
+
+		local, err := GitCheckoutBranch(ctx, repo.dir, Branch{Name: "origin/feature", Remote: true, RemoteName: "origin"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if local != "feature" {
+			t.Errorf("checkout returned %q, want feature", local)
+		}
+		if current := strings.TrimSpace(repo.git("symbolic-ref", "--short", "HEAD")); current != "feature" {
+			t.Errorf("current branch = %q, want feature", current)
+		}
+		if upstream := strings.TrimSpace(repo.git("rev-parse", "--abbrev-ref", "@{u}")); upstream != "origin/feature" {
+			t.Errorf("upstream = %q, want origin/feature", upstream)
+		}
+	})
+
+	t.Run("remote with existing local branch", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.txt", "1\n")
+		head := repo.commit("first")
+		remoteDir := t.TempDir()
+		repo.git("init", "--bare", "-q", filepath.Join(remoteDir, "remote.git"))
+		repo.git("remote", "add", "origin", filepath.Join(remoteDir, "remote.git"))
+		repo.git("update-ref", "refs/remotes/origin/feature", head)
+
+		// 本地已有同名分支，直接切过去，不应重建分支或重置它指向的提交。
+		repo.git("checkout", "-q", "-b", "feature")
+		repo.write("local.txt", "local\n")
+		localHead := repo.commit("local feature")
+		repo.checkout("main")
+
+		local, err := GitCheckoutBranch(ctx, repo.dir, Branch{Name: "origin/feature", Remote: true, RemoteName: "origin"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if local != "feature" {
+			t.Errorf("checkout returned %q, want feature", local)
+		}
+		if current := strings.TrimSpace(repo.git("symbolic-ref", "--short", "HEAD")); current != "feature" {
+			t.Errorf("current branch = %q, want feature", current)
+		}
+		if got := strings.TrimSpace(repo.git("rev-parse", "feature")); got != localHead {
+			t.Errorf("feature = %s, want unchanged %s", got, localHead)
+		}
+	})
 }
 
 func TestGitFastForwardBranch(t *testing.T) {
@@ -522,6 +572,182 @@ func TestGitTags(t *testing.T) {
 	if len(tags) != 2 {
 		t.Errorf("after delete len(tags) = %d (%+v), want 2", len(tags), tags)
 	}
+
+	// annotated tag 也能删除。
+	if err := GitDeleteTag(ctx, repo.dir, Tag{Name: "annotated"}); err != nil {
+		t.Fatal(err)
+	}
+	tags, err = GitTags(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tags) != 1 || tags[0].Name != "latest" {
+		t.Errorf("after annotated delete tags = %+v, want [latest]", tags)
+	}
+
+	if err := GitDeleteTag(ctx, repo.dir, Tag{Name: "missing"}); err == nil {
+		t.Error("want error deleting a missing tag")
+	}
+}
+
+func TestGitStashes(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "base\n")
+	repo.commit("base")
+	base := strings.TrimSpace(repo.git("rev-parse", "HEAD"))
+
+	repo.write("a.txt", "one\n")
+	if name, err := GitStashPush(ctx, repo.dir, "first stash", false); err != nil {
+		t.Fatal(err)
+	} else if name != "stash@{0}" {
+		t.Errorf("GitStashPush first name = %q, want stash@{0}", name)
+	}
+	first := strings.TrimSpace(repo.git("rev-parse", "stash@{0}"))
+
+	repo.write("a.txt", "two\n")
+	if name, err := GitStashPush(ctx, repo.dir, "second stash", false); err != nil {
+		t.Fatal(err)
+	} else if name != "stash@{0}" {
+		t.Errorf("GitStashPush second name = %q, want stash@{0}", name)
+	}
+	second := strings.TrimSpace(repo.git("rev-parse", "stash@{0}"))
+
+	stashes, err := GitStashes(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stashes) != 2 {
+		t.Fatalf("len(stashes) = %d (%+v), want 2", len(stashes), stashes)
+	}
+	if stashes[0].Name != "stash@{0}" || stashes[0].Hash != second || !strings.Contains(stashes[0].Subject, "second stash") {
+		t.Errorf("stashes[0] = %+v, want stash@{0} %s containing %q", stashes[0], second, "second stash")
+	}
+	if len(stashes[0].Parents) == 0 || stashes[0].Parents[0] != base {
+		t.Errorf("stashes[0].Parents = %v, want first parent %s", stashes[0].Parents, base)
+	}
+	if stashes[0].Author != "Test" || stashes[0].Date.IsZero() {
+		t.Errorf("stashes[0] author/date = %q %v, want Test and non-zero time", stashes[0].Author, stashes[0].Date)
+	}
+	if stashes[1].Name != "stash@{1}" || stashes[1].Hash != first || !strings.Contains(stashes[1].Subject, "first stash") {
+		t.Errorf("stashes[1] = %+v, want stash@{1} %s containing %q", stashes[1], first, "first stash")
+	}
+
+	if err := GitDeleteStash(ctx, repo.dir, stashes[0]); err != nil {
+		t.Fatal(err)
+	}
+	stashes, err = GitStashes(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stashes) != 1 || stashes[0].Hash != first {
+		t.Errorf("after drop stashes = %+v, want [%s]", stashes, first)
+	}
+
+	// 删除非栈顶 stash。
+	repo.write("a.txt", "three\n")
+	repo.git("stash", "push", "-q", "-m", "third stash")
+	repo.write("a.txt", "four\n")
+	repo.git("stash", "push", "-q", "-m", "fourth stash")
+	stashes, err = GitStashes(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stashes) != 3 {
+		t.Fatalf("before non-top drop len(stashes) = %d (%+v), want 3", len(stashes), stashes)
+	}
+	if err := GitDeleteStash(ctx, repo.dir, stashes[1]); err != nil {
+		t.Fatal(err)
+	}
+	stashes, err = GitStashes(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stashes) != 2 || !strings.Contains(stashes[0].Subject, "fourth stash") || !strings.Contains(stashes[1].Subject, "first stash") {
+		t.Errorf("after non-top drop stashes = %+v, want [fourth stash, first stash]", stashes)
+	}
+
+	if err := GitDeleteStash(ctx, repo.dir, Stash{Name: "stash@{9}"}); err == nil {
+		t.Error("want error deleting a missing stash")
+	}
+}
+
+func TestGitStashPush(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "base\n")
+	repo.commit("base")
+
+	// 没有本地改动时不会生成 stash。
+	name, err := GitStashPush(ctx, repo.dir, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name != "" {
+		t.Errorf("GitStashPush with no changes = %q, want empty", name)
+	}
+
+	// 默认不保存 untracked 文件。
+	repo.write("new.txt", "untracked\n")
+	if name, err = GitStashPush(ctx, repo.dir, "", false); err != nil {
+		t.Fatal(err)
+	} else if name != "" {
+		t.Errorf("GitStashPush without untracked = %q, want empty", name)
+	}
+	if got := repo.read("new.txt"); got != "untracked\n" {
+		t.Errorf("new.txt = %q, want kept", got)
+	}
+
+	// includeUntracked 会把 untracked 文件一并保存。
+	if name, err = GitStashPush(ctx, repo.dir, "", true); err != nil {
+		t.Fatal(err)
+	} else if name != "stash@{0}" {
+		t.Errorf("GitStashPush with untracked = %q, want stash@{0}", name)
+	}
+	if _, err := os.Stat(filepath.Join(repo.dir, "new.txt")); !os.IsNotExist(err) {
+		t.Errorf("new.txt still exists after stashing untracked, err = %v", err)
+	}
+}
+
+func TestGitApplyStash(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "base\n")
+	repo.commit("base")
+
+	repo.write("a.txt", "stashed\n")
+	repo.git("stash", "push", "-q", "-m", "apply me")
+
+	stashes, err := GitStashes(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stashes) != 1 {
+		t.Fatalf("len(stashes) = %d (%+v), want 1", len(stashes), stashes)
+	}
+
+	name, err := GitApplyStash(ctx, repo.dir, stashes[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name != stashes[0].Name {
+		t.Errorf("GitApplyStash name = %q, want %q", name, stashes[0].Name)
+	}
+	if got := repo.read("a.txt"); got != "stashed\n" {
+		t.Errorf("a.txt = %q, want %q", got, "stashed\n")
+	}
+
+	// apply 只恢复工作区，stash 本身仍然保留。
+	stashes, err = GitStashes(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stashes) != 1 {
+		t.Errorf("after apply len(stashes) = %d (%+v), want 1", len(stashes), stashes)
+	}
 }
 
 func TestGitRefsSnapshot(t *testing.T) {
@@ -570,9 +796,16 @@ func TestGitRefsSnapshot(t *testing.T) {
 		t.Error("snapshot unchanged after creating tag")
 	}
 
+	repo.write("a.txt", "3\n")
+	repo.git("stash", "push", "-q", "-m", "snapshot stash")
+	afterStash := snapshot()
+	if afterStash == afterTag {
+		t.Error("snapshot unchanged after creating stash")
+	}
+
 	// 分支指向同一提交，只有 HEAD 的指向变化。
 	repo.checkout("feature")
-	if got := snapshot(); got == afterTag {
+	if got := snapshot(); got == afterStash {
 		t.Error("snapshot unchanged after switching branch")
 	}
 }
@@ -1384,6 +1617,10 @@ func TestGitEmptyRepo(t *testing.T) {
 	tags, err := GitTags(ctx, repo.dir)
 	if err != nil || len(tags) != 0 {
 		t.Errorf("GitTags = %+v, %v, want none", tags, err)
+	}
+	stashes, err := GitStashes(ctx, repo.dir)
+	if err != nil || len(stashes) != 0 {
+		t.Errorf("GitStashes = %+v, %v, want none", stashes, err)
 	}
 	changes, err := GitLocalChanges(ctx, repo.dir)
 	if err != nil || len(changes) != 0 {

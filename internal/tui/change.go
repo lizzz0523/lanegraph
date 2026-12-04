@@ -210,6 +210,18 @@ func folderChanges(node *tview.TreeNode) []core.FileChange {
 	return changes
 }
 
+// countLocalFiles 统计本地变更涉及的唯一文件数；includeUntracked 为 false 时忽略未跟踪文件。
+func countLocalFiles(changes []core.FileChange, includeUntracked bool) int {
+	seen := make(map[string]struct{}, len(changes))
+	for _, change := range changes {
+		if change.Scope == core.ScopeUntracked && !includeUntracked {
+			continue
+		}
+		seen[change.Path] = struct{}{}
+	}
+	return len(seen)
+}
+
 // renderDiff 统一处理着色器的输出；着色器都不可用时退回到原始 diff。
 func renderDiff(output string, err error) (string, error) {
 	switch {

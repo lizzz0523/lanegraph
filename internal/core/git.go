@@ -290,7 +290,100 @@ func GitDeleteTag(ctx context.Context, repo string, tag Tag) error {
 	return nil
 }
 
-// GitRefsSnapshot 返回分支、标签和 HEAD 的指纹，用于低成本判断 refs 是否被外部修改。
+// GitCheckout 检出 ref；标签、提交或远端分支会让 HEAD 进入 detached 状态。返回 ref 名。
+func GitCheckout(ctx context.Context, repo, ref string) (string, error) {
+	if _, err := gitOutput(ctx, repo, nil, "checkout", ref); err != nil {
+		return "", fmt.Errorf("git checkout error: %w", gitStderr(err))
+	}
+	return ref, nil
+}
+
+// Stash 是仓库中的一条 stash 记录，Subject 是它的说明信息。
+// 其余字段来自 stash 对应的提交，用于在提交列表中作为一个提交行展示。
+type Stash struct {
+	Name    string
+	Hash    string
+	Parents []string
+	Author  string
+	Date    time.Time
+	Subject string
+}
+
+func GitStashes(ctx context.Context, repo string) ([]Stash, error) {
+	// 按 git stash list 的顺序返回，最新的 stash 排在前面。
+	// 和 GitCommits 一样把提交的 parents、作者和时间一起取出，避免为展示 stash 再查一次 git。
+	output, err := gitOutput(ctx, repo, nil, "stash", "list", "--format=%gd%x00%H%x00%P%x00%an%x00%cI%x00%gs")
+	if err != nil {
+		return nil, fmt.Errorf("git stash list error: %w", gitStderr(err))
+	}
+
+	var stashes []Stash
+	for line := range strings.Lines(output) {
+		line = strings.TrimRight(line, "\r\n")
+		if line == "" {
+			continue
+		}
+		parts := strings.Split(line, "\x00")
+		if len(parts) != 6 {
+			continue
+		}
+		date := time.Unix(0, 0)
+		if parsed, err := time.Parse(time.RFC3339, parts[4]); err == nil {
+			date = parsed
+		}
+		stashes = append(stashes, Stash{
+			Name:    parts[0],
+			Hash:    parts[1],
+			Parents: strings.Fields(parts[2]),
+			Author:  parts[3],
+			Date:    date,
+			Subject: parts[5],
+		})
+	}
+	return stashes, nil
+}
+
+// GitStashPush 把工作区改动保存为 stash 并返回 stash 名；没有可保存的改动时返回空串。
+// subject 留空时由 git 生成默认说明；includeUntracked 为 true 时连同未跟踪文件一起保存。
+func GitStashPush(ctx context.Context, repo, subject string, includeUntracked bool) (string, error) {
+	// push 前后的 refs/stash 一样，说明没有产生新的 stash 条目。
+	before, _ := gitOutputTrimmed(ctx, repo, "rev-parse", "--verify", "refs/stash")
+
+	args := []string{"stash", "push"}
+	if subject != "" {
+		args = append(args, "-m", subject)
+	}
+	if includeUntracked {
+		args = append(args, "--include-untracked")
+	}
+	if _, err := gitOutput(ctx, repo, nil, args...); err != nil {
+		return "", fmt.Errorf("git stash push error: %w", gitStderr(err))
+	}
+
+	after, _ := gitOutputTrimmed(ctx, repo, "rev-parse", "--verify", "refs/stash")
+	if after == "" || after == before {
+		return "", nil
+	}
+	return "stash@{0}", nil
+}
+
+// GitDeleteStash 删除 stash。
+func GitDeleteStash(ctx context.Context, repo string, stash Stash) error {
+	if _, err := gitOutput(ctx, repo, nil, "stash", "drop", stash.Name); err != nil {
+		return fmt.Errorf("git stash drop error: %w", gitStderr(err))
+	}
+	return nil
+}
+
+// GitApplyStash 应用 stash 到工作区；stash 本身保留，需要删除时另外执行 drop。
+func GitApplyStash(ctx context.Context, repo string, stash Stash) (string, error) {
+	if _, err := gitOutput(ctx, repo, nil, "stash", "apply", stash.Name); err != nil {
+		return "", fmt.Errorf("git stash apply error: %w", gitStderr(err))
+	}
+	return stash.Name, nil
+}
+
+// GitRefsSnapshot 返回分支、标签、stash 和 HEAD 的指纹，用于低成本判断 refs 是否被外部修改。
 // HEAD 取文件原文，"ref: refs/heads/foo" 和裸 hash 能区分 attached 与 detached；
 // reftable 后端的 HEAD 只是固定占位内容，读不到有效内容时退回 git 命令。
 func GitRefsSnapshot(ctx context.Context, repo string) (string, error) {
@@ -300,30 +393,29 @@ func GitRefsSnapshot(ctx context.Context, repo string) (string, error) {
 		return "", fmt.Errorf("git for-each-ref error: %w", err)
 	}
 
+	// stash 列表来自 refs/stash 的 reflog，for-each-ref 只能看到栈顶，
+	// 这里读取全部 hash，删除中间某条 stash 时指纹也会变化。
+	stashRefs, err := gitOutput(ctx, repo, nil, "stash", "list", "--format=%H")
+	if err != nil {
+		return "", fmt.Errorf("git stash list error: %w", gitStderr(err))
+	}
+
 	if path, ok := gitPath(ctx, repo, "HEAD"); ok {
 		if content, err := os.ReadFile(path); err == nil {
 			head := strings.TrimSpace(string(content))
 			if head != "" && head != "ref: refs/heads/.invalid" {
-				return refs + head, nil
+				return refs + stashRefs + head, nil
 			}
 		}
 	}
 	if ref, err := gitOutputTrimmed(ctx, repo, "symbolic-ref", "-q", "HEAD"); err == nil && ref != "" {
-		return refs + ref, nil
+		return refs + stashRefs + ref, nil
 	}
 	hash, err := gitOutputTrimmed(ctx, repo, "rev-parse", "HEAD")
 	if err != nil {
 		return "", fmt.Errorf("git rev-parse error: %w", err)
 	}
-	return refs + hash, nil
-}
-
-// GitCheckout 检出 ref；标签、提交或远端分支会让 HEAD 进入 detached 状态。返回 ref 名。
-func GitCheckout(ctx context.Context, repo, ref string) (string, error) {
-	if _, err := gitOutput(ctx, repo, nil, "checkout", ref); err != nil {
-		return "", fmt.Errorf("git checkout error: %w", gitStderr(err))
-	}
-	return ref, nil
+	return refs + stashRefs + hash, nil
 }
 
 type Commit struct {
@@ -338,10 +430,21 @@ type Commit struct {
 
 // CommitRef 是 commit 装饰里的一条引用，只保留显示需要的信息。
 type CommitRef struct {
-	Label  string // 显示文本：分支名、远端分支名或 "tag: v1"
+	Label  string // 显示文本：分支名、远端分支名、"tag: v1" 或 stash 名
 	Local  string // 本地分支名；非本地分支为空
 	Remote string // 远端分支去掉 remote 前缀后的分支名；非远端分支为空
 	Head   bool   // 是 HEAD 指向的本地分支
+	Stash  bool   // 是 stash 引用，Label 为 stash 名
+}
+
+// IsStash 返回 commit 是否是提交列表中的 stash 行。
+func (c Commit) IsStash() bool {
+	for _, ref := range c.Refs {
+		if ref.Stash {
+			return true
+		}
+	}
+	return false
 }
 
 // shortHash 返回 7 位短 hash。

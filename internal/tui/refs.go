@@ -160,6 +160,11 @@ func tagLabel(tag core.Tag) string {
 	return tview.Escape(refLabel(tag.Name))
 }
 
+// stashLabel 返回 stash 在列表中的显示文本，只显示说明信息。
+func stashLabel(stash core.Stash) string {
+	return tview.Escape(stash.Subject)
+}
+
 // refLabel 返回引用在树中显示的最后一段名字。
 func refLabel(name string) string {
 	if i := strings.LastIndex(name, "/"); i >= 0 {
@@ -221,12 +226,12 @@ func buildPrefixTree(refs []refLeaf, selectedStyle tcell.Style) *tview.TreeNode 
 	return rootNode
 }
 
-// buildRefTree 根据分支和标签列表构建引用树。
+// buildRefTree 根据分支、标签和 stash 列表构建引用树。
 // selection 记录各分支参与提交过滤的方式，用来画名字前的圆点；
 // spinRef 是当前播放同步动画的分支，spinFrame 是动画帧；
 // 过滤激活时临时展开所有目录，让匹配的引用可见；
-// folderExpanded 记录用户手动切换过的目录，remote 和 tags 目录默认折叠。
-func buildRefTree(branches []core.Branch, tags []core.Tag, selection map[string]core.RefSelectMode, filter, headRef, spinRef, spinFrame string, folderExpanded map[string]bool, headerStyle, headerSelectedStyle, selectedStyle tcell.Style) *tview.TreeNode {
+// folderExpanded 记录用户手动切换过的目录，remote、tags 和 stashes 目录默认折叠。
+func buildRefTree(branches []core.Branch, tags []core.Tag, stashes []core.Stash, selection map[string]core.RefSelectMode, filter, headRef, spinRef, spinFrame string, folderExpanded map[string]bool, headerStyle, headerSelectedStyle, selectedStyle tcell.Style) *tview.TreeNode {
 	rootNode := tview.NewTreeNode("")
 
 	// 隐藏 root，用 Local / Remote / Refs 作为分组标题。
@@ -326,6 +331,28 @@ func buildRefTree(branches []core.Branch, tags []core.Tag, selection map[string]
 		refsNode.AddChild(tagNode)
 	}
 
+	// stash 放在 tags 下方的 stashes 目录中，同样默认折叠；
+	// 按 git stash list 的顺序展示，不参与前缀目录的字母排序。
+	stashesFolder := folder{key: "refs/stashes", name: "stashes"}
+	stashNode := tview.NewTreeNode(folderLabel(stashesFolder, filter != "")).
+		SetReference(stashesFolder).
+		SetExpanded(filter != "").
+		SetSelectedTextStyle(selectedStyle)
+
+	for _, stash := range stashes {
+		if filter != "" && !strings.Contains(strings.ToLower(stash.Subject), filter) {
+			continue
+		}
+
+		stashNode.AddChild(tview.NewTreeNode(stashLabel(stash)).
+			SetReference(stash).
+			SetSelectedTextStyle(selectedStyle))
+	}
+
+	if len(stashNode.GetChildren()) != 0 {
+		refsNode.AddChild(stashNode)
+	}
+
 	for _, node := range []*tview.TreeNode{localNode, remoteNode, refsNode} {
 		if len(node.GetChildren()) != 0 {
 			rootNode.AddChild(node)
@@ -349,13 +376,15 @@ func buildRefTree(branches []core.Branch, tags []core.Tag, selection map[string]
 	return rootNode
 }
 
-// refName 返回节点对应引用的名字（本地/远端分支名或标签名）；
+// refName 返回节点对应引用的名字（本地/远端分支名、标签名或 stash 名）；
 // 分组标题和目录返回空。
 func refName(node *tview.TreeNode) string {
 	switch ref := node.GetReference().(type) {
 	case core.Branch:
 		return ref.Name
 	case core.Tag:
+		return ref.Name
+	case core.Stash:
 		return ref.Name
 	}
 	return ""
@@ -367,6 +396,8 @@ func refHash(node *tview.TreeNode) string {
 	case core.Branch:
 		return ref.Hash
 	case core.Tag:
+		return ref.Hash
+	case core.Stash:
 		return ref.Hash
 	}
 	return ""

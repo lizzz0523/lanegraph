@@ -17,6 +17,7 @@ var keymap = struct {
 	globalFetch        rune
 	globalCreateBranch rune
 	globalCreateTag    rune
+	globalStash        rune
 	globalContinue     rune
 	globalAbort        rune
 	globalToggleAmend  rune
@@ -40,7 +41,7 @@ var keymap = struct {
 	changeStage   rune
 	changeDiscard rune
 
-	refCheckout    rune
+	refPrimary     rune
 	refDelete      rune
 	refFastForward rune
 	refInclude     rune
@@ -72,6 +73,7 @@ var keymap = struct {
 	globalFetch:        'f',
 	globalCreateBranch: 'B',
 	globalCreateTag:    'T',
+	globalStash:        'S',
 	globalContinue:     'C',
 	globalAbort:        'A',
 	globalToggleAmend:  'a',
@@ -95,7 +97,7 @@ var keymap = struct {
 	changeStage:   ' ',
 	changeDiscard: 'd',
 
-	refCheckout:    ' ',
+	refPrimary:     ' ',
 	refDelete:      'd',
 	refFastForward: 'F',
 	refInclude:     'y',
@@ -147,13 +149,14 @@ var keyBindings = []struct {
 		{keyLabel(keymap.globalFetch), "Fetch remote branches and tags"},
 		{keyLabel(keymap.globalCreateBranch), "Create and checkout branch from HEAD"},
 		{keyLabel(keymap.globalCreateTag), "Create tag from HEAD"},
+		{keyLabel(keymap.globalStash), "Stash local changes on Local Changes tab"},
 		{keyLabel(keymap.globalContinue), "Continue unfinished rebase, merge, squash, revert or cherry-pick"},
 		{keyLabel(keymap.globalAbort), "Abort unfinished rebase, merge, squash, revert or cherry-pick"},
 		{keyLabel(keymap.globalToggleAmend), "Toggle amend on Local Changes tab"},
 	}},
 	{"Branches & Tags", []keyBinding{
-		{keyLabel(keymap.refCheckout), "Checkout branch or tag"},
-		{keyLabel(keymap.refDelete), "Delete branch or tag"},
+		{keyLabel(keymap.refPrimary), "Checkout branch or tag, apply stash"},
+		{keyLabel(keymap.refDelete), "Delete branch, tag or stash"},
 		{keyLabel(keymap.refFastForward), "Fast-forward local branch from its upstream"},
 		{keyLabel(keymap.refInclude), "Show only commits of branch"},
 		{keyLabel(keymap.refExclude), "Hide commits of branch"},

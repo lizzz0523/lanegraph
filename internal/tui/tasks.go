@@ -69,15 +69,37 @@ type createRequest struct {
 type deleteRequest struct {
 	branch core.Branch
 	tag    core.Tag
+	stash  core.Stash
 	force  bool
 }
 
 // name 返回 task key 和状态栏文案使用的名字。
 func (r deleteRequest) name() string {
-	if r.tag.Name != "" {
+	switch {
+	case r.tag.Name != "":
 		return r.tag.Name
+	case r.stash.Name != "":
+		return r.stash.Name
+	default:
+		return r.branch.Name
 	}
-	return r.branch.Name
+}
+
+// stashRequest 是一次创建 stash 操作；subject 留空时使用 git 默认说明。
+type stashRequest struct {
+	subject          string
+	includeUntracked bool
+	files            int // 状态栏提示用：本次 stash 的文件数
+}
+
+// applyRequest 是一次应用 stash 操作；stash 应用后仍保留。
+type applyRequest struct {
+	stash core.Stash
+}
+
+// name 返回 task key 和状态栏文案使用的名字。
+func (r applyRequest) name() string {
+	return r.stash.Name
 }
 
 // syncOp 是远程同步操作类型。
@@ -169,6 +191,8 @@ type tasks struct {
 	checkout *async.Task[string, checkoutRequest]
 	create   *async.Task[string, createRequest]
 	delete   *async.Task[string, deleteRequest]
+	stash    *async.Task[string, stashRequest]
+	apply    *async.Task[string, applyRequest]
 	sync     *async.Task[string, syncOpRequest]
 	commit   *async.Task[string, commitOpRequest]
 	change   *async.Task[string, changeOpRequest]
@@ -187,6 +211,8 @@ func (ts *tasks) all() []async.TaskHandle {
 		ts.checkout,
 		ts.create,
 		ts.delete,
+		ts.stash,
+		ts.apply,
 		ts.sync,
 		ts.commit,
 		ts.change,

@@ -707,11 +707,12 @@ func (v *refTree) offscreen(node *tview.TreeNode) bool {
 type modalForm struct {
 	*tview.Form
 
-	width   int
-	text    *formText
-	input   *tview.InputField
-	buttons []string
-	done    func(buttonIndex int, buttonLabel string)
+	width    int
+	text     *formText
+	input    *tview.InputField
+	checkbox *tview.Checkbox
+	buttons  []string
+	done     func(buttonIndex int, buttonLabel string)
 }
 
 func newModalForm(width int) *modalForm {
@@ -786,6 +787,35 @@ func (f *modalForm) SetLabel(label string) *modalForm {
 	return f
 }
 
+// GetInputText 返回输入框当前内容。
+func (f *modalForm) GetInputText() string {
+	if f.input == nil {
+		return ""
+	}
+	return f.input.GetText()
+}
+
+// SetCheck 在按钮上方添加一个整行居中的可勾选项；style 与提交栏的 Amend 共用。
+func (f *modalForm) SetCheck(label string, checked bool, style tcell.Style) *modalForm {
+	row := newFormCheck(label, checked, style)
+	f.checkbox = row.check
+	f.AddFormItem(row)
+	return f
+}
+
+// IsChecked 返回勾选项当前状态；没有勾选项时返回 false。
+func (f *modalForm) IsChecked() bool {
+	return f.checkbox != nil && f.checkbox.IsChecked()
+}
+
+// SetCheckChangedFunc 设置勾选项变化时的回调。
+func (f *modalForm) SetCheckChangedFunc(handler func(checked bool)) *modalForm {
+	if f.checkbox != nil {
+		f.checkbox.SetChangedFunc(handler)
+	}
+	return f
+}
+
 func (f *modalForm) SetButtons(labels []string) *modalForm {
 	f.ClearButtons()
 	f.buttons = labels
@@ -813,14 +843,6 @@ func (f *modalForm) SetDoneFunc(handler func(buttonIndex int, buttonLabel string
 	return f
 }
 
-// GetInputText 返回输入框当前内容。
-func (f *modalForm) GetInputText() string {
-	if f.input == nil {
-		return ""
-	}
-	return f.input.GetText()
-}
-
 // accept 触发最后一个按钮，作为输入框回车时的默认操作。
 func (f *modalForm) accept() {
 	if len(f.buttons) > 0 {
@@ -846,6 +868,10 @@ func (f *modalForm) height() int {
 		height++
 		items++
 	}
+	if f.checkbox != nil {
+		height++
+		items++
+	}
 	height += items
 	if len(f.buttons) > 0 {
 		height++
@@ -860,6 +886,69 @@ type formText struct {
 
 func (m *formText) SetFormAttributes(_ int, labelColor, bgColor, fieldTextColor, fieldBgColor tcell.Color) tview.FormItem {
 	return m.TextView.SetFormAttributes(0, labelColor, bgColor, fieldTextColor, fieldBgColor)
+}
+
+// formCheck 是表单里的勾选项：勾选框在左、文字在右，整行居中。
+// tview.Checkbox 会先画 label 再画框，因此 label 留空，文字单独放在右侧，
+// 和提交栏里的 Amend 保持一致。
+type formCheck struct {
+	*tview.Flex
+
+	check *tview.Checkbox
+	label *tview.TextView
+}
+
+func newFormCheck(label string, checked bool, style tcell.Style) *formCheck {
+	check := tview.NewCheckbox().
+		SetChecked(checked).
+		SetUncheckedStyle(style).
+		SetCheckedStyle(style).
+		SetActivatedStyle(style)
+	text := tview.NewTextView().SetText(label)
+	// 点击文字也能切换，和提交栏的 Amend 一致。
+	text.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
+		if !text.InRect(event.Position()) {
+			return action, event
+		}
+		if action == tview.MouseLeftDown {
+			check.SetChecked(!check.IsChecked())
+			return tview.MouseMove, event
+		}
+		return action, event
+	})
+	return &formCheck{
+		Flex: tview.NewFlex().
+			AddItem(nil, 0, 1, false).
+			AddItem(check, 1, 0, true).
+			AddItem(nil, 1, 0, false).
+			AddItem(text, tview.TaggedStringWidth(label), 0, false).
+			AddItem(nil, 0, 1, false),
+		check: check,
+		label: text,
+	}
+}
+
+func (c *formCheck) GetLabel() string { return "" }
+
+func (c *formCheck) GetFieldWidth() int { return 0 }
+
+func (c *formCheck) GetFieldHeight() int { return 1 }
+
+// SetFormAttributes 只把表单背景色应用到勾选框和文字；勾选框的可见样式由构造时的 style 决定。
+func (c *formCheck) SetFormAttributes(_ int, labelColor, bgColor, fieldTextColor, fieldBgColor tcell.Color) tview.FormItem {
+	c.check.SetBackgroundColor(bgColor)
+	c.label.SetFormAttributes(0, labelColor, bgColor, fieldTextColor, fieldBgColor)
+	return c
+}
+
+func (c *formCheck) SetFinishedFunc(handler func(key tcell.Key)) tview.FormItem {
+	c.check.SetFinishedFunc(handler)
+	return c
+}
+
+func (c *formCheck) SetDisabled(disabled bool) tview.FormItem {
+	c.check.SetDisabled(disabled)
+	return c
 }
 
 // rebaseForm 是 interactive rebase 弹窗，布局为说明、动作列表、提示和按钮三段。
