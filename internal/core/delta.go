@@ -110,7 +110,6 @@ func rewriteDeltaOutput(output string, width int) string {
 func rewriteDeltaHunkHeader(match []string) string {
 	var b strings.Builder
 	b.WriteString(diffHeaderFg)
-	b.WriteString("@@ ")
 	b.WriteString(diffDeletedFg)
 	b.WriteString(match[1])
 	b.WriteString(diffHeaderFg)
@@ -118,6 +117,6 @@ func rewriteDeltaHunkHeader(match []string) string {
 	b.WriteString(diffInsertedFg)
 	b.WriteString(match[2])
 	b.WriteString(diffHeaderFg)
-	b.WriteString(match[3])
+	b.WriteString(strings.TrimPrefix(match[3], " @@"))
 	return b.String()
 }
