@@ -153,8 +153,8 @@ func (s *State) CheckoutBranch(ctx context.Context, branch Branch) (string, erro
 	return GitCheckoutBranch(ctx, s.Repo, branch)
 }
 
-// Checkout 检出标签，HEAD 进入 detached 状态。
-func (s *State) Checkout(ctx context.Context, tag Tag) (string, error) {
+// CheckoutTag 检出标签，HEAD 进入 detached 状态。
+func (s *State) CheckoutTag(ctx context.Context, tag Tag) (string, error) {
 	return GitCheckout(ctx, s.Repo, tag.Name)
 }
 
@@ -177,8 +177,8 @@ func (s *State) CreateTag(ctx context.Context, name string, commit *Commit) (str
 }
 
 // DeleteBranch 删除本地分支；force 为 true 时删除未合并的分支。
-func (s *State) DeleteBranch(ctx context.Context, name string, force bool) error {
-	return GitDeleteBranch(ctx, s.Repo, name, force)
+func (s *State) DeleteBranch(ctx context.Context, branch Branch, force bool) error {
+	return GitDeleteBranch(ctx, s.Repo, branch, force)
 }
 
 // DeleteRemoteBranch 在远端删除分支。
@@ -187,8 +187,8 @@ func (s *State) DeleteRemoteBranch(ctx context.Context, branch Branch) error {
 }
 
 // DeleteTag 删除标签。
-func (s *State) DeleteTag(ctx context.Context, name string) error {
-	return GitDeleteTag(ctx, s.Repo, name)
+func (s *State) DeleteTag(ctx context.Context, tag Tag) error {
+	return GitDeleteTag(ctx, s.Repo, tag)
 }
 
 // History 返回仓库的提交历史。
@@ -213,8 +213,8 @@ func (s *State) Push(ctx context.Context, force, track bool) (string, error) {
 }
 
 // FastForwardBranch 把本地分支快进到它的 upstream。
-func (s *State) FastForwardBranch(ctx context.Context, name string) error {
-	return GitFastForwardBranch(ctx, s.Repo, name)
+func (s *State) FastForwardBranch(ctx context.Context, branch Branch) error {
+	return GitFastForwardBranch(ctx, s.Repo, branch)
 }
 
 // Fetch 拉取远端引用。

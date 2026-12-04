@@ -377,13 +377,13 @@ func TestGitCreateDeleteBranch(t *testing.T) {
 	}
 
 	repo.checkout("main")
-	if err := GitDeleteBranch(ctx, repo.dir, "feature", false); err != nil {
+	if err := GitDeleteBranch(ctx, repo.dir, Branch{Name: "feature"}, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := findBranch(mustBranches(t, ctx, repo.dir), "feature"); ok {
 		t.Error("feature still exists after delete")
 	}
-	if err := GitDeleteBranch(ctx, repo.dir, "feature", false); err == nil {
+	if err := GitDeleteBranch(ctx, repo.dir, Branch{Name: "feature"}, false); err == nil {
 		t.Error("want error deleting a missing branch")
 	}
 }
@@ -436,7 +436,7 @@ func TestGitFastForwardBranch(t *testing.T) {
 	repo.git("push", "-q", "origin", "main")
 
 	// 非当前分支只移动引用，不切换 HEAD。
-	if err := GitFastForwardBranch(ctx, repo.dir, "feature"); err != nil {
+	if err := GitFastForwardBranch(ctx, repo.dir, Branch{Name: "feature"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.TrimSpace(repo.git("rev-parse", "feature")); got != second {
@@ -451,7 +451,7 @@ func TestGitFastForwardBranch(t *testing.T) {
 	third := repo.commit("third")
 	repo.git("push", "-q", "origin", "main")
 	repo.checkout("feature")
-	if err := GitFastForwardBranch(ctx, repo.dir, "feature"); err != nil {
+	if err := GitFastForwardBranch(ctx, repo.dir, Branch{Name: "feature"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := repo.head(); got != third {
@@ -462,7 +462,7 @@ func TestGitFastForwardBranch(t *testing.T) {
 	}
 
 	repo.git("branch", "local-only")
-	if err := GitFastForwardBranch(ctx, repo.dir, "local-only"); err == nil || !strings.Contains(err.Error(), "no upstream") {
+	if err := GitFastForwardBranch(ctx, repo.dir, Branch{Name: "local-only"}); err == nil || !strings.Contains(err.Error(), "no upstream") {
 		t.Errorf("no upstream error = %v", err)
 	}
 
@@ -473,7 +473,7 @@ func TestGitFastForwardBranch(t *testing.T) {
 	repo.write("a.txt", "4\n")
 	repo.commit("fourth")
 	repo.git("push", "-q", "origin", "main")
-	if err := GitFastForwardBranch(ctx, repo.dir, "feature"); err == nil {
+	if err := GitFastForwardBranch(ctx, repo.dir, Branch{Name: "feature"}); err == nil {
 		t.Error("want non-fast-forward error")
 	}
 	if got := strings.TrimSpace(repo.git("rev-parse", "feature")); got != featureHead {
@@ -512,7 +512,7 @@ func TestGitTags(t *testing.T) {
 		}
 	}
 
-	if err := GitDeleteTag(ctx, repo.dir, "light"); err != nil {
+	if err := GitDeleteTag(ctx, repo.dir, Tag{Name: "light"}); err != nil {
 		t.Fatal(err)
 	}
 	tags, err = GitTags(ctx, repo.dir)

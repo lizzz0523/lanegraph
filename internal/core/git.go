@@ -193,12 +193,12 @@ func GitCreateBranch(ctx context.Context, repo, name, startPoint string) (string
 }
 
 // GitDeleteBranch 删除本地分支；force 为 true 时用 -D 删除未合并的分支。
-func GitDeleteBranch(ctx context.Context, repo, name string, force bool) error {
+func GitDeleteBranch(ctx context.Context, repo string, branch Branch, force bool) error {
 	flag := "-d"
 	if force {
 		flag = "-D"
 	}
-	if _, err := gitOutput(ctx, repo, nil, "branch", flag, name); err != nil {
+	if _, err := gitOutput(ctx, repo, nil, "branch", flag, branch.Name); err != nil {
 		return fmt.Errorf("git branch delete error: %w", gitStderr(err))
 	}
 	return nil
@@ -283,8 +283,8 @@ func GitCreateTag(ctx context.Context, repo, name, startPoint string) (string, e
 }
 
 // GitDeleteTag 删除标签。
-func GitDeleteTag(ctx context.Context, repo, name string) error {
-	if _, err := gitOutput(ctx, repo, nil, "tag", "-d", name); err != nil {
+func GitDeleteTag(ctx context.Context, repo string, tag Tag) error {
+	if _, err := gitOutput(ctx, repo, nil, "tag", "-d", tag.Name); err != nil {
 		return fmt.Errorf("git tag delete error: %w", gitStderr(err))
 	}
 	return nil
@@ -474,17 +474,17 @@ func GitPull(ctx context.Context, repo string) (string, error) {
 
 // GitFastForwardBranch 把本地分支快进到它的 upstream。
 // 当前分支会同时更新工作区；其他分支只移动引用，不切换。
-func GitFastForwardBranch(ctx context.Context, repo, name string) error {
+func GitFastForwardBranch(ctx context.Context, repo string, branch Branch) error {
 	// 一次取出 upstream 的本地跟踪引用和远端侧信息，分支名带 / 时也能正确对应。
 	line, err := gitOutputTrimmed(ctx, repo, "for-each-ref",
 		"--format=%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)",
-		"refs/heads/"+name)
+		"refs/heads/"+branch.Name)
 	if err != nil {
 		return fmt.Errorf("git for-each-ref error: %w", err)
 	}
 	parts := strings.Split(line, "\x00")
 	if len(parts) != 3 || parts[0] == "" || parts[2] == "" {
-		return fmt.Errorf("branch %s has no upstream", name)
+		return fmt.Errorf("branch %s has no upstream", branch.Name)
 	}
 	upstream, remote, remoteRef := parts[0], parts[1], parts[2]
 
@@ -497,7 +497,7 @@ func GitFastForwardBranch(ctx context.Context, repo, name string) error {
 	}
 
 	current, _ := gitOutputTrimmed(ctx, repo, "symbolic-ref", "--short", "-q", "HEAD")
-	if current == name {
+	if current == branch.Name {
 		if _, err := gitOutput(ctx, repo, nil, "merge", "--ff-only", upstream); err != nil {
 			return fmt.Errorf("git merge error: %w", gitStderr(err))
 		}
@@ -505,7 +505,7 @@ func GitFastForwardBranch(ctx context.Context, repo, name string) error {
 	}
 
 	// 非当前分支不能直接 merge，用本地 fetch 更新引用，git 同样会拒绝非快进。
-	if _, err := gitOutput(ctx, repo, nil, "fetch", ".", upstream+":refs/heads/"+name); err != nil {
+	if _, err := gitOutput(ctx, repo, nil, "fetch", ".", upstream+":refs/heads/"+branch.Name); err != nil {
 		return fmt.Errorf("git fetch error: %w", gitStderr(err))
 	}
 	return nil

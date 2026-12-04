@@ -1185,7 +1185,7 @@ func (t *TUI) setupTasks() {
 		Key: func(req checkoutRequest) string { return req.name() },
 		Run: func(ctx context.Context, req checkoutRequest) (string, error) {
 			if req.tag.Name != "" {
-				return t.Checkout(ctx, req.tag)
+				return t.CheckoutTag(ctx, req.tag)
 			}
 			return t.CheckoutBranch(ctx, req.branch)
 		},
@@ -1224,11 +1224,11 @@ func (t *TUI) setupTasks() {
 		Run: func(ctx context.Context, req deleteRequest) (string, error) {
 			switch {
 			case req.tag.Name != "":
-				return req.name(), t.DeleteTag(ctx, req.tag.Name)
+				return req.name(), t.DeleteTag(ctx, req.tag)
 			case req.branch.Remote:
 				return req.name(), t.DeleteRemoteBranch(ctx, req.branch)
 			default:
-				return req.name(), t.DeleteBranch(ctx, req.branch.Name, req.force)
+				return req.name(), t.DeleteBranch(ctx, req.branch, req.force)
 			}
 		},
 		Post:      post,
@@ -1245,7 +1245,7 @@ func (t *TUI) setupTasks() {
 		Run: func(ctx context.Context, req syncOpRequest) (string, error) {
 			switch req.op {
 			case opFastForward:
-				return req.branch.Name, t.FastForwardBranch(ctx, req.branch.Name)
+				return req.branch.Name, t.FastForwardBranch(ctx, req.branch)
 			case opPull:
 				return t.Pull(ctx)
 			case opPush:
