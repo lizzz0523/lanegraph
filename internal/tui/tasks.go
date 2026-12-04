@@ -51,6 +51,16 @@ func (r checkoutRequest) name() string {
 	return r.branch.Name
 }
 
+// applyRequest 是一次应用 stash 操作；stash 应用后仍保留。
+type applyRequest struct {
+	stash core.Stash
+}
+
+// name 返回 task key 和状态栏文案使用的名字。
+func (r applyRequest) name() string {
+	return r.stash.Name
+}
+
 // createOp 是新建引用操作类型。
 type createOp uint8
 
@@ -172,6 +182,7 @@ type tasks struct {
 	// 操作任务不缓存，每次 Execute 都会真正执行；它们都标记为 Exclusive，
 	// 由 busy 统一判断，避免多个 git 写命令并发。
 	checkout *async.Task[string, checkoutRequest]
+	apply    *async.Task[string, applyRequest]
 	create   *async.Task[string, createRequest]
 	delete   *async.Task[string, deleteRequest]
 	sync     *async.Task[string, syncOpRequest]
@@ -190,6 +201,7 @@ func (ts *tasks) all() []async.TaskHandle {
 		ts.fileHistory,
 		ts.fileHistoryDiff,
 		ts.checkout,
+		ts.apply,
 		ts.create,
 		ts.delete,
 		ts.sync,

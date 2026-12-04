@@ -290,12 +290,12 @@ func GitDeleteTag(ctx context.Context, repo string, tag Tag) error {
 	return nil
 }
 
-// GitDeleteStash 删除 stash。
-func GitDeleteStash(ctx context.Context, repo string, stash Stash) error {
-	if _, err := gitOutput(ctx, repo, nil, "stash", "drop", stash.Name); err != nil {
-		return fmt.Errorf("git stash drop error: %w", gitStderr(err))
+// GitCheckout 检出 ref；标签、提交或远端分支会让 HEAD 进入 detached 状态。返回 ref 名。
+func GitCheckout(ctx context.Context, repo, ref string) (string, error) {
+	if _, err := gitOutput(ctx, repo, nil, "checkout", ref); err != nil {
+		return "", fmt.Errorf("git checkout error: %w", gitStderr(err))
 	}
-	return nil
+	return ref, nil
 }
 
 // Stash 是仓库中的一条 stash 记录，Subject 是它的说明信息。
@@ -343,6 +343,22 @@ func GitStashes(ctx context.Context, repo string) ([]Stash, error) {
 	return stashes, nil
 }
 
+// GitDeleteStash 删除 stash。
+func GitDeleteStash(ctx context.Context, repo string, stash Stash) error {
+	if _, err := gitOutput(ctx, repo, nil, "stash", "drop", stash.Name); err != nil {
+		return fmt.Errorf("git stash drop error: %w", gitStderr(err))
+	}
+	return nil
+}
+
+// GitApplyStash 应用 stash 到工作区；stash 本身保留，需要删除时另外执行 drop。
+func GitApplyStash(ctx context.Context, repo string, stash Stash) (string, error) {
+	if _, err := gitOutput(ctx, repo, nil, "stash", "apply", stash.Name); err != nil {
+		return "", fmt.Errorf("git stash apply error: %w", gitStderr(err))
+	}
+	return stash.Name, nil
+}
+
 // GitRefsSnapshot 返回分支、标签、stash 和 HEAD 的指纹，用于低成本判断 refs 是否被外部修改。
 // HEAD 取文件原文，"ref: refs/heads/foo" 和裸 hash 能区分 attached 与 detached；
 // reftable 后端的 HEAD 只是固定占位内容，读不到有效内容时退回 git 命令。
@@ -376,14 +392,6 @@ func GitRefsSnapshot(ctx context.Context, repo string) (string, error) {
 		return "", fmt.Errorf("git rev-parse error: %w", err)
 	}
 	return refs + stashRefs + hash, nil
-}
-
-// GitCheckout 检出 ref；标签、提交或远端分支会让 HEAD 进入 detached 状态。返回 ref 名。
-func GitCheckout(ctx context.Context, repo, ref string) (string, error) {
-	if _, err := gitOutput(ctx, repo, nil, "checkout", ref); err != nil {
-		return "", fmt.Errorf("git checkout error: %w", gitStderr(err))
-	}
-	return ref, nil
 }
 
 type Commit struct {

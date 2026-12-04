@@ -40,7 +40,7 @@ var keymap = struct {
 	changeStage   rune
 	changeDiscard rune
 
-	refCheckout    rune
+	refPrimary     rune
 	refDelete      rune
 	refFastForward rune
 	refInclude     rune
@@ -95,7 +95,7 @@ var keymap = struct {
 	changeStage:   ' ',
 	changeDiscard: 'd',
 
-	refCheckout:    ' ',
+	refPrimary:     ' ',
 	refDelete:      'd',
 	refFastForward: 'F',
 	refInclude:     'y',
@@ -152,7 +152,7 @@ var keyBindings = []struct {
 		{keyLabel(keymap.globalToggleAmend), "Toggle amend on Local Changes tab"},
 	}},
 	{"Branches & Tags", []keyBinding{
-		{keyLabel(keymap.refCheckout), "Checkout branch or tag"},
+		{keyLabel(keymap.refPrimary), "Checkout branch or tag, apply stash"},
 		{keyLabel(keymap.refDelete), "Delete branch, tag or stash"},
 		{keyLabel(keymap.refFastForward), "Fast-forward local branch from its upstream"},
 		{keyLabel(keymap.refInclude), "Show only commits of branch"},

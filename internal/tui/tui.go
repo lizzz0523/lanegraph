@@ -841,7 +841,7 @@ func (t *TUI) setupUI() tview.Primitive {
 		SetFocusFunc(func() { t.setFocusBorder(refList.Box, true) }).
 		SetBlurFunc(func() { t.setFocusBorder(refList.Box, false) })
 
-	// 空格 checkout 当前分支或标签，d 删除引用，目录切换展开状态。
+	// 空格 checkout 分支或标签、应用 stash，d 删除引用，目录切换展开状态。
 	// TreeView 默认把空格当选中，必须在这里先截获。
 	refList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		if event.Key() != tcell.KeyRune {
@@ -852,10 +852,13 @@ func (t *TUI) setupUI() tview.Primitive {
 			return event
 		}
 		switch event.Rune() {
-		case keymap.refCheckout:
-			if _, isFolder := node.GetReference().(folder); isFolder {
+		case keymap.refPrimary:
+			switch ref := node.GetReference().(type) {
+			case folder:
 				t.toggleRefFolder(node)
-			} else {
+			case core.Stash:
+				t.applyStash(ref)
+			default:
 				t.checkoutRef(node)
 			}
 			return nil
@@ -1193,6 +1196,18 @@ func (t *TUI) setupTasks() {
 		Post:      post,
 		OnRunning: t.showCheckoutRunning,
 		OnResult:  t.showCheckout,
+		NoCache:   true,
+		Exclusive: true,
+	})
+
+	t.tasks.apply = async.New(async.Config[string, applyRequest]{
+		Key: func(req applyRequest) string { return req.name() },
+		Run: func(ctx context.Context, req applyRequest) (string, error) {
+			return t.ApplyStash(ctx, req.stash)
+		},
+		Post:      post,
+		OnRunning: t.showApplyRunning,
+		OnResult:  t.showApply,
 		NoCache:   true,
 		Exclusive: true,
 	})
@@ -1698,6 +1713,14 @@ func (t *TUI) checkoutRef(node *tview.TreeNode) {
 		return
 	}
 	t.executeCheckout(node)
+}
+
+// applyStash 把选中的 stash 应用到工作区；stash 应用后仍保留在列表里。
+func (t *TUI) applyStash(stash core.Stash) {
+	if t.tasks.apply == nil || t.tasks.busy() {
+		return
+	}
+	t.executeApply(stash)
 }
 
 // fastForwardRef 把选中的本地分支快进到它的 upstream；远端分支和标签不处理。
@@ -3716,6 +3739,36 @@ func (t *TUI) showCheckout(_ checkoutRequest, ref string, err error) {
 		t.reloadCommits()
 	}
 	t.app.SetFocus(t.commitList)
+}
+
+/** APPLY */
+
+// executeApply 通过 Execute 强制执行，保证每次应用 stash 都真正执行 git 命令。
+func (t *TUI) executeApply(stash core.Stash) {
+	t.tasks.apply.Execute(applyRequest{stash: stash})
+}
+
+func (t *TUI) showApplyRunning(req applyRequest) {
+	t.statusStart("apply", "applying "+req.name())
+}
+
+func (t *TUI) showApply(req applyRequest, _ string, err error) {
+	if err != nil {
+		// git 的错误可能是多行，压成一行避免撑坏单行 statusBar。
+		message := strings.Join(strings.Fields(err.Error()), " ")
+		t.statusDone("apply", "apply failed: "+message)
+	} else {
+		t.statusDone("apply", "applied "+req.name())
+	}
+
+	// stash apply 只改动工作区，stash 本身仍在；切到 Local Changes 查看结果或冲突。
+	if t.activeTab != tabChange {
+		t.switchTab(tabChange)
+	} else {
+		t.reloadRefs()
+		t.reloadLocal()
+	}
+	t.app.SetFocus(t.changeList)
 }
 
 /** CREATE */

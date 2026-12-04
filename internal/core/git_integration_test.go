@@ -572,6 +572,45 @@ func TestGitStashes(t *testing.T) {
 	}
 }
 
+func TestGitApplyStash(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "base\n")
+	repo.commit("base")
+
+	repo.write("a.txt", "stashed\n")
+	repo.git("stash", "push", "-q", "-m", "apply me")
+
+	stashes, err := GitStashes(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stashes) != 1 {
+		t.Fatalf("len(stashes) = %d (%+v), want 1", len(stashes), stashes)
+	}
+
+	name, err := GitApplyStash(ctx, repo.dir, stashes[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name != stashes[0].Name {
+		t.Errorf("GitApplyStash name = %q, want %q", name, stashes[0].Name)
+	}
+	if got := repo.read("a.txt"); got != "stashed\n" {
+		t.Errorf("a.txt = %q, want %q", got, "stashed\n")
+	}
+
+	// apply 只恢复工作区，stash 本身仍然保留。
+	stashes, err = GitStashes(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stashes) != 1 {
+		t.Errorf("after apply len(stashes) = %d (%+v), want 1", len(stashes), stashes)
+	}
+}
+
 func TestGitRefsSnapshot(t *testing.T) {
 	repo := newTestRepo(t)
 	ctx := context.Background()

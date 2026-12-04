@@ -204,6 +204,11 @@ func (s *State) DeleteStash(ctx context.Context, stash Stash) error {
 	return GitDeleteStash(ctx, s.Repo, stash)
 }
 
+// ApplyStash 把 stash 应用到工作区并返回 stash 名；stash 本身保留。
+func (s *State) ApplyStash(ctx context.Context, stash Stash) (string, error) {
+	return GitApplyStash(ctx, s.Repo, stash)
+}
+
 // History 返回仓库的提交历史。
 func (s *State) History(ctx context.Context) ([]Commit, error) {
 	return GitCommits(ctx, s.Repo)
