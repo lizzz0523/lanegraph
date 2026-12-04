@@ -69,15 +69,20 @@ type createRequest struct {
 type deleteRequest struct {
 	branch core.Branch
 	tag    core.Tag
+	stash  core.Stash
 	force  bool
 }
 
 // name 返回 task key 和状态栏文案使用的名字。
 func (r deleteRequest) name() string {
-	if r.tag.Name != "" {
+	switch {
+	case r.tag.Name != "":
 		return r.tag.Name
+	case r.stash.Name != "":
+		return r.stash.Name
+	default:
+		return r.branch.Name
 	}
-	return r.branch.Name
 }
 
 // syncOp 是远程同步操作类型。

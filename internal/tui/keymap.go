@@ -153,7 +153,7 @@ var keyBindings = []struct {
 	}},
 	{"Branches & Tags", []keyBinding{
 		{keyLabel(keymap.refCheckout), "Checkout branch or tag"},
-		{keyLabel(keymap.refDelete), "Delete branch or tag"},
+		{keyLabel(keymap.refDelete), "Delete branch, tag or stash"},
 		{keyLabel(keymap.refFastForward), "Fast-forward local branch from its upstream"},
 		{keyLabel(keymap.refInclude), "Show only commits of branch"},
 		{keyLabel(keymap.refExclude), "Hide commits of branch"},

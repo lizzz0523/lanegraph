@@ -560,7 +560,9 @@ func TestGitStashes(t *testing.T) {
 		t.Errorf("stashes[1] = %+v, want stash@{1} %s containing %q", stashes[1], first, "first stash")
 	}
 
-	repo.git("stash", "drop", "-q", "stash@{0}")
+	if err := GitDeleteStash(ctx, repo.dir, stashes[0]); err != nil {
+		t.Fatal(err)
+	}
 	stashes, err = GitStashes(ctx, repo.dir)
 	if err != nil {
 		t.Fatal(err)

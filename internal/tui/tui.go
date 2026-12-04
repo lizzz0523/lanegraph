@@ -1226,6 +1226,8 @@ func (t *TUI) setupTasks() {
 			switch {
 			case req.tag.Name != "":
 				return req.name(), t.DeleteTag(ctx, req.tag)
+			case req.stash.Name != "":
+				return req.name(), t.DeleteStash(ctx, req.stash)
 			case req.branch.Remote:
 				return req.name(), t.DeleteRemoteBranch(ctx, req.branch)
 			default:
@@ -1769,7 +1771,7 @@ func (t *TUI) createRef(op createOp, commit *core.Commit) {
 	t.openPopup(page, prompt, prompt)
 }
 
-// deleteRef 先弹窗确认，再删除选中的本地分支、远端分支或标签。
+// deleteRef 先弹窗确认，再删除选中的本地分支、远端分支、标签或 stash。
 func (t *TUI) deleteRef(node *tview.TreeNode) {
 	if t.tasks.delete == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
 		return
@@ -1792,6 +1794,9 @@ func (t *TUI) deleteRef(node *tview.TreeNode) {
 	case core.Tag:
 		message = fmt.Sprintf("Delete tag %s?\n\n%s", tview.Escape(ref.Name),
 			colorDanger.markup("This cannot be undone."))
+	case core.Stash:
+		message = fmt.Sprintf("Delete stash %s?\n\n%s\n\n%s", tview.Escape(ref.Name),
+			tview.Escape(ref.Subject), colorDanger.markup("This cannot be undone."))
 	default:
 		return
 	}
@@ -3765,6 +3770,8 @@ func (t *TUI) executeDelete(node *tview.TreeNode, force bool) {
 		t.tasks.delete.Execute(deleteRequest{branch: ref, force: force})
 	case core.Tag:
 		t.tasks.delete.Execute(deleteRequest{tag: ref})
+	case core.Stash:
+		t.tasks.delete.Execute(deleteRequest{stash: ref})
 	}
 }
 

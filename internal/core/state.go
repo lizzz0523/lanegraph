@@ -199,6 +199,11 @@ func (s *State) DeleteTag(ctx context.Context, tag Tag) error {
 	return GitDeleteTag(ctx, s.Repo, tag)
 }
 
+// DeleteStash 删除 stash。
+func (s *State) DeleteStash(ctx context.Context, stash Stash) error {
+	return GitDeleteStash(ctx, s.Repo, stash)
+}
+
 // History 返回仓库的提交历史。
 func (s *State) History(ctx context.Context) ([]Commit, error) {
 	return GitCommits(ctx, s.Repo)

@@ -290,6 +290,14 @@ func GitDeleteTag(ctx context.Context, repo string, tag Tag) error {
 	return nil
 }
 
+// GitDeleteStash 删除 stash。
+func GitDeleteStash(ctx context.Context, repo string, stash Stash) error {
+	if _, err := gitOutput(ctx, repo, nil, "stash", "drop", stash.Name); err != nil {
+		return fmt.Errorf("git stash drop error: %w", gitStderr(err))
+	}
+	return nil
+}
+
 // Stash 是仓库中的一条 stash 记录，Subject 是它的说明信息。
 // 其余字段来自 stash 对应的提交，用于在提交列表中作为一个提交行展示。
 type Stash struct {
