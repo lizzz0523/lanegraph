@@ -26,10 +26,11 @@ go install .
 
 ### 更好的 diff 显示
 
-lanegraph 会自动探测 `PATH` 中的 diff 着色器，优先使用 `git-split-diffs`，其次使用 `git-delta`：
+lanegraph 会自动探测 `PATH` 中的 diff 着色器，优先使用 `prism`，其次 `git-split-diffs`，再次 `delta`：
 
 ```sh
-npm install -g git-split-diffs   # 或
+go install github.com/lizzz0523/lanegraph/cmd/prism@latest   # 或
+npm install -g git-split-diffs                              # 或
 brew install git-delta
 ```
 
@@ -38,6 +39,7 @@ brew install git-delta
 可以用 `--colorizer` 指定优先使用的着色器；本地没有对应命令时退回自动探测：
 
 ```sh
+lanegraph --colorizer=prism
 lanegraph --colorizer=split-diffs
 lanegraph --colorizer=delta
 ```

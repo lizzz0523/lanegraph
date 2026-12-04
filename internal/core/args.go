@@ -44,8 +44,10 @@ func ParseArgs(argv []string) (Args, error) {
 		a.Colorizer = ColorizerSplitDiff
 	case "delta":
 		a.Colorizer = ColorizerDelta
+	case "prism":
+		a.Colorizer = ColorizerPrism
 	default:
-		return Args{}, fmt.Errorf("unknown diff colorizer %q (want split-diffs or delta)", colorizer)
+		return Args{}, fmt.Errorf("unknown diff colorizer %q (want prism, split-diffs or delta)", colorizer)
 	}
 	if a.Path == "" {
 		dir, err := os.Getwd()

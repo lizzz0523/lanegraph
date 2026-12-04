@@ -1741,7 +1741,8 @@ type DiffColorizer uint8
 
 const (
 	ColorizerSplitDiff DiffColorizer = iota // git-split-diffs
-	ColorizerDelta                          // git-delta
+	ColorizerDelta                          // delta
+	ColorizerPrism                          // prism
 )
 
 // diff 展示使用的 ANSI 序列；旧/新色与主题里删除行、新增行的前景色一致。
@@ -1763,6 +1764,9 @@ const (
 // preferred 可用时排在最前，否则保持默认顺序。
 func detectDiffColorizers(preferred DiffColorizer) []DiffColorizer {
 	var colorizers []DiffColorizer
+	if _, err := exec.LookPath("prism"); err == nil {
+		colorizers = append(colorizers, ColorizerPrism)
+	}
 	if _, err := exec.LookPath("git-split-diffs"); err == nil {
 		colorizers = append(colorizers, ColorizerSplitDiff)
 	}
@@ -1797,6 +1801,8 @@ func colorizeDiff(ctx context.Context, diff string, options DiffOptions) (string
 			output, err = colorizeSplitDiff(ctx, diff, options)
 		case ColorizerDelta:
 			output, err = colorizeDeltaDiff(ctx, diff, options)
+		case ColorizerPrism:
+			output, err = colorizePrismDiff(ctx, diff, options)
 		default:
 			continue
 		}

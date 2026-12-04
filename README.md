@@ -26,18 +26,20 @@ The binary is placed in `$GOBIN` (`$(go env GOPATH)/bin` if unset); make sure it
 
 ### Better diff display
 
-lanegraph auto-detects a diff highlighter on `PATH`, preferring `git-split-diffs`, then `git-delta`:
+lanegraph auto-detects a diff highlighter on `PATH`, preferring `prism`, then `git-split-diffs`, then `delta`:
 
 ```sh
-npm install -g git-split-diffs   # or
+go install github.com/lizzz0523/lanegraph/cmd/prism@latest   # or
+npm install -g git-split-diffs                              # or
 brew install git-delta
 ```
 
-Built-in basic highlighting is used when neither is installed.
+Built-in basic highlighting is used when none is installed.
 
-Pass `--colorizer` to prefer one of them; when the binary is missing, lanegraph falls back to auto-detection:
+Pass `--colorizer` to prefer a specific one; when the binary is missing, lanegraph falls back to auto-detection:
 
 ```sh
+lanegraph --colorizer=prism
 lanegraph --colorizer=split-diffs
 lanegraph --colorizer=delta
 ```

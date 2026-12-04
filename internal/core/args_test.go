@@ -21,6 +21,7 @@ func TestParseArgs(t *testing.T) {
 		{"short debug", []string{"-D"}, Args{Path: cwd, Debug: true}},
 		{"colorizer equals", []string{"--colorizer=delta"}, Args{Path: cwd, Colorizer: ColorizerDelta}},
 		{"colorizer value", []string{"--colorizer", "split-diffs"}, Args{Path: cwd, Colorizer: ColorizerSplitDiff}},
+		{"colorizer prism", []string{"--colorizer=prism"}, Args{Path: cwd, Colorizer: ColorizerPrism}},
 		{"path", []string{"/tmp/repo"}, Args{Path: "/tmp/repo"}},
 		{"flag after path", []string{"/tmp/repo", "--colorizer=delta"}, Args{Path: "/tmp/repo", Colorizer: ColorizerDelta}},
 		{"flag before path", []string{"--colorizer=delta", "/tmp/repo"}, Args{Path: "/tmp/repo", Colorizer: ColorizerDelta}},

@@ -10,7 +10,7 @@ import (
 	"github.com/mattn/go-runewidth"
 )
 
-// colorizeDeltaDiff 把原始 diff 交给 git-delta 着色。
+// colorizeDeltaDiff 把原始 diff 交给 delta 着色。
 // side-by-side 使用固定宽度（面板内宽）并无限折行以完整展示内容，其余情况保持 variable 宽度。
 func colorizeDeltaDiff(ctx context.Context, diff string, options DiffOptions) (string, error) {
 	args := []string{
@@ -52,7 +52,7 @@ func colorizeDeltaDiff(ctx context.Context, diff string, options DiffOptions) (s
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		return "", fmt.Errorf("git-delta error: %w", err)
+		return "", fmt.Errorf("delta error: %w", err)
 	}
 	return rewriteDeltaOutput(string(output), options.Width), nil
 }

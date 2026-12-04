@@ -1,19 +1,29 @@
-BINARY := lanegraph
+LANEGRAPH := lanegraph
+PRISM := prism
 GO ?= go
 STATICCHECK ?= staticcheck
 
-.PHONY: all build release install run test test-short cover fmt fmt-check vet staticcheck lint check update-golden clean
+.PHONY: all build prism release install install-prism run test test-short cover fmt fmt-check vet staticcheck lint check update-golden clean
 
 all: build
 
 build:
-	$(GO) build -o $(BINARY) .
+	$(GO) build -o $(LANEGRAPH) .
+	$(GO) build -o $(PRISM) ./cmd/prism
+
+prism:
+	$(GO) build -o $(PRISM) ./cmd/prism
 
 release:
-	$(GO) build -trimpath -ldflags "-s -w" -o $(BINARY) .
+	$(GO) build -trimpath -ldflags "-s -w" -o $(LANEGRAPH) .
+	$(GO) build -trimpath -ldflags "-s -w" -o $(PRISM) ./cmd/prism
 
 install:
 	$(GO) install .
+	$(GO) install ./cmd/prism
+
+install-prism:
+	$(GO) install ./cmd/prism
 
 run:
 	$(GO) run . $(ARGS)
@@ -52,4 +62,4 @@ update-golden:
 	$(GO) test ./internal/core -run Golden -update
 
 clean:
-	rm -f $(BINARY) coverage.out
+	rm -f $(LANEGRAPH) $(PRISM) coverage.out
