@@ -3,7 +3,7 @@ PRISM := prism
 GO ?= go
 STATICCHECK ?= staticcheck
 
-.PHONY: all build prism release install install-prism run test test-short cover fmt fmt-check vet staticcheck lint check update-golden clean
+.PHONY: all build prism release install install-prism run test test-short bench cover fmt fmt-check vet staticcheck lint check update-golden clean
 
 all: build
 
@@ -33,6 +33,9 @@ test:
 
 test-short:
 	$(GO) test -short ./...
+
+bench:
+	$(GO) test ./internal/core -run '^$$' -bench 'BenchmarkColorizer' -benchmem
 
 cover:
 	$(GO) test ./... -coverprofile=coverage.out

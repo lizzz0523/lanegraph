@@ -1740,9 +1740,9 @@ func gitOutput(ctx context.Context, repo string, env []string, args ...string) (
 type DiffColorizer uint8
 
 const (
-	ColorizerSplitDiff DiffColorizer = iota // git-split-diffs
+	ColorizerPrism     DiffColorizer = iota // prism
 	ColorizerDelta                          // delta
-	ColorizerPrism                          // prism
+	ColorizerSplitDiff                      // git-split-diffs
 )
 
 // diff 展示使用的 ANSI 序列；旧/新色与主题里删除行、新增行的前景色一致。
@@ -1767,11 +1767,11 @@ func detectDiffColorizers(preferred DiffColorizer) []DiffColorizer {
 	if _, err := exec.LookPath("prism"); err == nil {
 		colorizers = append(colorizers, ColorizerPrism)
 	}
-	if _, err := exec.LookPath("git-split-diffs"); err == nil {
-		colorizers = append(colorizers, ColorizerSplitDiff)
-	}
 	if _, err := exec.LookPath("delta"); err == nil {
 		colorizers = append(colorizers, ColorizerDelta)
+	}
+	if _, err := exec.LookPath("git-split-diffs"); err == nil {
+		colorizers = append(colorizers, ColorizerSplitDiff)
 	}
 
 	if !slices.Contains(colorizers, preferred) {
