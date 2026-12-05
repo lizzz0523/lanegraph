@@ -120,6 +120,39 @@ func GitIgnoredDirs(ctx context.Context, repo string) ([]string, error) {
 	return dirs, nil
 }
 
+// Worktree 是 git worktree list 中的一条工作区记录。
+type Worktree struct {
+	// Path 是工作区根目录的绝对路径。
+	Path string
+	// Current 表示这是当前进程所在的工作区。
+	Current bool
+}
+
+// GitWorktrees 返回仓库的全部工作区，主工作区排在最前面。
+// porcelain 里每个工作区以 worktree 行给出路径，随后的 HEAD、branch、detached、bare、locked 等行与展示无关，跳过。
+func GitWorktrees(ctx context.Context, repo string) ([]Worktree, error) {
+	output, err := gitOutput(ctx, repo, nil, "worktree", "list", "--porcelain")
+	if err != nil {
+		return nil, fmt.Errorf("git worktree list error: %w", gitStderr(err))
+	}
+
+	// 路径可能带符号链接（macOS 的 /var 与 /private/var），比较前先解析。
+	current := filepath.Clean(resolveSymlinks(repo))
+
+	var worktrees []Worktree
+	for line := range strings.Lines(output) {
+		path, ok := strings.CutPrefix(strings.TrimRight(line, "\r\n"), "worktree ")
+		if !ok || path == "" {
+			continue
+		}
+		worktrees = append(worktrees, Worktree{
+			Path:    path,
+			Current: filepath.Clean(resolveSymlinks(path)) == current,
+		})
+	}
+	return worktrees, nil
+}
+
 type Branch struct {
 	Name   string
 	Hash   string

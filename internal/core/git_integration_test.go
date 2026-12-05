@@ -319,6 +319,54 @@ func TestGitIgnoredDirs(t *testing.T) {
 	}
 }
 
+func TestGitWorktrees(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "base\n")
+	repo.commit("base")
+
+	linked := filepath.Join(t.TempDir(), "linked")
+	repo.git("worktree", "add", "-q", "-b", "linked", linked)
+
+	mainRoot, err := filepath.EvalSymlinks(repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(dir, current string) {
+		t.Helper()
+		worktrees, err := GitWorktrees(ctx, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(worktrees) != 2 {
+			t.Fatalf("GitWorktrees(%q) = %+v, want 2 entries", dir, worktrees)
+		}
+
+		resolvedCurrent, err := filepath.EvalSymlinks(current)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, worktree := range worktrees {
+			path, err := filepath.EvalSymlinks(worktree.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// 主工作区排在最前面。
+			if i == 0 && path != mainRoot {
+				t.Errorf("GitWorktrees(%q)[0] = %q, want %q", dir, worktree.Path, repo.dir)
+			}
+			if want := path == resolvedCurrent; worktree.Current != want {
+				t.Errorf("GitWorktrees(%q): %q Current = %t, want %t", dir, worktree.Path, worktree.Current, want)
+			}
+		}
+	}
+
+	check(repo.dir, repo.dir)
+	check(linked, linked)
+}
+
 func TestGitBranches(t *testing.T) {
 	repo := newTestRepo(t)
 	ctx := context.Background()

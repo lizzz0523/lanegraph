@@ -31,9 +31,11 @@ type State struct {
 	// Snapshot 是最近一次加载 refs 时的指纹，用于判断外部是否修改了 refs。
 	Snapshot string
 
-	Branches []Branch
-	Tags     []Tag
-	Stashes  []Stash
+	// Worktrees 是仓库的全部工作区，主工作区排在最前面。
+	Worktrees []Worktree
+	Branches  []Branch
+	Tags      []Tag
+	Stashes   []Stash
 	// RefSelection 记录各分支参与提交过滤的方式，key 为分支名；未出现表示不过滤。
 	RefSelection map[string]RefSelectMode
 
@@ -84,6 +86,7 @@ func NewState(ctx context.Context, args Args) (State, error) {
 		return State{}, err
 	}
 
+	s.Worktrees = refs.Worktrees
 	s.Branches = refs.Branches
 	s.Tags = refs.Tags
 	s.Stashes = refs.Stashes
@@ -124,10 +127,11 @@ const (
 type Refs struct {
 	// Snapshot 是读取这组 refs 前的指纹，与 RefsSnapshot 比较可判断 refs 是否又被修改；
 	// 读取失败时为空。
-	Snapshot string
-	Branches []Branch
-	Tags     []Tag
-	Stashes  []Stash
+	Snapshot  string
+	Worktrees []Worktree
+	Branches  []Branch
+	Tags      []Tag
+	Stashes   []Stash
 	// HeadRef 是 HEAD 的展示名；detached 时可能是 tag 名或短 hash，不能用来判断分支是否已检出。
 	HeadRef  string
 	HeadHash string
@@ -144,6 +148,10 @@ type Refs struct {
 func (s *State) Refs(ctx context.Context) (Refs, error) {
 	// 指纹先于数据读取：期间 refs 有变化时指纹偏旧，下次比较会再刷新一次，不会漏掉。
 	snapshot, _ := GitRefsSnapshot(ctx, s.Repo)
+	worktrees, err := GitWorktrees(ctx, s.Repo)
+	if err != nil {
+		return Refs{}, err
+	}
 	branches, err := GitBranches(ctx, s.Repo)
 	if err != nil {
 		return Refs{}, err
@@ -159,6 +167,7 @@ func (s *State) Refs(ctx context.Context) (Refs, error) {
 	headRef, headBranch, headHash := GitHead(ctx, s.Repo)
 	return Refs{
 		Snapshot:      snapshot,
+		Worktrees:     worktrees,
 		Branches:      branches,
 		Tags:          tags,
 		Stashes:       stashes,
