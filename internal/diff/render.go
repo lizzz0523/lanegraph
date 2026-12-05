@@ -153,28 +153,28 @@ func renderSideBySide(b *strings.Builder, hunk diffHunk, highlighter *highlighte
 
 			switch {
 			case row.old == nil:
-				b.WriteString(styledCells(prefixWidth, "⢕", fgShade, ""))
+				b.WriteString(styledCells(prefixWidth, "⢕", fgMuted, ""))
 			case i == 0:
 				b.WriteString(linePrefix(row.old.oldNo, oldSign, row.old.kind, lnw))
 			default:
 				b.WriteString(styledCells(lnw+4, " ", "", oldBg))
 			}
 			if row.old == nil {
-				b.WriteString(styledCells(contentWidth, "⢕", fgShade, ""))
+				b.WriteString(styledCells(contentWidth, "⢕", fgMuted, ""))
 			} else {
 				b.WriteString(renderSpans(oldChunk, contentWidth, oldBg))
 			}
 
 			switch {
 			case row.new == nil:
-				b.WriteString(styledCells(prefixWidth, "⢕", fgShade, ""))
+				b.WriteString(styledCells(prefixWidth, "⢕", fgMuted, ""))
 			case i == 0:
 				b.WriteString(linePrefix(row.new.newNo, newSign, row.new.kind, lnw))
 			default:
 				b.WriteString(styledCells(lnw+4, " ", "", newBg))
 			}
 			if row.new == nil {
-				b.WriteString(styledCells(contentWidth, "⢕", fgShade, ""))
+				b.WriteString(styledCells(contentWidth, "⢕", fgMuted, ""))
 			} else {
 				b.WriteString(renderSpans(newChunk, contentWidth, newBg))
 			}
