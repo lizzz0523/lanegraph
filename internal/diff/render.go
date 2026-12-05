@@ -115,7 +115,7 @@ func renderSideBySide(b *strings.Builder, hunk diffHunk, highlighter *highlighte
 	}
 
 	for _, row := range pairLines(hunk) {
-		oldBg, newBg := "", ""
+		oldBg, newBg := bgShade, bgShade
 		oldSign, newSign := " ", " "
 		if row.old != nil {
 			oldBg = lineBackground(row.old.kind)
@@ -153,7 +153,7 @@ func renderSideBySide(b *strings.Builder, hunk diffHunk, highlighter *highlighte
 
 			switch {
 			case row.old == nil:
-				b.WriteString(strings.Repeat(" ", prefixWidth))
+				b.WriteString(styledSpaces(prefixWidth, oldBg))
 			case i == 0:
 				b.WriteString(linePrefix(row.old.oldNo, oldSign, row.old.kind, lnw))
 			default:
@@ -163,7 +163,7 @@ func renderSideBySide(b *strings.Builder, hunk diffHunk, highlighter *highlighte
 
 			switch {
 			case row.new == nil:
-				b.WriteString(strings.Repeat(" ", prefixWidth))
+				b.WriteString(styledSpaces(prefixWidth, newBg))
 			case i == 0:
 				b.WriteString(linePrefix(row.new.newNo, newSign, row.new.kind, lnw))
 			default:

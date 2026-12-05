@@ -28,6 +28,10 @@ var (
 	bgDeleted  = ansiBg(59, 35, 35)
 	bgInserted = ansiBg(32, 53, 42)
 
+	// bgShade 是左右对照下某一侧没有对应行时的占位底色，
+	// 取在面板底色和选中色之间，鼠标悬停时选中色仍然更亮。
+	bgShade = ansiBg(58, 61, 68)
+
 	fgDeletedNo  = ansiFg(176, 88, 88)
 	bgDeletedNo  = ansiBg(51, 30, 30)
 	fgInsertedNo = ansiFg(88, 176, 88)
