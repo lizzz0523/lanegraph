@@ -1,6 +1,8 @@
 package diff
 
 import (
+	"strings"
+
 	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/lexers"
 )
@@ -56,6 +58,11 @@ func (h *highlighter) highlight(text, lineBg string, emph []runeRange) []span {
 		background[i] = lineBg
 	}
 
+	// 部分 lexer（如 Protocol Buffer）的行注释规则以换行收尾；
+	// 逐行着色时补一个，保证本行按完整一行解析。
+	if !strings.HasSuffix(text, "\n") {
+		text += "\n"
+	}
 	iterator, err := h.lexer.Tokenise(nil, text)
 	if err == nil {
 		pos := 0
