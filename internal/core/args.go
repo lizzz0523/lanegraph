@@ -11,7 +11,7 @@ import (
 type Args struct {
 	Path      string
 	Debug     bool
-	Colorizer DiffColorizer // 优先使用的 diff 着色器；零值为 split-diffs
+	Colorizer DiffColorizer // 优先使用的 diff 着色器；零值为 prism
 }
 
 // ParseArgs 解析命令行参数；未指定路径时使用当前目录。
@@ -44,8 +44,10 @@ func ParseArgs(argv []string) (Args, error) {
 		a.Colorizer = ColorizerSplitDiff
 	case "delta":
 		a.Colorizer = ColorizerDelta
+	case "prism":
+		a.Colorizer = ColorizerPrism
 	default:
-		return Args{}, fmt.Errorf("unknown diff colorizer %q (want split-diffs or delta)", colorizer)
+		return Args{}, fmt.Errorf("unknown diff colorizer %q (want prism, delta or split-diffs)", colorizer)
 	}
 	if a.Path == "" {
 		dir, err := os.Getwd()

@@ -209,7 +209,7 @@ func TestDiffOptionsString(t *testing.T) {
 				Width:            80,
 				Colorizers:       []DiffColorizer{ColorizerSplitDiff, ColorizerDelta},
 			},
-			want: "true\x00true\x0010\x0080\x00[0 1]",
+			want: "true\x00true\x0010\x0080\x00[2 1]",
 		},
 		{
 			name:    "full context",
