@@ -234,14 +234,14 @@ func buildPrefixTree(refs []refLeaf, selectedStyle tcell.Style) *tview.TreeNode 
 func buildRefTree(branches []core.Branch, tags []core.Tag, stashes []core.Stash, selection map[string]core.RefSelectMode, filter, headRef, spinRef, spinFrame string, folderExpanded map[string]bool, headerStyle, headerSelectedStyle, selectedStyle tcell.Style) *tview.TreeNode {
 	rootNode := tview.NewTreeNode("")
 
-	// 隐藏 root，用 Local / Remote / Refs 作为分组标题。
+	// 隐藏 root，用 Local / Remote / Others 作为分组标题。
 	localNode := tview.NewTreeNode("Local").
 		SetTextStyle(headerStyle).
 		SetSelectedTextStyle(headerSelectedStyle)
 	remoteNode := tview.NewTreeNode("Remote").
 		SetTextStyle(headerStyle).
 		SetSelectedTextStyle(headerSelectedStyle)
-	refsNode := tview.NewTreeNode("Refs").
+	othersNode := tview.NewTreeNode("Others").
 		SetTextStyle(headerStyle).
 		SetSelectedTextStyle(headerSelectedStyle)
 
@@ -303,7 +303,7 @@ func buildRefTree(branches []core.Branch, tags []core.Tag, stashes []core.Stash,
 		}
 	}
 
-	// 标签放在 Refs 下的 tags 目录中，默认折叠。
+	// 标签放在 Others 下的 tags 目录中，默认折叠。
 	tagsFolder := folder{key: "refs/tags", name: "tags"}
 	tagNode := tview.NewTreeNode(folderLabel(tagsFolder, filter != "")).
 		SetReference(tagsFolder).
@@ -328,7 +328,7 @@ func buildRefTree(branches []core.Branch, tags []core.Tag, stashes []core.Stash,
 	}
 
 	if len(tagNode.GetChildren()) != 0 {
-		refsNode.AddChild(tagNode)
+		othersNode.AddChild(tagNode)
 	}
 
 	// stash 放在 tags 下方的 stashes 目录中，同样默认折叠；
@@ -350,10 +350,10 @@ func buildRefTree(branches []core.Branch, tags []core.Tag, stashes []core.Stash,
 	}
 
 	if len(stashNode.GetChildren()) != 0 {
-		refsNode.AddChild(stashNode)
+		othersNode.AddChild(stashNode)
 	}
 
-	for _, node := range []*tview.TreeNode{localNode, remoteNode, refsNode} {
+	for _, node := range []*tview.TreeNode{localNode, remoteNode, othersNode} {
 		if len(node.GetChildren()) != 0 {
 			rootNode.AddChild(node)
 		}

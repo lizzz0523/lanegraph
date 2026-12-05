@@ -154,7 +154,7 @@ var keyBindings = []struct {
 		{keyLabel(keymap.globalAbort), "Abort unfinished rebase, merge, squash, revert or cherry-pick"},
 		{keyLabel(keymap.globalToggleAmend), "Toggle amend on Local Changes tab"},
 	}},
-	{"Branches & Tags", []keyBinding{
+	{"Sidebar", []keyBinding{
 		{keyLabel(keymap.refPrimary), "Checkout branch or tag, apply stash"},
 		{keyLabel(keymap.refDelete), "Delete branch, tag or stash"},
 		{keyLabel(keymap.refFastForward), "Fast-forward local branch from its upstream"},
