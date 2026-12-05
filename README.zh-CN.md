@@ -19,7 +19,7 @@ go install github.com/lizzz0523/lanegraph@latest
 ```sh
 git clone https://github.com/lizzz0523/lanegraph.git
 cd lanegraph
-make install
+go install .
 ```
 
 安装后二进制位于 `$GOBIN`（未设置时为 `$(go env GOPATH)/bin`），确保该目录在 `PATH` 中。
