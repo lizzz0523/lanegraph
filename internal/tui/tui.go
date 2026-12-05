@@ -29,14 +29,16 @@ type TUI struct {
 	app *tview.Application
 
 	// root 包住整个界面，弹窗作为独立页面叠在 main 上，从而覆盖全屏。
-	root       *tview.Pages
-	changeTab  *tview.Button
-	commitTab  *tview.Button
-	refFilter  *tview.TextArea
-	refList    *refTree
-	mainPanels *tview.Pages
-	statusBar  *tview.TextView
-	statusRow  *tview.Flex
+	root         *tview.Pages
+	changeTab    *tview.Button
+	commitTab    *tview.Button
+	worktreeList *refTree
+	refFilter    *tview.TextArea
+	refList      *refTree
+	sidebar      *tview.Flex
+	mainPanels   *tview.Pages
+	statusBar    *tview.TextView
+	statusRow    *tview.Flex
 	// keybindHint 是状态栏右侧的 “Keybindings: ?” 提示，和 Continue/Abort 互斥显示。
 	keybindHint *tview.TextView
 	// continueButton / abortButton 按当前未完成的操作（rebase / merge / squash / revert / cherry-pick）显示对应文案和动作；
@@ -341,6 +343,7 @@ func (t *TUI) Run() error {
 	t.refreshTabStyles()
 	t.refreshRefs(t.HeadRef)
 	t.refreshCommit(t.HeadHash)
+	t.refreshWorktrees()
 	t.refreshHeadLabel()
 
 	return app.Run()
@@ -897,6 +900,18 @@ func (t *TUI) setupUI() tview.Primitive {
 
 	t.focusOnScrollTree(refList, nil)
 
+	// worktree 面板：主工作区是父节点，linked worktree 缩进挂在下面。
+	worktreeList := newRefTree()
+
+	worktreeList.SetTitle(" worktrees ").
+		SetTitleAlign(tview.AlignLeft).
+		SetBorder(true).
+		SetBorderPadding(0, 0, 1, 1).
+		SetFocusFunc(func() { t.setFocusBorder(worktreeList.Box, true) }).
+		SetBlurFunc(func() { t.setFocusBorder(worktreeList.Box, false) })
+
+	t.focusOnScrollTree(worktreeList, nil)
+
 	changeTab := tview.NewButton("Local Changes")
 	commitTab := tview.NewButton("All Commits")
 
@@ -943,6 +958,7 @@ func (t *TUI) setupUI() tview.Primitive {
 	sidebar := tview.NewFlex().
 		SetDirection(tview.FlexRow).
 		AddItem(mainTabs, 4, 0, false).
+		AddItem(worktreeList, 0, 0, false).
 		AddItem(refFilter, 3, 0, false).
 		AddItem(refList, 0, 1, false)
 
@@ -1015,8 +1031,10 @@ func (t *TUI) setupUI() tview.Primitive {
 	t.root = root
 	t.changeTab = changeTab
 	t.commitTab = commitTab
+	t.worktreeList = worktreeList
 	t.refFilter = refFilter
 	t.refList = refList
+	t.sidebar = sidebar
 	t.mainPanels = mainPanels
 	t.statusBar = statusBar
 	t.statusRow = statusRow
@@ -1052,6 +1070,7 @@ func (t *TUI) setupUI() tview.Primitive {
 	t.statusBusy = make(map[string]string)
 
 	// SetRoot 只会对 commitList 触发 focus 回调，其余需手动初始化为未聚焦
+	t.setFocusBorder(worktreeList.Box, false)
 	t.setFocusBorder(refFilter.Box, false)
 	t.setFocusBorder(refList.Box, false)
 	t.setFocusBorder(commitList.Box, true)
@@ -1438,6 +1457,11 @@ func (t *TUI) popupVisible() bool {
 	return t.helpVisible || t.promptVisible || t.rebaseVisible || t.rewordVisible || t.historyVisible || t.commitVisible || t.consoleVisible
 }
 
+// worktreeVisible 表示仓库里有 linked worktree，需要在 sidebar 显示 worktree 面板。
+func (t *TUI) worktreeVisible() bool {
+	return len(t.Worktrees) > 1
+}
+
 // fixWideOverlaps 让被弹窗压住半个格子的宽字符让位。
 // tcell 画宽字符时会连它的第二格一起跳过（tScreen.draw 里 x += width-1），
 // 第二格如果被后画的弹窗边框占用，这一格就永远发不到终端，看起来像边框缺了一段。
@@ -1554,9 +1578,17 @@ func (t *TUI) focusChain() []tview.Primitive {
 	if t.consoleVisible {
 		return t.consoleView.focusables()
 	}
-	chain := []tview.Primitive{t.commitTab, t.changeTab, t.refFilter, t.refList, t.commitList, t.commitInfo, t.fileList, t.fileDiff}
-	if t.activeTab == tabChange {
-		chain = []tview.Primitive{t.commitTab, t.changeTab, t.refFilter, t.refList, t.changeList, t.changeDiff, t.commitSubject, t.commitDescription, t.amendCheck, t.commitButton}
+
+	chain := []tview.Primitive{t.commitTab, t.changeTab}
+	if t.worktreeList != nil && t.worktreeVisible() {
+		chain = append(chain, t.worktreeList)
+	}
+	chain = append(chain, t.refFilter, t.refList)
+
+	if t.activeTab == tabCommit {
+		chain = append(chain, t.commitList, t.commitInfo, t.fileList, t.fileDiff)
+	} else {
+		chain = append(chain, t.changeList, t.changeDiff, t.commitSubject, t.commitDescription, t.amendCheck, t.commitButton)
 	}
 	// 有未完成操作时，状态栏的 Continue/Abort 接在焦点链末尾；平时按钮宽度为 0，不进入焦点链。
 	if _, _, continueFunc, _ := t.inProgressActions(); continueFunc != nil {
@@ -1646,6 +1678,29 @@ func (t *TUI) setTabStyle(button *tview.Button, active bool) {
 	}
 	// 未激活 tab 获得焦点时用选中底色，和列表的选中态一致。
 	button.SetStyle(t.tabStyle).SetActivatedStyle(t.selectedStyle)
+}
+
+// refreshWorktrees 按当前 Worktrees 重建面板，并调整面板高度：
+// 只有当前工作区时把高度收缩为 0，隐藏面板。
+func (t *TUI) refreshWorktrees() {
+	if t.worktreeList == nil || t.sidebar == nil {
+		return
+	}
+
+	root := buildWorktreeTree(t.Worktrees, t.selectedStyle)
+	t.worktreeList.SetRoot(root)
+	if children := root.GetChildren(); len(children) > 0 {
+		t.worktreeList.SetCurrentNode(children[0])
+	}
+
+	height := 0
+	if t.worktreeVisible() {
+		height = min(len(t.Worktrees), 6) + 2
+	} else if t.app != nil && t.worktreeList.HasFocus() {
+		// 面板收起时焦点不能留在看不见的控件上。
+		t.app.SetFocus(t.refList)
+	}
+	t.sidebar.ResizeItem(t.worktreeList, height, 0)
 }
 
 // refreshRefs 按当前 Branches / Tags / Stashes 重建引用树；selected 为要选中的引用名，
@@ -2986,6 +3041,7 @@ func (t *TUI) showRefs(_ refsRequest, refs core.Refs, err error) {
 	stashesChanged := !sameStashes(t.Stashes, refs.Stashes)
 
 	t.Snapshot = refs.Snapshot
+	t.Worktrees = refs.Worktrees
 	t.Branches = refs.Branches
 	t.Tags = refs.Tags
 	t.Stashes = refs.Stashes
@@ -3004,6 +3060,7 @@ func (t *TUI) showRefs(_ refsRequest, refs core.Refs, err error) {
 		t.setCommits(t.displayCommits())
 	}
 	t.refreshRefs(selected)
+	t.refreshWorktrees()
 	t.refreshHeadLabel()
 	t.renderInProgressActions()
 
