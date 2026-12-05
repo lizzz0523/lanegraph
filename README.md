@@ -29,6 +29,7 @@ The binary is placed in `$GOBIN` (`$(go env GOPATH)/bin` if unset); make sure it
 ```sh
 lanegraph            # open the repository in the current directory
 lanegraph /path/repo # open a specific repository
+lanegraph -e         # show only commits of the current branch (--head-only)
 ```
 
 Press `?` to show key bindings, `q` to quit.

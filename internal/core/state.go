@@ -95,6 +95,15 @@ func NewState(ctx context.Context, args Args) (State, error) {
 	s.Snapshot = refs.Snapshot
 	s.Commits = commits
 	s.AllCommits = commits
+	if args.HeadOnly {
+		// 等同于在当前分支上按 y；detached HEAD 时没有对应的本地分支，不过滤。
+		for _, branch := range s.Branches {
+			if !branch.Remote && branch.Name == s.HeadRef {
+				s.RefSelection = map[string]RefSelectMode{branch.Name: RefSelectInclude}
+				break
+			}
+		}
+	}
 	return s, nil
 }
 

@@ -19,6 +19,10 @@ func TestParseArgs(t *testing.T) {
 		{"default", nil, Args{Path: cwd}},
 		{"debug", []string{"--debug"}, Args{Path: cwd, Debug: true}},
 		{"short debug", []string{"-D"}, Args{Path: cwd, Debug: true}},
+		{"head only", []string{"--head-only"}, Args{Path: cwd, HeadOnly: true}},
+		{"short head only", []string{"-e"}, Args{Path: cwd, HeadOnly: true}},
+		{"combined short", []string{"-eD"}, Args{Path: cwd, Debug: true, HeadOnly: true}},
+		{"combined short reversed", []string{"-De"}, Args{Path: cwd, Debug: true, HeadOnly: true}},
 		{"colorizer equals", []string{"--colorizer=delta"}, Args{Path: cwd, Colorizer: ColorizerDelta}},
 		{"colorizer value", []string{"--colorizer", "split-diffs"}, Args{Path: cwd, Colorizer: ColorizerSplitDiff}},
 		{"colorizer prism", []string{"--colorizer=prism"}, Args{Path: cwd, Colorizer: ColorizerPrism}},
@@ -43,6 +47,12 @@ func TestParseArgs(t *testing.T) {
 func TestParseArgsColorizerMissingValue(t *testing.T) {
 	if _, err := ParseArgs([]string{"--colorizer"}); err == nil {
 		t.Error("ParseArgs(--colorizer) error = nil, want error")
+	}
+}
+
+func TestParseArgsUnknownShortFlag(t *testing.T) {
+	if _, err := ParseArgs([]string{"-x"}); err == nil {
+		t.Error("ParseArgs(-x) error = nil, want error")
 	}
 }
 

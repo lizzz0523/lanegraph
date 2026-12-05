@@ -29,6 +29,7 @@ go install .
 ```sh
 lanegraph            # 打开当前目录所在仓库
 lanegraph /path/repo # 打开指定仓库
+lanegraph -e         # 只显示当前分支的提交（--head-only）
 ```
 
 按 `?` 查看快捷键，按 `q` 退出。

@@ -11,6 +11,7 @@ import (
 type Args struct {
 	Path      string
 	Debug     bool
+	HeadOnly  bool          // 启动时只显示当前分支的提交，等同于在当前分支上按 y
 	Colorizer DiffColorizer // 优先使用的 diff 着色器；零值为 prism
 }
 
@@ -21,8 +22,10 @@ func ParseArgs(argv []string) (Args, error) {
 	for i := 0; i < len(argv); i++ {
 		arg := argv[i]
 		switch {
-		case arg == "--debug" || arg == "-D":
+		case arg == "--debug":
 			a.Debug = true
+		case arg == "--head-only":
+			a.HeadOnly = true
 		case strings.HasPrefix(arg, "--colorizer="):
 			colorizer = strings.TrimPrefix(arg, "--colorizer=")
 		case arg == "--colorizer":
@@ -31,6 +34,18 @@ func ParseArgs(argv []string) (Args, error) {
 				return Args{}, errors.New("--colorizer requires a value")
 			}
 			colorizer = argv[i]
+		case len(arg) > 1 && arg[0] == '-' && arg[1] != '-':
+			// 短参数可以合写，如 -eD。
+			for _, c := range arg[1:] {
+				switch c {
+				case 'D':
+					a.Debug = true
+				case 'e':
+					a.HeadOnly = true
+				default:
+					return Args{}, fmt.Errorf("unknown flag -%c", c)
+				}
+			}
 		default:
 			if a.Path == "" {
 				a.Path = arg
