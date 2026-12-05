@@ -30,36 +30,36 @@ func Render(input string, options Options) string {
 	return b.String()
 }
 
-func renderHunk(b *strings.Builder, h diffHunk, highlighter *highlighter, options Options) {
+func renderHunk(b *strings.Builder, hunk diffHunk, highlighter *highlighter, options Options) {
 	divider := fgBorder + strings.Repeat("─", options.Width) + ansiReset + "\n"
 	b.WriteString(divider)
-	renderHunkHeader(b, h, options.Width)
+	renderHunkHeader(b, hunk, options.Width)
 	b.WriteString(divider)
 
 	if options.SideBySide {
-		renderSideBySide(b, h, highlighter, options.Width)
+		renderSideBySide(b, hunk, highlighter, options.Width)
 	} else {
-		renderUnified(b, h, highlighter, options.Width)
+		renderUnified(b, hunk, highlighter, options.Width)
 	}
 }
 
-func renderHunkHeader(b *strings.Builder, h diffHunk, width int) {
-	used := uniseg.StringWidth(h.oldRange) + 1 + uniseg.StringWidth(h.newRange)
-	if h.context != "" {
-		used += 1 + uniseg.StringWidth(h.context)
+func renderHunkHeader(b *strings.Builder, hunk diffHunk, width int) {
+	used := uniseg.StringWidth(hunk.oldRange) + 1 + uniseg.StringWidth(hunk.newRange)
+	if hunk.context != "" {
+		used += 1 + uniseg.StringWidth(hunk.context)
 	}
 
 	b.WriteString(fgHunk)
 	b.WriteString(fgDeleted)
-	b.WriteString(h.oldRange)
+	b.WriteString(hunk.oldRange)
 	b.WriteString(fgHunk)
 	b.WriteString(" ")
 	b.WriteString(fgInserted)
-	b.WriteString(h.newRange)
+	b.WriteString(hunk.newRange)
 	b.WriteString(fgHunk)
-	if h.context != "" {
+	if hunk.context != "" {
 		b.WriteString(" ")
-		b.WriteString(h.context)
+		b.WriteString(hunk.context)
 	}
 	if width > used {
 		b.WriteString(strings.Repeat(" ", width-used))
@@ -74,15 +74,15 @@ type span struct {
 	bg   string
 }
 
-func renderUnified(b *strings.Builder, h diffHunk, highlighter *highlighter, width int) {
-	lnw := lineNoWidth(h)
+func renderUnified(b *strings.Builder, hunk diffHunk, highlighter *highlighter, width int) {
+	lnw := lineNoWidth(hunk)
 	prefixWidth := lnw + 4
 	contentWidth := width - prefixWidth
 	if contentWidth < 1 {
 		contentWidth = 1
 	}
 
-	for _, line := range h.lines {
+	for _, line := range hunk.lines {
 		bg := lineBackground(line.kind)
 		chunks := wrapSpans(highlighter.highlight(line.text, bg, line.emph), contentWidth)
 
@@ -106,15 +106,15 @@ func renderUnified(b *strings.Builder, h diffHunk, highlighter *highlighter, wid
 	}
 }
 
-func renderSideBySide(b *strings.Builder, h diffHunk, highlighter *highlighter, width int) {
-	lnw := lineNoWidth(h)
+func renderSideBySide(b *strings.Builder, hunk diffHunk, highlighter *highlighter, width int) {
+	lnw := lineNoWidth(hunk)
 	prefixWidth := lnw + 4
 	contentWidth := (width - 2*prefixWidth) / 2
 	if contentWidth < 1 {
 		contentWidth = 1
 	}
 
-	for _, row := range pairLines(h) {
+	for _, row := range pairLines(hunk) {
 		oldBg, newBg := "", ""
 		oldSign, newSign := " ", " "
 		if row.old != nil {

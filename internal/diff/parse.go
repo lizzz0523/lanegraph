@@ -96,7 +96,7 @@ func parseDiff(input string) []fileDiff {
 	return files
 }
 
-func parseHunkLine(h *diffHunk, line string, oldNo, newNo *int) {
+func parseHunkLine(hunk *diffHunk, line string, oldNo, newNo *int) {
 	if strings.HasPrefix(line, `\`) {
 		return
 	}
@@ -105,26 +105,26 @@ func parseHunkLine(h *diffHunk, line string, oldNo, newNo *int) {
 	text := line
 	switch {
 	case strings.HasPrefix(line, "+"):
-		if h.newLeft == 0 {
+		if hunk.newLeft == 0 {
 			return
 		}
 		kind = addedLine
 		text = line[1:]
-		h.newLeft--
+		hunk.newLeft--
 	case strings.HasPrefix(line, "-"):
-		if h.oldLeft == 0 {
+		if hunk.oldLeft == 0 {
 			return
 		}
 		kind = deletedLine
 		text = line[1:]
-		h.oldLeft--
+		hunk.oldLeft--
 	case strings.HasPrefix(line, " "):
-		if h.oldLeft == 0 || h.newLeft == 0 {
+		if hunk.oldLeft == 0 || hunk.newLeft == 0 {
 			return
 		}
 		text = line[1:]
-		h.oldLeft--
-		h.newLeft--
+		hunk.oldLeft--
+		hunk.newLeft--
 	default:
 		return
 	}
@@ -142,7 +142,7 @@ func parseHunkLine(h *diffHunk, line string, oldNo, newNo *int) {
 		item.newNo = *newNo
 		(*newNo)++
 	}
-	h.lines = append(h.lines, item)
+	hunk.lines = append(hunk.lines, item)
 }
 
 func cleanPath(path string) string {
