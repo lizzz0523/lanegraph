@@ -252,11 +252,13 @@ func wordDiff(oldText, newText string) ([]runeRange, []runeRange) {
 
 	oldMatched := make([]bool, n)
 	newMatched := make([]bool, m)
+	matched := 0
 	for i, j := 0, 0; i < n && j < m; {
 		switch {
 		case oldTokens[i].text == newTokens[j].text:
 			oldMatched[i] = true
 			newMatched[j] = true
+			matched++
 			i++
 			j++
 		case dp[i+1][j] >= dp[i][j+1]:
@@ -264,6 +266,12 @@ func wordDiff(oldText, newText string) ([]runeRange, []runeRange) {
 		default:
 			j++
 		}
+	}
+
+	// 和 git-split-diffs 一样按 token 数判断：改动比保留的还多时，
+	// 这行基本等于重写，逐词高亮只会变成噪声，退回整行背景。
+	if n+m-2*matched > matched {
+		return nil, nil
 	}
 
 	var oldRanges, newRanges []runeRange

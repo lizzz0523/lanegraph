@@ -64,3 +64,13 @@ func TestWordDiff(t *testing.T) {
 		t.Errorf("new range = %q, want xyz", string(got))
 	}
 }
+
+func TestWordDiffSkipsMostlyRewrittenLines(t *testing.T) {
+	oldRanges, newRanges := wordDiff(
+		`	output, err := gitOutput(ctx, repo, nil, "stash", "list", "--format=%gd%x00%H%x00%gs")`,
+		`	// 和 GitCommits 一样把提交的 parents、作者和时间一起取出，避免为展示 stash 再查一次 git。`,
+	)
+	if len(oldRanges) != 0 || len(newRanges) != 0 {
+		t.Fatalf("ranges = %v, %v, want none for mostly rewritten lines", oldRanges, newRanges)
+	}
+}
