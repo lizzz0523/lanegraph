@@ -24,6 +24,15 @@ make install
 
 The binary is placed in `$GOBIN` (`$(go env GOPATH)/bin` if unset); make sure it is on your `PATH`.
 
+## Usage
+
+```sh
+lanegraph            # open the repository in the current directory
+lanegraph /path/repo # open a specific repository
+```
+
+Press `?` to show key bindings, `q` to quit.
+
 ### Better diff display
 
 lanegraph auto-detects a diff highlighter on `PATH`, preferring `prism`, then `delta`, then `git-split-diffs`:
@@ -56,12 +65,3 @@ Measured on Apple M2 Pro (macOS, arm64) with `go test ./internal/core -run '^$' 
 | large (4000 lines) | 105 ms | 146 ms | 469 ms |
 
 Side-by-side results are within a few milliseconds of unified. Numbers are indicative; the machine and installed versions affect the results.
-
-## Usage
-
-```sh
-lanegraph            # open the repository in the current directory
-lanegraph /path/repo # open a specific repository
-```
-
-Press `?` to show key bindings, `q` to quit.

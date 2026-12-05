@@ -24,6 +24,15 @@ make install
 
 安装后二进制位于 `$GOBIN`（未设置时为 `$(go env GOPATH)/bin`），确保该目录在 `PATH` 中。
 
+## 使用
+
+```sh
+lanegraph            # 打开当前目录所在仓库
+lanegraph /path/repo # 打开指定仓库
+```
+
+按 `?` 查看快捷键，按 `q` 退出。
+
 ### 更好的 diff 显示
 
 lanegraph 会自动探测 `PATH` 中的 diff 着色器，优先使用 `prism`，其次 `delta`，再次 `git-split-diffs`：
@@ -56,12 +65,3 @@ lanegraph --colorizer=split-diffs
 | large（4000 行） | 105ms | 146ms | 469ms |
 
 side-by-side 与 unified 的差异在几毫秒内。数字仅供参考，实际结果取决于机器和安装的版本。
-
-## 使用
-
-```sh
-lanegraph            # 打开当前目录所在仓库
-lanegraph /path/repo # 打开指定仓库
-```
-
-按 `?` 查看快捷键，按 `q` 退出。
