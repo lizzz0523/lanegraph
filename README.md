@@ -19,7 +19,7 @@ Or build from source:
 ```sh
 git clone https://github.com/lizzz0523/lanegraph.git
 cd lanegraph
-go install .
+make install
 ```
 
 The binary is placed in `$GOBIN` (`$(go env GOPATH)/bin` if unset); make sure it is on your `PATH`.
