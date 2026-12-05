@@ -98,7 +98,7 @@ func renderUnified(b *strings.Builder, hunk diffHunk, highlighter *highlighter, 
 			if i == 0 {
 				b.WriteString(linePrefix(number, sign, line.kind, lnw))
 			} else {
-				b.WriteString(styledSpaces(lnw+4, bg))
+				b.WriteString(styledCells(lnw+4, " ", "", bg))
 			}
 			b.WriteString(renderSpans(chunk, contentWidth, bg))
 			b.WriteByte('\n')
@@ -115,7 +115,7 @@ func renderSideBySide(b *strings.Builder, hunk diffHunk, highlighter *highlighte
 	}
 
 	for _, row := range pairLines(hunk) {
-		oldBg, newBg := bgShade, bgShade
+		oldBg, newBg := "", ""
 		oldSign, newSign := " ", " "
 		if row.old != nil {
 			oldBg = lineBackground(row.old.kind)
@@ -153,23 +153,31 @@ func renderSideBySide(b *strings.Builder, hunk diffHunk, highlighter *highlighte
 
 			switch {
 			case row.old == nil:
-				b.WriteString(styledSpaces(prefixWidth, oldBg))
+				b.WriteString(styledCells(prefixWidth, "⢕", fgShade, ""))
 			case i == 0:
 				b.WriteString(linePrefix(row.old.oldNo, oldSign, row.old.kind, lnw))
 			default:
-				b.WriteString(styledSpaces(lnw+4, oldBg))
+				b.WriteString(styledCells(lnw+4, " ", "", oldBg))
 			}
-			b.WriteString(renderSpans(oldChunk, contentWidth, oldBg))
+			if row.old == nil {
+				b.WriteString(styledCells(contentWidth, "⢕", fgShade, ""))
+			} else {
+				b.WriteString(renderSpans(oldChunk, contentWidth, oldBg))
+			}
 
 			switch {
 			case row.new == nil:
-				b.WriteString(styledSpaces(prefixWidth, newBg))
+				b.WriteString(styledCells(prefixWidth, "⢕", fgShade, ""))
 			case i == 0:
 				b.WriteString(linePrefix(row.new.newNo, newSign, row.new.kind, lnw))
 			default:
-				b.WriteString(styledSpaces(lnw+4, newBg))
+				b.WriteString(styledCells(lnw+4, " ", "", newBg))
 			}
-			b.WriteString(renderSpans(newChunk, contentWidth, newBg))
+			if row.new == nil {
+				b.WriteString(styledCells(contentWidth, "⢕", fgShade, ""))
+			} else {
+				b.WriteString(renderSpans(newChunk, contentWidth, newBg))
+			}
 			b.WriteByte('\n')
 		}
 	}
@@ -193,7 +201,7 @@ func renderSpans(spans []span, width int, lineBg string) string {
 		used += uniseg.StringWidth(item.text)
 	}
 	if used < width {
-		b.WriteString(styledSpaces(width-used, lineBg))
+		b.WriteString(styledCells(width-used, " ", "", lineBg))
 	}
 	return b.String()
 }
@@ -355,12 +363,13 @@ func lineBackground(kind lineKind) string {
 	}
 }
 
-func styledSpaces(width int, background string) string {
+// styledCells 用 char 填满 width 个单元格，并套上指定的前景色和背景色。
+func styledCells(width int, char, fg, bg string) string {
 	if width <= 0 {
 		return ""
 	}
-	if background == "" {
-		return strings.Repeat(" ", width)
+	if fg == "" && bg == "" {
+		return strings.Repeat(char, width)
 	}
-	return background + strings.Repeat(" ", width) + ansiReset
+	return fg + bg + strings.Repeat(char, width) + ansiReset
 }

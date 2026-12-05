@@ -19,6 +19,9 @@ var (
 	fgDeleted  = ansiFg(204, 102, 102)
 	fgInserted = ansiFg(102, 204, 102)
 	fgMuted    = ansiFg(102, 102, 102)
+	// fgShade 是左右对照下某一侧没有对应行时的占位点阵色，
+	// 取在面板底色和选中色之间，鼠标悬停时选中色仍然更亮。
+	fgShade = ansiFg(58, 61, 68)
 
 	fgWordDeleted  = ansiFg(255, 204, 204)
 	bgWordDeleted  = ansiBg(144, 16, 17)
@@ -27,10 +30,6 @@ var (
 
 	bgDeleted  = ansiBg(59, 35, 35)
 	bgInserted = ansiBg(32, 53, 42)
-
-	// bgShade 是左右对照下某一侧没有对应行时的占位底色，
-	// 取在面板底色和选中色之间，鼠标悬停时选中色仍然更亮。
-	bgShade = ansiBg(58, 61, 68)
 
 	fgDeletedNo  = ansiFg(176, 88, 88)
 	bgDeletedNo  = ansiBg(51, 30, 30)
