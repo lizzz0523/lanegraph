@@ -3158,19 +3158,7 @@ func (t *TUI) showRefs(_ refsRequest, refs core.Refs, err error) {
 
 	stashesChanged := !sameStashes(t.Stashes, refs.Stashes)
 
-	t.Snapshot = refs.Snapshot
-	t.Worktrees = refs.Worktrees
-	t.Branches = refs.Branches
-	t.Tags = refs.Tags
-	t.Stashes = refs.Stashes
-	t.HeadRef = refs.HeadRef
-	t.HeadHash = refs.HeadHash
-	t.HeadBranch = refs.HeadBranch
-	t.Rebasing = refs.Rebasing
-	t.Merging = refs.Merging
-	t.Squashing = refs.Squashing
-	t.Reverting = refs.Reverting
-	t.CherryPicking = refs.CherryPicking
+	t.applyRefs(refs)
 
 	// 分支删除后清掉残留的过滤条件，提交列表也立即恢复完整。
 	// stash 增删后同样要重建列表，才能同步 stash 行；commits 正在刷新时交给 showCommits，
@@ -3193,6 +3181,23 @@ func (t *TUI) showRefs(_ refsRequest, refs core.Refs, err error) {
 			t.pendingCommit = t.HeadHash
 		}
 	}
+}
+
+// applyRefs 把 refs 快照写入 State。
+func (t *TUI) applyRefs(refs core.Refs) {
+	t.Snapshot = refs.Snapshot
+	t.Worktrees = refs.Worktrees
+	t.Branches = refs.Branches
+	t.Tags = refs.Tags
+	t.Stashes = refs.Stashes
+	t.HeadRef = refs.HeadRef
+	t.HeadHash = refs.HeadHash
+	t.HeadBranch = refs.HeadBranch
+	t.Rebasing = refs.Rebasing
+	t.Merging = refs.Merging
+	t.Squashing = refs.Squashing
+	t.Reverting = refs.Reverting
+	t.CherryPicking = refs.CherryPicking
 }
 
 // currentRef 返回引用列表当前选中节点的名字；分组标题和目录返回空。
@@ -3345,8 +3350,12 @@ func (t *TUI) showCommits(_ commitsRequest, commits []core.Commit, err error) {
 		t.statusDone("commits", "commits: "+err.Error())
 		return
 	}
+	t.applyCommits(commits)
 	t.statusDone("commits", "")
+}
 
+// applyCommits 用 commits 重建提交列表。
+func (t *TUI) applyCommits(commits []core.Commit) {
 	t.AllCommits = commits
 	t.setCommits(t.displayCommits())
 }
@@ -3656,6 +3665,11 @@ func (t *TUI) showLocalRunning(_ localFilesRequest) {
 }
 
 func (t *TUI) showLocal(_ localFilesRequest, changes []core.FileChange, err error) {
+	if err != nil {
+		t.applyChangesError(err)
+		t.statusDone("local", "")
+		return
+	}
 	// 刷新后尽量恢复原来的选中项，避免每次切 tab 都跳回第一项。
 	// 目录节点按完整路径恢复，这样 stage/unstage 目录后光标会跟到另一组。
 	previous := t.localChange()
@@ -3663,44 +3677,47 @@ func (t *TUI) showLocal(_ localFilesRequest, changes []core.FileChange, err erro
 	if previous.Path == "" {
 		target = folderPath(t.changeList.GetPath(t.changeList.GetCurrentNode()))
 	}
+	t.applyChanges(changes, previous, target)
+	t.statusDone("local", "")
+}
 
-	title := " local changes "
-	var changeRoot *tview.TreeNode
-	switch {
-	case err != nil:
-		changeRoot = tview.NewTreeNode("")
-		changeRoot.AddChild(tview.NewTreeNode(colorDanger.markup("error") + " " + tview.Escape(err.Error())))
-	default:
-		// 即使没有变更也保留分组 header，和初始化时的占位树保持一致，
-		// 避免第一次切到本页时列表从两组 header 跳成一行占位文本。
-		title = fmt.Sprintf(" local changes (%d) ", len(changes))
-		changeRoot = buildLocalTree(changes, t.selectedStyle, t.headerStyle)
-	}
-	t.changeList.SetTitle(title)
+// applyChanges 用 changes 重建本地变更列表；previous/target 用于恢复选中项，
+// 切换仓库时两者传空。只设置选中项，diff 由下一次 Draw 的 changed 回调发起。
+func (t *TUI) applyChanges(changes []core.FileChange, previous core.FileChange, target string) {
+	// 即使没有变更也保留分组 header，和初始化时的占位树保持一致，
+	// 避免第一次切到本页时列表从两组 header 跳成一行占位文本。
+	changeRoot := buildLocalTree(changes, t.selectedStyle, t.headerStyle)
+	t.changeList.SetTitle(fmt.Sprintf(" local changes (%d) ", len(changes)))
 	t.changeList.SetRoot(changeRoot)
 
-	switch {
-	case err != nil:
-		// 失败由 Task 记录，下次请求本地变更时会重试。
-		t.clearLocalDiff("failed to load local changes")
-	case len(changes) == 0:
+	if len(changes) == 0 {
 		t.clearLocalDiff("no changes")
-	default:
-		node := findLocalNode(changeRoot, previous)
-		if node == nil && target != "" {
-			node = findLocalFolder(changeRoot, target)
-		}
-		if node == nil {
-			node = firstFileNode(changeRoot)
-		}
-		if node == nil {
-			t.clearLocalDiff("select a file")
-			break
-		}
-		// 只设置选中项；下一次 Draw 的 changed 回调会统一发起 diff 请求。
-		t.changeList.SetCurrentNode(node)
+		return
 	}
-	t.statusDone("local", "")
+
+	node := findLocalNode(changeRoot, previous)
+	if node == nil && target != "" {
+		node = findLocalFolder(changeRoot, target)
+	}
+	if node == nil {
+		node = firstFileNode(changeRoot)
+	}
+	if node == nil {
+		t.clearLocalDiff("select a file")
+		return
+	}
+	// 只设置选中项；下一次 Draw 的 changed 回调会统一发起 diff 请求。
+	t.changeList.SetCurrentNode(node)
+}
+
+// applyChangesError 在本地变更加载失败时显示错误节点并清空 diff。
+func (t *TUI) applyChangesError(err error) {
+	changeRoot := tview.NewTreeNode("")
+	changeRoot.AddChild(tview.NewTreeNode(colorDanger.markup("error") + " " + tview.Escape(err.Error())))
+	t.changeList.SetTitle(" local changes ")
+	t.changeList.SetRoot(changeRoot)
+	// 失败由 Task 记录，下次请求本地变更时会重试。
+	t.clearLocalDiff("failed to load local changes")
 }
 
 // localChange 返回当前选中项对应的文件变更；目录/分组节点返回零值。
