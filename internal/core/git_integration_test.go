@@ -365,6 +365,55 @@ func TestGitWorktrees(t *testing.T) {
 
 	check(repo.dir, repo.dir)
 	check(linked, linked)
+
+	checkOnlyMain := func() {
+		t.Helper()
+		worktrees, err := GitWorktrees(ctx, repo.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(worktrees) != 1 {
+			t.Fatalf("GitWorktrees = %+v, want only the main worktree", worktrees)
+		}
+		path, err := filepath.EvalSymlinks(worktrees[0].Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if path != mainRoot {
+			t.Errorf("remaining worktree = %q, want main worktree %q", worktrees[0].Path, repo.dir)
+		}
+	}
+
+	// 干净的 worktree 可以直接删除，不需要 force。
+	if err := GitDeleteWorktree(ctx, repo.dir, linked, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(linked); !os.IsNotExist(err) {
+		t.Errorf("clean worktree still exists after delete: err = %v", err)
+	}
+	checkOnlyMain()
+
+	// 有本地改动时普通删除会返回 ErrWorktreeDirty，目录保留。
+	dirty := filepath.Join(t.TempDir(), "dirty")
+	repo.git("worktree", "add", "-q", "-b", "dirty", dirty)
+	if err := os.WriteFile(filepath.Join(dirty, "untracked.txt"), []byte("dirty\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := GitDeleteWorktree(ctx, repo.dir, dirty, false); !errors.Is(err, ErrWorktreeDirty) {
+		t.Errorf("GitDeleteWorktree(dirty) = %v, want ErrWorktreeDirty", err)
+	}
+	if _, err := os.Stat(dirty); err != nil {
+		t.Errorf("dirty worktree removed without force: %v", err)
+	}
+
+	if err := GitDeleteWorktree(ctx, repo.dir, dirty, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dirty); !os.IsNotExist(err) {
+		t.Errorf("dirty worktree still exists after force delete: err = %v", err)
+	}
+	checkOnlyMain()
 }
 
 func TestGitBranches(t *testing.T) {

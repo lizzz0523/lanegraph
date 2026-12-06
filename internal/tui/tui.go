@@ -967,19 +967,24 @@ func (t *TUI) setupUI() tview.Primitive {
 		SetFocusFunc(func() { t.setFocusBorder(worktreeList.Box, true) }).
 		SetBlurFunc(func() { t.setFocusBorder(worktreeList.Box, false) })
 
-	// 空格把仓库上下文切到选中的 worktree；当前工作区不重复切换。
+	// 空格把仓库上下文切到选中的 worktree；d 删除非主工作区。
 	worktreeList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if event.Key() != tcell.KeyRune || event.Rune() != keymap.worktreeSwitch {
+		if event.Key() != tcell.KeyRune {
 			return event
 		}
 		node := worktreeList.GetCurrentNode()
 		if node == nil {
 			return event
 		}
-		if worktree, ok := node.GetReference().(core.Worktree); ok {
-			t.switchWorktree(worktree)
+		switch event.Rune() {
+		case keymap.worktreeSwitch:
+			t.switchWorktree(node)
+			return nil
+		case keymap.worktreeDelete:
+			t.deleteWorktree(node)
+			return nil
 		}
-		return nil
+		return event
 	})
 
 	t.focusOnScrollTree(worktreeList, nil)
@@ -1322,11 +1327,16 @@ func (t *TUI) setupTasks() {
 
 	t.tasks.delete = async.New(async.Config[string, deleteRequest]{
 		Key: func(req deleteRequest) string {
+			if req.worktree.Path != "" {
+				return "worktree\x00" + req.worktree.Path
+			}
 			return fmt.Sprintf("%t\x00%s", req.force, req.name())
 		},
 		Run: func(ctx context.Context, req deleteRequest) (string, error) {
 			state := req.state
 			switch {
+			case req.worktree.Path != "":
+				return req.name(), state.DeleteWorktree(ctx, req.worktree, req.force)
 			case req.tag.Name != "":
 				return req.name(), state.DeleteTag(ctx, req.tag)
 			case req.stash.Name != "":
@@ -1835,7 +1845,11 @@ func (t *TUI) refreshWorktrees() {
 }
 
 // switchWorktree 把仓库上下文切到选中的 linked worktree。
-func (t *TUI) switchWorktree(worktree core.Worktree) {
+func (t *TUI) switchWorktree(node *tview.TreeNode) {
+	worktree, ok := node.GetReference().(core.Worktree)
+	if !ok {
+		return
+	}
 	if worktree.Current || t.tasks.busy() {
 		return
 	}
@@ -1844,7 +1858,53 @@ func (t *TUI) switchWorktree(worktree core.Worktree) {
 		t.statusDone("worktree", "cannot switch to "+worktree.Path)
 		return
 	}
-	t.executeRepoSwitch(worktree.Path)
+	t.executeRepoSwitch(worktree.Path, "")
+}
+
+// deleteWorktree 先弹窗确认，再删除 linked worktree。
+// 主工作区不能删除；删除当前工作区前先切回主工作区。
+func (t *TUI) deleteWorktree(node *tview.TreeNode) {
+	if t.tasks.delete == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
+		return
+	}
+	worktree, ok := node.GetReference().(core.Worktree)
+	if !ok {
+		return
+	}
+	if len(t.Worktrees) == 0 {
+		return
+	}
+	mainPath := t.Worktrees[0].Path
+	if worktree.Path == mainPath {
+		t.statusDone("delete", "cannot delete main worktree: "+worktree.Path)
+		return
+	}
+
+	message := fmt.Sprintf("Delete worktree %s?\n\n%s", tview.Escape(worktree.Path),
+		colorDanger.markup("This cannot be undone."))
+	if worktree.Current {
+		message += "\n\n" + colorMuted.markup("The current worktree will switch to the main worktree before deletion.")
+	}
+
+	const page = "delete-worktree"
+
+	prompt := tview.NewModal().
+		SetText(message).
+		AddButtons([]string{"Cancel", "Delete"}).
+		SetDoneFunc(func(buttonIndex int, _ string) {
+			t.promptVisible = false
+			t.closePopup(page)
+			if buttonIndex != 1 {
+				return
+			}
+			if worktree.Current {
+				t.executeRepoSwitch(mainPath, worktree.Path)
+			} else {
+				t.executeDelete(node, false)
+			}
+		})
+
+	t.setupPrompt(page, prompt)
 }
 
 // refreshRefs 按当前 Branches / Tags / Stashes 重建引用树；selected 为要选中的引用名，
@@ -1970,10 +2030,8 @@ func (t *TUI) pushStash() {
 		subject := strings.TrimSpace(prompt.GetInputText())
 		includeUntracked := prompt.IsChecked()
 		files := countLocalFiles(changes, includeUntracked)
-
 		t.promptVisible = false
 		t.closePopup(page)
-
 		if buttonIndex == 1 {
 			t.executeStash(subject, includeUntracked, files)
 		}
@@ -2049,10 +2107,8 @@ func (t *TUI) createRef(op createOp, commit *core.Commit) {
 				return
 			}
 		}
-
 		t.promptVisible = false
 		t.closePopup(page)
-
 		if buttonIndex == 1 {
 			t.executeCreate(op, name, commit)
 		}
@@ -4087,9 +4143,11 @@ func (t *TUI) createOpLabel(req createRequest, done bool) string {
 
 /** DELETE */
 
-// executeDelete 通过节点引用取分支或标签并强制执行，保证每次删除都真正执行 git 命令。
+// executeDelete 通过节点引用取分支、标签、stash 或 worktree 并强制执行，保证每次删除都真正执行 git 命令。
 func (t *TUI) executeDelete(node *tview.TreeNode, force bool) {
 	switch ref := node.GetReference().(type) {
+	case core.Worktree:
+		t.tasks.delete.Execute(deleteRequest{state: t.State, worktree: ref, force: force})
 	case core.Branch:
 		t.tasks.delete.Execute(deleteRequest{state: t.State, branch: ref, force: force})
 	case core.Tag:
@@ -4104,6 +4162,11 @@ func (t *TUI) showDeleteRunning(req deleteRequest) {
 }
 
 func (t *TUI) showDelete(req deleteRequest, _ string, err error) {
+	if errors.Is(err, core.ErrWorktreeDirty) {
+		t.statusDone("delete", "worktree "+req.name()+" has local changes")
+		t.promptForceDeleteWorktree(req.worktree)
+		return
+	}
 	if err != nil {
 		// git 的错误可能是多行，压成一行避免撑坏单行 statusBar。
 		message := strings.Join(strings.Fields(err.Error()), " ")
@@ -4117,10 +4180,41 @@ func (t *TUI) showDelete(req deleteRequest, _ string, err error) {
 	t.reloadCommits()
 }
 
+// promptForceDeleteWorktree 在 worktree 有本地改动时弹窗确认强制删除。
+func (t *TUI) promptForceDeleteWorktree(worktree core.Worktree) {
+	// 已有弹窗时只保留 statusBar 的提示，避免叠出多个弹窗。
+	if t.root == nil || t.popupVisible() {
+		return
+	}
+
+	message := fmt.Sprintf("Worktree %s contains modified or untracked files.\n\n%s",
+		tview.Escape(worktree.Path), colorDanger.markup("Force deleting it will lose those changes."))
+
+	const page = "force-delete-worktree"
+
+	prompt := tview.NewModal().
+		SetText(message).
+		AddButtons([]string{"Cancel", "Force Delete"}).
+		SetDoneFunc(func(buttonIndex int, _ string) {
+			t.promptVisible = false
+			t.closePopup(page)
+			if buttonIndex != 1 || t.worktreeList == nil {
+				return
+			}
+			if node := findWorktreeNode(t.worktreeList.GetRoot(), worktree.Path); node != nil {
+				t.executeDelete(node, true)
+			}
+		})
+
+	t.setupPrompt(page, prompt)
+}
+
 // deleteOpLabel 返回删除操作的进行中/完成文案。
 func (t *TUI) deleteOpLabel(req deleteRequest, done bool) string {
 	noun := ""
 	switch {
+	case req.worktree.Path != "":
+		noun = "worktree "
 	case req.tag.Name != "":
 		noun = "tag "
 	case req.branch.Remote:
@@ -4653,13 +4747,14 @@ func (t *TUI) changeOpLabel(req changeOpRequest, done bool) string {
 /** REPO SWITCH */
 
 // executeRepoSwitch 预加载 path 对应的新仓库；完成前保留旧界面，成功后再一次性替换。
-func (t *TUI) executeRepoSwitch(path string) {
+// deleteWorktree 非空时表示切换成功后继续删除该 worktree。
+func (t *TUI) executeRepoSwitch(path, deleteWorktree string) {
 	next := t.State.WithRepo(path)
 	// 取消旧仓库的在途请求并清掉对应状态，避免它们继续回写旧界面。
 	t.tasks.reset()
 	t.statusBusy = make(map[string]string)
 	t.statusMsg = ""
-	t.tasks.repoSwitch.Execute(repoSwitchRequest{state: next})
+	t.tasks.repoSwitch.Execute(repoSwitchRequest{state: next, deleteWorktree: deleteWorktree})
 }
 
 func (t *TUI) showRepoSwitchRunning(req repoSwitchRequest) {
@@ -4728,6 +4823,15 @@ func (t *TUI) showRepoSwitch(req repoSwitchRequest, res repoSwitchResult, err er
 
 	if t.notify != nil {
 		t.notify.setState(t.State)
+	}
+
+	// 删除当前 worktree 时先切到这里，切换成功后继续删除。
+	if path := req.deleteWorktree; path != "" {
+		if t.worktreeList != nil {
+			if node := findWorktreeNode(t.worktreeList.GetRoot(), path); node != nil {
+				t.executeDelete(node, false)
+			}
+		}
 	}
 }
 

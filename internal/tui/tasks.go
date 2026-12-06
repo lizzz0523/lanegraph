@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"path/filepath"
+
 	"github.com/lizzz0523/lanegraph/internal/async"
 	"github.com/lizzz0523/lanegraph/internal/core"
 )
@@ -76,16 +78,19 @@ type createRequest struct {
 
 // deleteRequest 是一次删除引用操作；force 仅对本地分支生效。
 type deleteRequest struct {
-	state  *core.State
-	branch core.Branch
-	tag    core.Tag
-	stash  core.Stash
-	force  bool
+	state    *core.State
+	worktree core.Worktree
+	branch   core.Branch
+	tag      core.Tag
+	stash    core.Stash
+	force    bool
 }
 
 // name 返回 task key 和状态栏文案使用的名字。
 func (r deleteRequest) name() string {
 	switch {
+	case r.worktree.Path != "":
+		return filepath.Base(r.worktree.Path)
 	case r.tag.Name != "":
 		return r.tag.Name
 	case r.stash.Name != "":
@@ -188,7 +193,11 @@ type changeOpRequest struct {
 }
 
 // repoSwitchRequest 是一次 worktree 切换：用 state 在后台读取新仓库的数据。
-type repoSwitchRequest struct{ state *core.State }
+// deleteWorktree 是切换成功后要继续删除的 worktree 路径；空表示普通切换。
+type repoSwitchRequest struct {
+	state          *core.State
+	deleteWorktree string
+}
 
 // repoSwitchResult 是切换仓库时要一次性应用到界面的数据。
 type repoSwitchResult struct {

@@ -210,6 +210,11 @@ func (s *State) RefsSnapshot(ctx context.Context) (string, error) {
 	return GitRefsSnapshot(ctx, s.Repo)
 }
 
+// DeleteWorktree 删除 linked worktree；主工作区由调用方拦截，force 为 true 时连同本地改动一起删除。
+func (s *State) DeleteWorktree(ctx context.Context, worktree Worktree, force bool) error {
+	return GitDeleteWorktree(ctx, s.Repo, worktree.Path, force)
+}
+
 // CheckoutBranch 切换分支并返回实际检出的本地分支名。
 func (s *State) CheckoutBranch(ctx context.Context, branch Branch) (string, error) {
 	return GitCheckoutBranch(ctx, s.Repo, branch)

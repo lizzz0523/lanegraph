@@ -153,6 +153,42 @@ func GitWorktrees(ctx context.Context, repo string) ([]Worktree, error) {
 	return worktrees, nil
 }
 
+// ErrWorktreeDirty 表示 worktree 有未提交改动或未跟踪文件，需要用户确认强制删除。
+var ErrWorktreeDirty = errors.New("worktree has local changes")
+
+// GitDeleteWorktree 删除 linked worktree；主工作区由调用方拦截。
+// 内部使用 git worktree remove；force 为 true 时连同本地改动一起删除。
+func GitDeleteWorktree(ctx context.Context, repo, path string, force bool) error {
+	if !force {
+		dirty, err := gitWorktreeDirty(ctx, path)
+		if err != nil {
+			return err
+		}
+		if dirty {
+			return ErrWorktreeDirty
+		}
+	}
+
+	args := []string{"worktree", "remove"}
+	if force {
+		args = append(args, "--force")
+	}
+	args = append(args, path)
+	if _, err := gitOutput(ctx, repo, nil, args...); err != nil {
+		return fmt.Errorf("git worktree remove error: %w", gitStderr(err))
+	}
+	return nil
+}
+
+// gitWorktreeDirty 判断 worktree 是否有未提交改动或未跟踪文件。
+func gitWorktreeDirty(ctx context.Context, path string) (bool, error) {
+	output, err := gitOutput(ctx, path, nil, "status", "--porcelain", "--untracked-files=normal")
+	if err != nil {
+		return false, fmt.Errorf("git status error: %w", gitStderr(err))
+	}
+	return strings.TrimSpace(output) != "", nil
+}
+
 type Branch struct {
 	Name   string
 	Hash   string
