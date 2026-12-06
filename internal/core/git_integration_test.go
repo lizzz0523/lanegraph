@@ -366,6 +366,48 @@ func TestGitWorktrees(t *testing.T) {
 	check(repo.dir, repo.dir)
 	check(linked, linked)
 
+	// locked 状态从 porcelain 的 locked 行读出，unlock 后恢复。
+	lockedState := func() bool {
+		t.Helper()
+		worktrees, err := GitWorktrees(ctx, repo.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target, err := filepath.EvalSymlinks(linked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, worktree := range worktrees {
+			path, err := filepath.EvalSymlinks(worktree.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if path == target {
+				return worktree.Locked
+			}
+		}
+		t.Fatalf("worktree %q not found in %+v", linked, worktrees)
+		return false
+	}
+
+	if err := GitSetWorktreeLock(ctx, repo.dir, linked, true); err != nil {
+		t.Fatal(err)
+	}
+	if !lockedState() {
+		t.Errorf("locked worktree Locked = false, want true")
+	}
+	if err := GitSetWorktreeLock(ctx, repo.dir, linked, false); err != nil {
+		t.Fatal(err)
+	}
+	if lockedState() {
+		t.Errorf("unlocked worktree Locked = true, want false")
+	}
+
+	// 主工作区不能锁定，git 会直接报错。
+	if err := GitSetWorktreeLock(ctx, repo.dir, repo.dir, true); err == nil {
+		t.Errorf("GitSetWorktreeLock(main worktree) = nil, want error")
+	}
+
 	checkOnlyMain := func() {
 		t.Helper()
 		worktrees, err := GitWorktrees(ctx, repo.dir)

@@ -967,7 +967,7 @@ func (t *TUI) setupUI() tview.Primitive {
 		SetFocusFunc(func() { t.setFocusBorder(worktreeList.Box, true) }).
 		SetBlurFunc(func() { t.setFocusBorder(worktreeList.Box, false) })
 
-	// 空格把仓库上下文切到选中的 worktree；d 删除非主工作区。
+	// 空格把仓库上下文切到选中的 worktree；d 删除非主工作区；l 切换锁定状态。
 	worktreeList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		if event.Key() != tcell.KeyRune {
 			return event
@@ -982,6 +982,9 @@ func (t *TUI) setupUI() tview.Primitive {
 			return nil
 		case keymap.worktreeDelete:
 			t.deleteWorktree(node)
+			return nil
+		case keymap.worktreeLock:
+			t.toggleWorktreeLock(node)
 			return nil
 		}
 		return event
@@ -1285,6 +1288,20 @@ func (t *TUI) setupTasks() {
 		Post:      post,
 		OnRunning: t.showHistoryDiffRunning,
 		OnResult:  t.showHistoryDiff,
+	})
+
+	t.tasks.worktreeLock = async.New(async.Config[string, worktreeLockRequest]{
+		Key: func(req worktreeLockRequest) string {
+			return fmt.Sprintf("%t\x00%s", req.locked, req.worktree.Path)
+		},
+		Run: func(ctx context.Context, req worktreeLockRequest) (string, error) {
+			return req.name(), req.state.SetWorktreeLock(ctx, req.worktree, req.locked)
+		},
+		Post:      post,
+		OnRunning: t.showWorktreeLockRunning,
+		OnResult:  t.showWorktreeLock,
+		NoCache:   true,
+		Exclusive: true,
 	})
 
 	t.tasks.checkout = async.New(async.Config[string, checkoutRequest]{
@@ -1879,6 +1896,11 @@ func (t *TUI) deleteWorktree(node *tview.TreeNode) {
 		t.statusDone("delete", "cannot delete main worktree: "+worktree.Path)
 		return
 	}
+	if worktree.Locked {
+		t.statusDone("delete", "worktree "+filepath.Base(worktree.Path)+" is locked, press "+
+			keyLabel(keymap.worktreeLock)+" to unlock first")
+		return
+	}
 
 	message := fmt.Sprintf("Delete worktree %s?\n\n%s", tview.Escape(worktree.Path),
 		colorDanger.markup("This cannot be undone."))
@@ -1905,6 +1927,22 @@ func (t *TUI) deleteWorktree(node *tview.TreeNode) {
 		})
 
 	t.setupPrompt(page, prompt)
+}
+
+// toggleWorktreeLock 锁定或解锁选中的 linked worktree；主工作区不能 lock。
+func (t *TUI) toggleWorktreeLock(node *tview.TreeNode) {
+	if t.tasks.worktreeLock == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
+		return
+	}
+	worktree, ok := node.GetReference().(core.Worktree)
+	if !ok {
+		return
+	}
+	if len(t.Worktrees) > 0 && worktree.Path == t.Worktrees[0].Path {
+		t.statusDone("worktree", "cannot lock main worktree: "+worktree.Path)
+		return
+	}
+	t.executeWorktreeLock(worktree, !worktree.Locked)
 }
 
 // refreshRefs 按当前 Branches / Tags / Stashes 重建引用树；selected 为要选中的引用名，
@@ -4058,6 +4096,51 @@ func (t *TUI) syncDiffViewWidth(view *diffView) {
 	}
 	t.diffWidth = width
 	t.refreshActiveDiff()
+}
+
+/** WORKTREE LOCK */
+
+// executeWorktreeLock 通过 Execute 强制执行锁定/解锁，保证每次操作都真正执行 git 命令。
+func (t *TUI) executeWorktreeLock(worktree core.Worktree, locked bool) {
+	t.tasks.worktreeLock.Execute(worktreeLockRequest{state: t.State, worktree: worktree, locked: locked})
+}
+
+func (t *TUI) showWorktreeLockRunning(req worktreeLockRequest) {
+	t.statusStart("worktree", t.worktreeLockLabel(req, false))
+}
+
+func (t *TUI) showWorktreeLock(req worktreeLockRequest, _ string, err error) {
+	if err != nil {
+		// git 的错误可能是多行，压成一行避免撑坏单行 statusBar。
+		message := strings.Join(strings.Fields(err.Error()), " ")
+		t.statusDone("worktree", "worktree lock failed: "+message)
+		return
+	}
+	t.statusDone("worktree", t.worktreeLockLabel(req, true))
+
+	// 先更新模型并重建面板，避免 refs 刷新回来之前再次 toggle 用旧状态判断方向。
+	for i := range t.Worktrees {
+		if t.Worktrees[i].Path == req.worktree.Path {
+			t.Worktrees[i].Locked = req.locked
+			break
+		}
+	}
+	t.refreshWorktrees()
+
+	// 再用 git 的真实数据覆盖，确保状态最终一致。
+	t.reloadRefs()
+}
+
+// worktreeLockLabel 返回锁定/解锁操作的进行中/完成文案。
+func (t *TUI) worktreeLockLabel(req worktreeLockRequest, done bool) string {
+	verb, past := "locking", "locked"
+	if !req.locked {
+		verb, past = "unlocking", "unlocked"
+	}
+	if done {
+		return past + " worktree " + req.name()
+	}
+	return verb + " worktree " + req.name()
 }
 
 /** CHECKOUT */

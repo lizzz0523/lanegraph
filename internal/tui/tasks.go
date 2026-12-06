@@ -47,6 +47,18 @@ type historyDiffRequest struct {
 	options core.DiffOptions
 }
 
+// worktreeLockRequest 是一次锁定/解锁 worktree 操作。
+type worktreeLockRequest struct {
+	state    *core.State
+	worktree core.Worktree
+	locked   bool
+}
+
+// name 返回 task key 和状态栏文案使用的名字。
+func (r worktreeLockRequest) name() string {
+	return filepath.Base(r.worktree.Path)
+}
+
 type checkoutRequest struct {
 	state  *core.State
 	branch core.Branch
@@ -224,14 +236,15 @@ type tasks struct {
 
 	// 操作任务不缓存，每次 Execute 都会真正执行；它们都标记为 Exclusive，
 	// 由 busy 统一判断，避免多个 git 写命令并发。
-	checkout *async.Task[string, checkoutRequest]
-	create   *async.Task[string, createRequest]
-	delete   *async.Task[string, deleteRequest]
-	stash    *async.Task[string, stashRequest]
-	apply    *async.Task[string, applyRequest]
-	sync     *async.Task[string, syncOpRequest]
-	commit   *async.Task[string, commitOpRequest]
-	change   *async.Task[string, changeOpRequest]
+	worktreeLock *async.Task[string, worktreeLockRequest]
+	checkout     *async.Task[string, checkoutRequest]
+	create       *async.Task[string, createRequest]
+	delete       *async.Task[string, deleteRequest]
+	stash        *async.Task[string, stashRequest]
+	apply        *async.Task[string, applyRequest]
+	sync         *async.Task[string, syncOpRequest]
+	commit       *async.Task[string, commitOpRequest]
+	change       *async.Task[string, changeOpRequest]
 
 	// repoSwitch 预加载新仓库的数据，成功后再一次性切换 State 和界面。
 	repoSwitch *async.Task[repoSwitchResult, repoSwitchRequest]
@@ -247,6 +260,7 @@ func (ts *tasks) all() []async.TaskHandle {
 		ts.localFiles,
 		ts.fileHistory,
 		ts.fileHistoryDiff,
+		ts.worktreeLock,
 		ts.checkout,
 		ts.create,
 		ts.delete,

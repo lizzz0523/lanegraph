@@ -9,13 +9,18 @@ import (
 	"github.com/rivo/tview"
 )
 
-// worktreeLabel 返回 worktree 的显示文本：当前工作区用绿色对勾，其他用灰色箭头。
+// worktreeLabel 返回 worktree 的显示文本：当前工作区用绿色对勾，其他用灰色箭头；
+// 锁定的工作区在名字前加红色感叹号。
 func worktreeLabel(worktree core.Worktree) string {
 	name := tview.Escape(filepath.Base(worktree.Path))
-	if worktree.Current {
-		return colorSuccess.markup("✓", true) + " " + colorText.markup(name, true)
+	locked := ""
+	if worktree.Locked {
+		locked = colorDanger.markup("!", true) + " "
 	}
-	return colorMuted.markup("⇄") + " " + name
+	if worktree.Current {
+		return colorSuccess.markup("✓", true) + " " + locked + colorText.markup(name, true)
+	}
+	return colorMuted.markup("⇄") + " " + locked + name
 }
 
 // buildWorktreeTree 按 git worktree list 的顺序建树：

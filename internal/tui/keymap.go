@@ -30,6 +30,7 @@ var keymap = struct {
 
 	worktreeSwitch rune
 	worktreeDelete rune
+	worktreeLock   rune
 
 	commitReset             rune
 	commitRebase            rune
@@ -89,6 +90,7 @@ var keymap = struct {
 
 	worktreeSwitch: ' ',
 	worktreeDelete: 'd',
+	worktreeLock:   'l',
 
 	commitReset:             'R',
 	commitRebase:            'r',
@@ -171,6 +173,7 @@ var keyBindings = []struct {
 	{"Worktrees", []keyBinding{
 		{keyLabel(keymap.worktreeSwitch), "Switch to worktree"},
 		{keyLabel(keymap.worktreeDelete), "Delete worktree"},
+		{keyLabel(keymap.worktreeLock), "Lock or unlock worktree"},
 	}},
 	{"All Commits", []keyBinding{
 		{keyLabel(keymap.commitReset), "Reset current branch to selected commit"},

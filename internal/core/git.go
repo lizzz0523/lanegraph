@@ -126,10 +126,12 @@ type Worktree struct {
 	Path string
 	// Current 表示这是当前进程所在的工作区。
 	Current bool
+	// Locked 表示工作区被 git worktree lock 锁定，防止被 prune 或 remove。
+	Locked bool
 }
 
 // GitWorktrees 返回仓库的全部工作区，主工作区排在最前面。
-// porcelain 里每个工作区以 worktree 行给出路径，随后的 HEAD、branch、detached、bare、locked 等行与展示无关，跳过。
+// porcelain 里每个工作区以 worktree 行给出路径，locked 行表示锁定；其余行与展示无关，跳过。
 func GitWorktrees(ctx context.Context, repo string) ([]Worktree, error) {
 	output, err := gitOutput(ctx, repo, nil, "worktree", "list", "--porcelain")
 	if err != nil {
@@ -141,14 +143,21 @@ func GitWorktrees(ctx context.Context, repo string) ([]Worktree, error) {
 
 	var worktrees []Worktree
 	for line := range strings.Lines(output) {
-		path, ok := strings.CutPrefix(strings.TrimRight(line, "\r\n"), "worktree ")
-		if !ok || path == "" {
+		line = strings.TrimRight(line, "\r\n")
+		if path, ok := strings.CutPrefix(line, "worktree "); ok {
+			if path == "" {
+				continue
+			}
+			worktrees = append(worktrees, Worktree{
+				Path:    path,
+				Current: filepath.Clean(resolveSymlinks(path)) == current,
+			})
 			continue
 		}
-		worktrees = append(worktrees, Worktree{
-			Path:    path,
-			Current: filepath.Clean(resolveSymlinks(path)) == current,
-		})
+		// locked 行可能带原因（locked <reason>），标记到上一条工作区。
+		if len(worktrees) > 0 && (line == "locked" || strings.HasPrefix(line, "locked ")) {
+			worktrees[len(worktrees)-1].Locked = true
+		}
 	}
 	return worktrees, nil
 }
@@ -176,6 +185,19 @@ func GitDeleteWorktree(ctx context.Context, repo, path string, force bool) error
 	args = append(args, path)
 	if _, err := gitOutput(ctx, repo, nil, args...); err != nil {
 		return fmt.Errorf("git worktree remove error: %w", gitStderr(err))
+	}
+	return nil
+}
+
+// GitSetWorktreeLock 锁定或解锁 linked worktree；主工作区由调用方拦截。
+// locked 为 true 时执行 git worktree lock，否则执行 unlock。
+func GitSetWorktreeLock(ctx context.Context, repo, path string, locked bool) error {
+	action := "lock"
+	if !locked {
+		action = "unlock"
+	}
+	if _, err := gitOutput(ctx, repo, nil, "worktree", action, path); err != nil {
+		return fmt.Errorf("git worktree %s error: %w", action, gitStderr(err))
 	}
 	return nil
 }

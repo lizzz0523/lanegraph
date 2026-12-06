@@ -215,6 +215,11 @@ func (s *State) DeleteWorktree(ctx context.Context, worktree Worktree, force boo
 	return GitDeleteWorktree(ctx, s.Repo, worktree.Path, force)
 }
 
+// SetWorktreeLock 锁定或解锁 linked worktree；主工作区由调用方拦截。
+func (s *State) SetWorktreeLock(ctx context.Context, worktree Worktree, locked bool) error {
+	return GitSetWorktreeLock(ctx, s.Repo, worktree.Path, locked)
+}
+
 // CheckoutBranch 切换分支并返回实际检出的本地分支名。
 func (s *State) CheckoutBranch(ctx context.Context, branch Branch) (string, error) {
 	return GitCheckoutBranch(ctx, s.Repo, branch)
