@@ -118,11 +118,11 @@ func binaryDiffSummary(ctx context.Context, repo string, change FileChange, old,
 func joinBinarySides(old, new string, hasOld, hasNew bool) string {
 	switch {
 	case hasOld && hasNew:
-		return diffDeletedFg + old + ansiDefaultFg + " → " + diffInsertedFg + new + ansiDefaultFg
+		return fgDeleted + old + ansiDefaultFg + " → " + fgInserted + new + ansiDefaultFg
 	case hasNew:
-		return diffInsertedFg + new + ansiDefaultFg
+		return fgInserted + new + ansiDefaultFg
 	case hasOld:
-		return diffDeletedFg + old + ansiDefaultFg
+		return fgDeleted + old + ansiDefaultFg
 	default:
 		return ""
 	}

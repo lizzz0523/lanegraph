@@ -41,8 +41,8 @@ func TestRewriteSplitDiffHunkHeader(t *testing.T) {
 		t.Fatalf("hunk header did not match: %q", line)
 	}
 
-	want := style + diffDeletedFg + "-1,4" +
-		style + " " + diffInsertedFg + "+1,5" +
+	want := style + fgDeleted + "-1,4" +
+		style + " " + fgInserted + "+1,5" +
 		style + " context\x1b[39m"
 	if got := rewriteSplitDiffHunkHeader(match); got != want {
 		t.Errorf("rewriteSplitDiffHunkHeader() = %q, want %q", got, want)

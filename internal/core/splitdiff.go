@@ -168,11 +168,11 @@ func rewriteSplitDiffOutput(output string) string {
 func rewriteSplitDiffHunkHeader(match []string) string {
 	var b strings.Builder
 	b.WriteString(match[1])
-	b.WriteString(diffDeletedFg)
+	b.WriteString(fgDeleted)
 	b.WriteString(match[2])
 	b.WriteString(match[1])
 	b.WriteString(" ")
-	b.WriteString(diffInsertedFg)
+	b.WriteString(fgInserted)
 	b.WriteString(match[3])
 	b.WriteString(match[1])
 	b.WriteString(match[4])

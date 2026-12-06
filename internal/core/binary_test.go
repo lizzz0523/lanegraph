@@ -129,8 +129,8 @@ func TestGitFileDiffBinary(t *testing.T) {
 	for _, want := range []string{
 		ansiBold + "Binary file" + ansiNormal,
 		ansiDim + "size: " + ansiNormal,
-		diffDeletedFg,
-		diffInsertedFg,
+		fgDeleted,
+		fgInserted,
 	} {
 		if !strings.Contains(diff, want) {
 			t.Errorf("diff %q does not contain %q", diff, want)

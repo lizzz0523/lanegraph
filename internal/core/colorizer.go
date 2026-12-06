@@ -3,8 +3,30 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
 	"slices"
+)
+
+func ansiFg(r, g, b uint8) string {
+	return fmt.Sprintf("\x1b[38;2;%d;%d;%dm", r, g, b)
+}
+
+// 通用 ANSI 属性
+const (
+	ansiBold      = "\x1b[1m"
+	ansiDim       = "\x1b[2m"
+	ansiNormal    = "\x1b[22m" // 关闭 bold/dim
+	ansiDefaultFg = "\x1b[39m"
+)
+
+// diff 展示使用的 ANSI 序列；旧/新色与主题里删除行、新增行的前景色一致。
+var (
+	// diff hunk 标题色，与 split-diffs 主题一致
+	fgHunk = ansiFg(255, 221, 153)
+	// diff 旧/新侧语义色
+	fgDeleted  = ansiFg(204, 102, 102)
+	fgInserted = ansiFg(102, 204, 102)
 )
 
 // DiffColorizer 是 diff 着色器。
@@ -14,21 +36,6 @@ const (
 	ColorizerPrism     DiffColorizer = iota // prism
 	ColorizerDelta                          // delta
 	ColorizerSplitDiff                      // git-split-diffs
-)
-
-// diff 展示使用的 ANSI 序列；旧/新色与主题里删除行、新增行的前景色一致。
-const (
-	// diff 旧/新侧语义色
-	diffDeletedFg  = "\x1b[38;2;204;102;102m"
-	diffInsertedFg = "\x1b[38;2;102;204;102m"
-	// diff hunk 标题色，与 split-diffs 主题一致
-	diffHeaderFg = "\x1b[38;2;255;221;153m"
-
-	// 通用 ANSI 属性
-	ansiBold      = "\x1b[1m"
-	ansiDim       = "\x1b[2m"
-	ansiNormal    = "\x1b[22m" // 关闭 bold/dim
-	ansiDefaultFg = "\x1b[39m"
 )
 
 // detectDiffColorizers 按优先级探测 PATH 中可用的 diff 着色器；

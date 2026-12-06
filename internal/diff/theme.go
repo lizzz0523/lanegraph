@@ -10,12 +10,15 @@ func ansiBg(r, g, b uint8) string {
 	return fmt.Sprintf("\x1b[48;2;%d;%d;%dm", r, g, b)
 }
 
-const ansiReset = "\x1b[0m"
+const (
+	ansiReset = "\x1b[0m"
+	ansiDim   = "\x1b[2m"
+)
 
 var (
 	fgText     = ansiFg(212, 212, 212)
 	fgHunk     = ansiFg(255, 221, 153)
-	fgBorder   = "\x1b[2m" + ansiFg(255, 241, 214)
+	fgBorder   = ansiDim + ansiFg(255, 241, 214)
 	fgDeleted  = ansiFg(204, 102, 102)
 	fgInserted = ansiFg(102, 204, 102)
 	fgMuted    = ansiFg(102, 102, 102)

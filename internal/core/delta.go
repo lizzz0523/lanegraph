@@ -92,7 +92,7 @@ func rewriteDeltaOutput(output string, width int) string {
 		if match := deltaHunkHeader.FindStringSubmatch(line); match != nil {
 			styled = rewriteDeltaHunkHeader(match)
 		} else if strings.HasPrefix(line, "@@") {
-			styled = diffHeaderFg + line
+			styled = fgHunk + line
 		} else {
 			out = append(out, line)
 			continue
@@ -109,14 +109,14 @@ func rewriteDeltaOutput(output string, width int) string {
 // 旧/新范围分别着红/绿；结尾 reset 由调用方统一追加。
 func rewriteDeltaHunkHeader(match []string) string {
 	var b strings.Builder
-	b.WriteString(diffHeaderFg)
-	b.WriteString(diffDeletedFg)
+	b.WriteString(fgHunk)
+	b.WriteString(fgDeleted)
 	b.WriteString(match[1])
-	b.WriteString(diffHeaderFg)
+	b.WriteString(fgHunk)
 	b.WriteString(" ")
-	b.WriteString(diffInsertedFg)
+	b.WriteString(fgInserted)
 	b.WriteString(match[2])
-	b.WriteString(diffHeaderFg)
+	b.WriteString(fgHunk)
 	b.WriteString(strings.TrimPrefix(match[3], " @@"))
 	return b.String()
 }
