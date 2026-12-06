@@ -83,6 +83,7 @@ type TUI struct {
 	pendingRefHead    bool              // 下次 refs 刷新后要选中刷新后的 HEAD 引用
 	pendingCommit     string            // 下次 commits 刷新后要选中的 commit hash
 	pendingCommitHead bool              // 下次 refs 刷新后要选中刷新后的 HEAD 提交
+	refFilterText     string            // 引用过滤条件的真实状态；refFilter 控件只负责输入和展示
 	refFolderExpanded map[string]bool   // 用户手动展开过的引用树目录，按目录 key 记录
 	refMarquee        *refMarquee       // 引用列表当前的跑马灯状态；nil 表示没有
 	refHover          *refHover         // 鼠标停稳后待启动的跑马灯；nil 表示没有
@@ -270,7 +271,8 @@ func (t *TUI) Run() error {
 			t.openConsole()
 			return nil
 		case event.Key() == tcell.KeyEscape && filtering:
-			t.refFilter.SetText("", false)
+			t.setRefFilter("")
+			t.refreshRefs(t.currentRef())
 			app.SetFocus(t.refList)
 			return nil
 		// commit 输入框里 Esc 回到 local changes 列表。
@@ -845,6 +847,12 @@ func (t *TUI) setupUI() tview.Primitive {
 		SetBlurFunc(func() { t.setFocusBorder(refFilter.Box, false) })
 
 	refFilter.SetChangedFunc(func() {
+		text := refFilter.GetText()
+		// 程序化同步（setRefFilter）时文本已经写入状态，不在这里重复重建。
+		if text == t.refFilterText {
+			return
+		}
+		t.refFilterText = text
 		t.refreshRefs(t.currentRef())
 	})
 
@@ -1553,6 +1561,15 @@ func (t *TUI) setFocusBorder(box *tview.Box, focused bool) {
 	box.SetBorderColor(color).SetTitleColor(color)
 }
 
+// setRefFilter 同步过滤框文字和状态；不触发重建，由调用方决定何时刷新。
+func (t *TUI) setRefFilter(text string) {
+	t.refFilterText = text
+	if t.refFilter != nil {
+		// ChangedFunc 会看到控件文本和状态相同而直接返回。
+		t.refFilter.SetText(text, false)
+	}
+}
+
 /** EVENT */
 
 // suspend 让 tview 暂时释放终端，再把自己停到后台。
@@ -1783,9 +1800,7 @@ func (t *TUI) switchRepo(path string) {
 	if t.mainTabs != nil {
 		t.mainTabs.SetTitle(" " + t.RepoName + " ")
 	}
-	if t.refFilter != nil {
-		t.refFilter.SetText("", false)
-	}
+	t.setRefFilter("")
 	t.refreshRefs("")
 	t.refreshWorktrees()
 	t.refreshHeadLabel()
@@ -1816,10 +1831,7 @@ func (t *TUI) refreshRefs(selected string) {
 	}
 	t.stopRefMarquee()
 
-	filter := ""
-	if t.refFilter != nil {
-		filter = strings.ToLower(strings.TrimSpace(t.refFilter.GetText()))
-	}
+	filter := strings.ToLower(strings.TrimSpace(t.refFilterText))
 
 	refRoot := buildRefTree(t.Branches, t.Tags, t.Stashes, t.RefSelection, filter, t.HeadBranch, t.syncRef, t.syncSpinner.frame(), t.refFolderExpanded, t.headerStyle, t.headerSelectedStyle, t.selectedStyle)
 	t.refList.SetRoot(refRoot)
