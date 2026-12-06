@@ -118,6 +118,8 @@ type TUI struct {
 	consoleVisible bool          // Debug 控制台是否正在显示
 
 	quitting bool // 退出流程已启动，忽略重复退出
+	// switching 表示正在预加载新仓库；期间旧界面保持不变，输入暂时屏蔽。
+	switching bool
 
 	tasks  tasks
 	notify *notify
@@ -150,6 +152,10 @@ func (t *TUI) Run() error {
 	// 滚轮滚动时指针不动，不会产生 MouseMove，需要在这里主动取消跑马灯；
 	// 滚动本身会触发一次绘制，所以不用 ForceDraw。
 	app.SetMouseCapture(func(event *tcell.EventMouse, action tview.MouseAction) (*tcell.EventMouse, tview.MouseAction) {
+		// 切换仓库期间屏蔽点击和滚轮；鼠标移动只用于悬停，放行。
+		if t.switching && action != tview.MouseMove {
+			return nil, tview.MouseConsumed
+		}
 		x, y := event.Position()
 		switch action {
 		case tview.MouseMove:
@@ -163,6 +169,14 @@ func (t *TUI) Run() error {
 	})
 
 	app.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		// 切换仓库期间旧界面还在，新仓库数据尚未就绪；先屏蔽输入，Ctrl+C 仍可退出。
+		if t.switching {
+			if event.Key() == tcell.KeyCtrlC {
+				t.quit()
+			}
+			return nil
+		}
+
 		// 弹窗显示时，Esc/q 只关闭弹窗；Ctrl+C 仍然随时可退出。
 		// Tab/Backtab 在弹窗内部循环焦点。
 		if t.helpVisible {
@@ -1443,6 +1457,33 @@ func (t *TUI) setupTasks() {
 		NoCache:   true,
 		Exclusive: true,
 	})
+
+	// 切换 worktree 时先把新仓库的数据全部读出来，成功后再一次性替换界面，
+	// 避免"清空旧数据 -> 分几次加载"造成闪烁。
+	t.tasks.repoSwitch = async.New(async.Config[repoSwitchResult, repoSwitchRequest]{
+		Key: func(repoSwitchRequest) string { return "repo-switch" },
+		Run: func(ctx context.Context, req repoSwitchRequest) (repoSwitchResult, error) {
+			refs, err := req.state.Refs(ctx)
+			if err != nil {
+				return repoSwitchResult{}, err
+			}
+			// commits / changes 加载失败不影响切换本身，各自在对应面板提示。
+			commits, commitsErr := req.state.History(ctx)
+			changes, changesErr := req.state.LocalFiles(ctx)
+			return repoSwitchResult{
+				refs:       refs,
+				commits:    commits,
+				commitsErr: commitsErr,
+				changes:    changes,
+				changesErr: changesErr,
+			}, nil
+		},
+		Post:      post,
+		OnRunning: t.showRepoSwitchRunning,
+		OnResult:  t.showRepoSwitch,
+		NoCache:   true,
+		Exclusive: true,
+	})
 }
 
 // setupNotify 在 app 就绪后启动外部变化监听，终端焦点事件由 screen 转给 notify。
@@ -1788,51 +1829,7 @@ func (t *TUI) switchWorktree(worktree core.Worktree) {
 		t.statusDone("worktree", "cannot switch to "+worktree.Path)
 		return
 	}
-	t.switchRepo(worktree.Path)
-}
-
-// switchRepo 把 TUI 的仓库上下文切到 path，并清掉上一个工作区的数据和缓存。
-func (t *TUI) switchRepo(path string) {
-	// 先让所有在途请求失效，避免旧仓库的结果回写到新工作区。
-	t.tasks.reset()
-	t.stopSyncSpinner()
-	t.stopRefMarquee()
-	t.cancelRefHover()
-
-	// 旧任务持有旧的 State 指针；WithRepo 返回新 State，旧 State 保持不变。
-	t.State = t.State.WithRepo(path)
-	t.setCompare(nil)
-	// 切换 worktree 会换 HEAD：refs 刷新后要把引用列表和 commit 列表都定位到 HEAD。
-	t.pendingRef = pending{kind: pendingHead}
-	t.pendingCommit = pending{kind: pendingHead}
-	t.refFolderExpanded = nil
-	t.statusBusy = make(map[string]string)
-	t.statusMsg = ""
-
-	if t.mainTabs != nil {
-		t.mainTabs.SetTitle(" " + t.RepoName + " ")
-	}
-	t.setRefFilter("")
-	t.refreshRefs("")
-	t.refreshWorktrees()
-	t.refreshHeadLabel()
-	t.renderInProgressActions()
-
-	// 旧列表保留下来会让用户在新仓库里对旧路径或旧 hash 执行操作，必须立即清空。
-	t.setCommits(nil)
-	t.changeList.SetTitle(" local changes ")
-	t.changeList.SetRoot(buildLocalTree(nil, t.selectedStyle, t.headerStyle))
-	t.clearLocalDiff("select a file")
-	t.commitSubject.SetText("", false)
-	t.commitDescription.SetText("", false)
-	t.amendCheck.SetChecked(false)
-
-	if t.notify != nil {
-		t.notify.setState(t.State)
-	}
-
-	t.statusDone("worktree", "switched to "+t.RepoName)
-	t.refreshTab(t.activeTab)
+	t.beginSwitchRepo(worktree.Path)
 }
 
 // refreshRefs 按当前 Branches / Tags / Stashes 重建引用树；selected 为要选中的引用名，
@@ -4635,6 +4632,87 @@ func (t *TUI) changeOpLabel(req changeOpRequest, done bool) string {
 			return "discarded " + path
 		}
 		return "discarding " + path
+	}
+}
+
+/** REPO SWITCH */
+
+// beginSwitchRepo 预加载 path 对应的新仓库；完成前保留旧界面，成功后再一次性替换。
+func (t *TUI) beginSwitchRepo(path string) {
+	next := t.State.WithRepo(path)
+	// 取消旧仓库的在途请求并清掉对应状态，避免它们继续回写旧界面。
+	t.tasks.reset()
+	t.statusBusy = make(map[string]string)
+	t.statusMsg = ""
+	t.tasks.repoSwitch.Execute(repoSwitchRequest{state: next})
+}
+
+func (t *TUI) showRepoSwitchRunning(req repoSwitchRequest) {
+	t.switching = true
+	t.statusStart("worktree", "switching to "+req.state.RepoName)
+}
+
+// showRepoSwitch 在新仓库数据就绪后一次性切换 State 和界面。
+func (t *TUI) showRepoSwitch(req repoSwitchRequest, res repoSwitchResult, err error) {
+	t.switching = false
+	if err != nil {
+		message := strings.Join(strings.Fields(err.Error()), " ")
+		t.statusDone("worktree", "cannot switch to "+req.state.RepoName+": "+message)
+		// beginSwitchRepo 取消了旧仓库的在途请求，重新加载当前仓库。
+		t.refreshTab(t.activeTab)
+		return
+	}
+
+	t.stopSyncSpinner()
+	t.stopRefMarquee()
+	t.cancelRefHover()
+
+	// 旧任务持有旧的 State 指针；WithRepo 返回新 State，旧 State 保持不变。
+	t.State = req.state
+	t.setCompare(nil)
+	t.pendingRef = pending{}
+	t.pendingCommit = pending{}
+	t.refFolderExpanded = nil
+
+	t.applyRefs(res.refs)
+
+	if t.mainTabs != nil {
+		t.mainTabs.SetTitle(" " + t.RepoName + " ")
+	}
+	t.setRefFilter("")
+	t.refreshRefs(t.HeadRef)
+	t.refreshWorktrees()
+	t.refreshHeadLabel()
+	t.renderInProgressActions()
+
+	// 先清掉旧仓库的提交/文件列表，再选中新 HEAD，避免旧路径或旧 hash 留在界面上。
+	t.setCommits(nil)
+	if res.commitsErr == nil {
+		t.pendingCommit = pending{kind: pendingValue, value: res.refs.HeadHash}
+		t.applyCommits(res.commits)
+	}
+
+	// 本地变更一起应用，两个 tab 都不会残留旧仓库的路径。
+	if res.changesErr != nil {
+		t.applyChangesError(res.changesErr)
+	} else {
+		t.applyChanges(res.changes, core.FileChange{}, "")
+	}
+
+	t.commitSubject.SetText("", false)
+	t.commitDescription.SetText("", false)
+	t.amendCheck.SetChecked(false)
+
+	t.statusBusy = make(map[string]string)
+	t.statusMsg = ""
+	message := "switched to " + t.RepoName
+	if res.commitsErr != nil {
+		message += "; commits: " + strings.Join(strings.Fields(res.commitsErr.Error()), " ")
+	}
+	t.statusDone("worktree", message)
+
+	if t.notify != nil {
+		t.notify.setState(t.State)
 	}
 }
 

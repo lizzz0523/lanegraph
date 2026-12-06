@@ -187,6 +187,18 @@ type changeOpRequest struct {
 	path    string // 状态栏文案：单文件为文件路径，目录为目录路径
 }
 
+// repoSwitchRequest 是一次 worktree 切换：用 state 在后台读取新仓库的数据。
+type repoSwitchRequest struct{ state *core.State }
+
+// repoSwitchResult 是切换仓库时要一次性应用到界面的数据。
+type repoSwitchResult struct {
+	refs       core.Refs
+	commits    []core.Commit
+	commitsErr error
+	changes    []core.FileChange
+	changesErr error
+}
+
 // tasks 汇总 TUI 使用的全部异步任务。
 type tasks struct {
 	refs    *async.Task[core.Refs, refsRequest]
@@ -211,6 +223,9 @@ type tasks struct {
 	sync     *async.Task[string, syncOpRequest]
 	commit   *async.Task[string, commitOpRequest]
 	change   *async.Task[string, changeOpRequest]
+
+	// repoSwitch 预加载新仓库的数据，成功后再一次性切换 State 和界面。
+	repoSwitch *async.Task[repoSwitchResult, repoSwitchRequest]
 }
 
 func (ts *tasks) all() []async.TaskHandle {
@@ -231,6 +246,7 @@ func (ts *tasks) all() []async.TaskHandle {
 		ts.sync,
 		ts.commit,
 		ts.change,
+		ts.repoSwitch,
 	}
 }
 
