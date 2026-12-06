@@ -258,6 +258,10 @@ func (t *TUI) Run() error {
 		case event.Key() == tcell.KeyCtrlC || (event.Key() == tcell.KeyRune && event.Rune() == keymap.quit && !typing && !t.popupVisible()):
 			t.quit()
 			return nil
+		// Ctrl+Z 像 vim 一样退到后台；输入框里同样生效。
+		case event.Key() == tcell.KeyCtrlZ:
+			t.suspend()
+			return nil
 		case event.Key() == tcell.KeyF12 && t.Debug && !t.popupVisible():
 			t.openConsole()
 			return nil
@@ -1503,6 +1507,13 @@ func (t *TUI) setFocusBorder(box *tview.Box, focused bool) {
 }
 
 /** EVENT */
+
+// suspend 让 tview 暂时释放终端，再把自己停到后台。
+// 先恢复终端再发 SIGTSTP，shell 才能正常显示提示符；fg 回来后
+// Application.Suspend 会重新进入终端界面并触发整屏重绘。
+func (t *TUI) suspend() {
+	t.app.Suspend(suspendProcess)
+}
 
 // quit 先停止 Task，再等后台 goroutine 退出，最后停止事件循环。
 // 不能在事件循环里同步等待，否则 Post 无法被消费。
