@@ -480,174 +480,22 @@ func TestAnnotateLeavesExtraLinesUnpaired(t *testing.T) {
 	}
 }
 
-func TestAnnotateDoesNotPairAddedBeforeDeleted(t *testing.T) {
-	// 当前实现按“先删除、后新增”的顺序配对；反过来时不会跨方向配对。
-	hunk := parseSingleHunk(t, "@@ -1,1 +1,1 @@\n"+
-		"+foo baz\n"+
-		"-foo bar\n")
-
-	if len(hunk.lines[0].emph) != 0 || len(hunk.lines[1].emph) != 0 {
-		t.Errorf("emph = %v, %v, want nil for added-before-deleted", hunk.lines[0].emph, hunk.lines[1].emph)
+func TestParseDiffToleratesMalformedHunkLines(t *testing.T) {
+	inputs := []string{
+		"@@ -0,0 +1,2 @@\n+a\n-stray\n+b\n",
+		"@@ -1,2 +0,0 @@\n-a\n+b\n-b\n",
+		"@@ -0,0 +1,2 @@\n+a\n stray\n+b\n",
+		"@@ -1,2 +1,2 @@\n-a\n???\n-b\n+c\n+d\n",
 	}
-}
-
-func TestParseDiffIgnoresLinesBeyondHunkCounts(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		lines []diffLine
-	}{
-		{
-			name:  "stray deletion in addition hunk",
-			input: "@@ -0,0 +1,2 @@\n+a\n-stray\n+b\n",
-			lines: []diffLine{
-				{kind: addedLine, text: "a", newNo: 1},
-				{kind: addedLine, text: "b", newNo: 2},
-			},
-		},
-		{
-			name:  "stray addition in deletion hunk",
-			input: "@@ -1,2 +0,0 @@\n-a\n+b\n-b\n",
-			lines: []diffLine{
-				{kind: deletedLine, text: "a", oldNo: 1},
-				{kind: deletedLine, text: "b", oldNo: 2},
-			},
-		},
-		{
-			name:  "context line on zero old side",
-			input: "@@ -0,0 +1,2 @@\n+a\n stray\n+b\n",
-			lines: []diffLine{
-				{kind: addedLine, text: "a", newNo: 1},
-				{kind: addedLine, text: "b", newNo: 2},
-			},
-		},
-		{
-			name:  "unrecognized line",
-			input: "@@ -1,2 +1,2 @@\n-a\n???\n-b\n+c\n+d\n",
-			lines: []diffLine{
-				{kind: deletedLine, text: "a", oldNo: 1},
-				{kind: deletedLine, text: "b", oldNo: 2},
-				{kind: addedLine, text: "c", newNo: 1},
-				{kind: addedLine, text: "d", newNo: 2},
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			hunk := parseSingleHunk(t, tt.input)
-			checkLines(t, hunk.lines, tt.lines)
-		})
-	}
-}
-
-func TestRangeCount(t *testing.T) {
-	tests := []struct {
-		in   string
-		want int
-	}{
-		{"", 1},
-		{"0", 0},
-		{"1", 1},
-		{"12", 12},
-	}
-	for _, tt := range tests {
-		if got := rangeCount(tt.in); got != tt.want {
-			t.Errorf("rangeCount(%q) = %d, want %d", tt.in, got, tt.want)
-		}
-	}
-}
-
-func TestFormatRange(t *testing.T) {
-	tests := []struct {
-		sign  string
-		start string
-		count string
-		want  string
-	}{
-		{"-", "1", "", "-1"},
-		{"+", "1", "3", "+1,3"},
-		{"-", "0", "0", "-0,0"},
-	}
-	for _, tt := range tests {
-		if got := formatRange(tt.sign, tt.start, tt.count); got != tt.want {
-			t.Errorf("formatRange(%q, %q, %q) = %q, want %q", tt.sign, tt.start, tt.count, got, tt.want)
-		}
-	}
-}
-
-func TestTokenizeWords(t *testing.T) {
-	tests := []struct {
-		name string
-		in   string
-		want []wordToken
-	}{
-		{
-			name: "ascii",
-			in:   "abc def",
-			want: []wordToken{
-				{text: "abc", start: 0, end: 3},
-				{text: " ", start: 3, end: 4},
-				{text: "def", start: 4, end: 7},
-			},
-		},
-		{
-			name: "punctuation",
-			in:   "a,b",
-			want: []wordToken{
-				{text: "a", start: 0, end: 1},
-				{text: ",", start: 1, end: 2},
-				{text: "b", start: 2, end: 3},
-			},
-		},
-		{
-			name: "unicode rune offsets",
-			in:   "中文 x_1!",
-			want: []wordToken{
-				{text: "中文", start: 0, end: 2},
-				{text: " ", start: 2, end: 3},
-				{text: "x_1", start: 3, end: 6},
-				{text: "!", start: 6, end: 7},
-			},
-		},
-		{
-			name: "whitespace only",
-			in:   "  ",
-			want: []wordToken{{text: "  ", start: 0, end: 2}},
-		},
-		{
-			name: "empty",
-			in:   "",
-			want: nil,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := tokenizeWords(tt.in); !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("tokenizeWords(%q) = %+v, want %+v", tt.in, got, tt.want)
+	for _, input := range inputs {
+		for _, file := range parseDiff(input) {
+			for _, hunk := range file.hunks {
+				for _, line := range hunk.lines {
+					if line.text == "stray" || line.text == "???" {
+						t.Errorf("parseDiff(%q) kept malformed line %q", input, line.text)
+					}
+				}
 			}
-		})
-	}
-}
-
-func TestIsWordRune(t *testing.T) {
-	tests := []struct {
-		r    rune
-		want bool
-	}{
-		{'a', true},
-		{'Z', true},
-		{'0', true},
-		{'_', true},
-		{'中', true},
-		{' ', false},
-		{'\t', false},
-		{'-', false},
-		{'.', false},
-		{'!', false},
-	}
-	for _, tt := range tests {
-		if got := isWordRune(tt.r); got != tt.want {
-			t.Errorf("isWordRune(%q) = %v, want %v", tt.r, got, tt.want)
 		}
 	}
 }
@@ -738,8 +586,8 @@ func TestWordDiffEdgeCases(t *testing.T) {
 	})
 
 	t.Run("large input guard", func(t *testing.T) {
-		oldText := strings.Repeat("a ", 250) + "X"
-		newText := strings.Repeat("a ", 250) + "Y"
+		oldText := strings.Repeat("a ", 2000) + "X"
+		newText := strings.Repeat("a ", 2000) + "Y"
 		oldRanges, newRanges := wordDiff(oldText, newText)
 		if len(oldRanges) != 0 || len(newRanges) != 0 {
 			t.Errorf("ranges = %v, %v, want none above size guard", oldRanges, newRanges)

@@ -95,7 +95,8 @@ func (t *Task[T, K]) Execute(arg K) {
 		t.mu.Unlock()
 		return
 	}
-	if key == t.slot.key && !t.cfg.NoCache {
+	// 只有非空闲槽位才可能已有请求；key 允许为空，不能用作哨兵。
+	if t.slot.phase != phaseIdle && key == t.slot.key && !t.cfg.NoCache {
 		if cached, ok := t.cache.Get(key); ok {
 			if t.slot.phase == phaseShown {
 				t.mu.Unlock()
@@ -171,6 +172,7 @@ func (t *Task[T, K]) Close() {
 	close(t.doneCh)
 	cancel := t.slot.cancel
 	t.slot.cancel = nil
+	t.resetLocked()
 	t.mu.Unlock()
 
 	if cancel != nil {
@@ -240,7 +242,7 @@ func (t *Task[T, K]) loop() {
 			return
 		}
 		arg, key, seq := t.slot.arg, t.slot.key, t.seq
-		if key == "" {
+		if t.slot.phase == phaseIdle {
 			t.mu.Unlock()
 			continue
 		}
