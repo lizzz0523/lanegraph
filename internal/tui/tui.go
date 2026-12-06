@@ -1844,7 +1844,7 @@ func (t *TUI) switchWorktree(worktree core.Worktree) {
 		t.statusDone("worktree", "cannot switch to "+worktree.Path)
 		return
 	}
-	t.beginSwitchRepo(worktree.Path)
+	t.executeRepoSwitch(worktree.Path)
 }
 
 // refreshRefs 按当前 Branches / Tags / Stashes 重建引用树；selected 为要选中的引用名，
@@ -4652,8 +4652,8 @@ func (t *TUI) changeOpLabel(req changeOpRequest, done bool) string {
 
 /** REPO SWITCH */
 
-// beginSwitchRepo 预加载 path 对应的新仓库；完成前保留旧界面，成功后再一次性替换。
-func (t *TUI) beginSwitchRepo(path string) {
+// executeRepoSwitch 预加载 path 对应的新仓库；完成前保留旧界面，成功后再一次性替换。
+func (t *TUI) executeRepoSwitch(path string) {
 	next := t.State.WithRepo(path)
 	// 取消旧仓库的在途请求并清掉对应状态，避免它们继续回写旧界面。
 	t.tasks.reset()
@@ -4673,7 +4673,7 @@ func (t *TUI) showRepoSwitch(req repoSwitchRequest, res repoSwitchResult, err er
 	if err != nil {
 		message := strings.Join(strings.Fields(err.Error()), " ")
 		t.statusDone("worktree", "cannot switch to "+req.state.RepoName+": "+message)
-		// beginSwitchRepo 取消了旧仓库的在途请求，重新加载当前仓库。
+		// executeRepoSwitch 取消了旧仓库的在途请求，重新加载当前仓库。
 		t.refreshTab(t.activeTab)
 		return
 	}
