@@ -397,7 +397,7 @@ func (t *TUI) Run() error {
 	t.refreshTabStyles()
 	t.refreshRefs(t.HeadRef)
 	t.refreshCommit(t.HeadHash)
-	t.refreshWorktrees()
+	t.refreshWorktrees("")
 	t.refreshHeadLabel()
 
 	return app.Run()
@@ -943,9 +943,7 @@ func (t *TUI) setupUI() tview.Primitive {
 			t.toggleRefExclude(node)
 			return nil
 		case keymap.refWorktree:
-			if branch, ok := node.GetReference().(core.Branch); ok {
-				t.createWorktree(&branch)
-			}
+			t.createWorktreeFromBranch(node)
 			return nil
 		}
 		return event
@@ -1838,18 +1836,20 @@ func (t *TUI) setTabStyle(button *tview.Button, active bool) {
 	button.SetStyle(t.tabStyle).SetActivatedStyle(t.selectedStyle)
 }
 
-// refreshWorktrees 按当前 Worktrees 重建面板，并调整面板高度：
+// refreshWorktrees 按当前 Worktrees 重建面板，并调整面板高度。
+// selected 非空时选中该路径的 worktree，为空时沿用重建前的选中项；
 // 只有当前工作区时把高度收缩为 0，隐藏面板。
-func (t *TUI) refreshWorktrees() {
+func (t *TUI) refreshWorktrees(selected string) {
 	if t.worktreeList == nil || t.sidebar == nil {
 		return
 	}
 
 	// 重建前记下光标所在的 worktree，刷新后按路径恢复，避免总是跳回主工作区。
-	selected := ""
-	if node := t.worktreeList.GetCurrentNode(); node != nil {
-		if worktree, ok := node.GetReference().(core.Worktree); ok {
-			selected = worktree.Path
+	if selected == "" {
+		if node := t.worktreeList.GetCurrentNode(); node != nil {
+			if worktree, ok := node.GetReference().(core.Worktree); ok {
+				selected = worktree.Path
+			}
 		}
 	}
 
@@ -2111,11 +2111,9 @@ func (t *TUI) fastForwardRef(node *tview.TreeNode) {
 
 // createRefFromCommit 从选中的 commit 创建引用。
 func (t *TUI) createRefFromCommit(op createOp) {
-	commit, ok := t.actionCommit()
-	if !ok {
-		return
+	if commit, ok := t.actionCommit(); ok {
+		t.createRef(op, &commit)
 	}
-	t.createRef(op, &commit)
 }
 
 // createRef 弹出输入框，创建分支或标签。
@@ -2164,6 +2162,13 @@ func (t *TUI) createRef(op createOp, commit *core.Commit) {
 
 	t.promptVisible = true
 	t.openPopup(page, prompt, prompt)
+}
+
+// createWorktreeFromBranch 从选中的 branch 创建 worktree。
+func (t *TUI) createWorktreeFromBranch(node *tview.TreeNode) {
+	if branch, ok := node.GetReference().(core.Branch); ok {
+		t.createWorktree(&branch)
+	}
 }
 
 // createWorktree 创建 worktree。target 为 nil 时弹输入框，从 HEAD 新建分支；
@@ -3370,7 +3375,7 @@ func (t *TUI) showRefs(_ refsRequest, refs core.Refs, err error) {
 		t.setCommits(t.displayCommits())
 	}
 	t.refreshRefs(selected)
-	t.refreshWorktrees()
+	t.refreshWorktrees("")
 	t.refreshHeadLabel()
 	t.renderInProgressActions()
 
@@ -4202,7 +4207,7 @@ func (t *TUI) showWorktreeLock(req worktreeLockRequest, _ string, err error) {
 			break
 		}
 	}
-	t.refreshWorktrees()
+	t.refreshWorktrees("")
 
 	// 再用 git 的真实数据覆盖，确保状态最终一致。
 	t.reloadRefs()
@@ -4299,13 +4304,13 @@ func (t *TUI) showCreate(req createRequest, ref string, err error) {
 		return
 	}
 
-	t.statusDone("create", t.createOpLabel(req, true))
-
-	// worktree 创建不影响当前引用和 commit，刷新 worktree 面板即可。
+	// worktree 创建成功后直接切到新工作区；切换过程由 repoSwitch 接管状态栏。
 	if req.op == opCreateWorktree {
-		t.reloadRefs()
+		t.executeRepoSwitch(req.path, "")
 		return
 	}
+
+	t.statusDone("create", t.createOpLabel(req, true))
 
 	// refs 刷新后选中刚创建的引用；commit 列表里的 HEAD 标记也随 checkout 变化。
 	t.pendingRef = pendingValue(ref)
@@ -4993,7 +4998,7 @@ func (t *TUI) showRepoSwitch(req repoSwitchRequest, res repoSwitchResult, err er
 	}
 	t.setRefFilter("")
 	t.refreshRefs(t.HeadRef)
-	t.refreshWorktrees()
+	t.refreshWorktrees(t.Repo)
 	t.refreshHeadLabel()
 	t.renderInProgressActions()
 
