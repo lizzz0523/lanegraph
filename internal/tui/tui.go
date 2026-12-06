@@ -23,6 +23,22 @@ const (
 	tabCommit = "commit"
 )
 
+// pendingKind 表示某个面板下一次刷新后要恢复的选中项类型。
+type pendingKind uint8
+
+const (
+	pendingNone pendingKind = iota
+	pendingHead
+	pendingValue
+)
+
+// pending 是某个面板下一次刷新后要恢复的选中项：不指定、HEAD 或具体值。
+// value 在 pendingValue 时是引用名或 commit hash。
+type pending struct {
+	kind  pendingKind
+	value string
+}
+
 type TUI struct {
 	*core.State
 
@@ -79,10 +95,8 @@ type TUI struct {
 	activeTab         string            // 当前显示的主面板 tab
 	infoWidth         int               // 当前 commit 信息渲染使用的面板内宽
 	diffWidth         int               // 主面板 diff 的内宽缓存，用于检测宽度变化
-	pendingRef        string            // 下次 refs 刷新后要选中的引用名
-	pendingRefHead    bool              // 下次 refs 刷新后要选中刷新后的 HEAD 引用
-	pendingCommit     string            // 下次 commits 刷新后要选中的 commit hash
-	pendingCommitHead bool              // 下次 refs 刷新后要选中刷新后的 HEAD 提交
+	pendingRef        pending           // 下次 refs 刷新后要恢复的引用选中项
+	pendingCommit     pending           // 下次 commits 刷新后要恢复的提交选中项
 	refFilterText     string            // 引用过滤条件的真实状态；refFilter 控件只负责输入和展示
 	refFolderExpanded map[string]bool   // 用户手动展开过的引用树目录，按目录 key 记录
 	refMarquee        *refMarquee       // 引用列表当前的跑马灯状态；nil 表示没有
@@ -1789,10 +1803,8 @@ func (t *TUI) switchRepo(path string) {
 	t.State = t.State.WithRepo(path)
 	t.setCompare(nil)
 	// 切换 worktree 会换 HEAD：refs 刷新后要把引用列表和 commit 列表都定位到 HEAD。
-	t.pendingRefHead = true
-	t.pendingCommitHead = true
-	t.pendingRef = ""
-	t.pendingCommit = ""
+	t.pendingRef = pending{kind: pendingHead}
+	t.pendingCommit = pending{kind: pendingHead}
 	t.refFolderExpanded = nil
 	t.statusBusy = make(map[string]string)
 	t.statusMsg = ""
@@ -2884,11 +2896,11 @@ func (t *TUI) locateHistory() {
 	hash := commit.Hash
 
 	t.closeHistory()
-	t.pendingCommit = hash
+	t.pendingCommit = pending{kind: pendingValue, value: hash}
 	if t.activeTab != tabCommit {
 		t.switchTab(tabCommit)
 	} else if row := t.commitRow(hash); row >= 0 {
-		t.pendingCommit = ""
+		t.pendingCommit = pending{}
 		t.commitList.SetCurrentItem(row)
 	} else {
 		t.reloadCommits()
@@ -3148,25 +3160,21 @@ func (t *TUI) showRefsRunning(_ refsRequest) {
 }
 
 func (t *TUI) showRefs(_ refsRequest, refs core.Refs, err error) {
-	// 先用显式引用名或当前选中项；成功加载后若有 pendingRefHead 再覆盖为 HEAD。
-	selected := t.pendingRef
-	t.pendingRef = ""
-	if selected == "" {
-		selected = t.currentRef()
-	}
-
 	if err != nil {
 		t.statusDone("refs", "refs: "+err.Error())
 		return
 	}
 	t.statusDone("refs", "")
 
-	// 需要选中 HEAD 引用时，用本次刷新后的 HeadRef 覆盖；
-	// 加载失败时保留意图，等下次成功再定位。
-	if t.pendingRefHead {
-		t.pendingRefHead = false
+	// 成功加载后再恢复 pending 意图；失败时保留，等下次刷新再定位。
+	selected := t.currentRef()
+	switch t.pendingRef.kind {
+	case pendingHead:
 		selected = refs.HeadRef
+	case pendingValue:
+		selected = t.pendingRef.value
 	}
+	t.pendingRef = pending{}
 
 	stashesChanged := !sameStashes(t.Stashes, refs.Stashes)
 
@@ -3185,12 +3193,13 @@ func (t *TUI) showRefs(_ refsRequest, refs core.Refs, err error) {
 
 	// 需要选中 HEAD 提交时，用本次刷新后的 HeadHash 定位；
 	// commits 刷新已由 refreshTab 或调用方发起，这里只应用选择。
-	if t.pendingCommitHead {
-		t.pendingCommitHead = false
+	if t.pendingCommit.kind == pendingHead {
 		if row := t.commitRow(t.HeadHash); row >= 0 {
 			t.commitList.SetCurrentItem(row)
+			t.pendingCommit = pending{}
 		} else {
-			t.pendingCommit = t.HeadHash
+			// commits 还没加载，转成具体 hash 等 setCommits 消费。
+			t.pendingCommit = pending{kind: pendingValue, value: t.HeadHash}
 		}
 	}
 }
@@ -3445,9 +3454,9 @@ func (t *TUI) setCommits(commits []core.Commit) {
 
 	target := previous
 	// 显式指定的 commit 优先于按原选中项恢复。
-	if t.pendingCommit != "" {
-		target = t.pendingCommit
-		t.pendingCommit = ""
+	if t.pendingCommit.kind == pendingValue {
+		target = t.pendingCommit.value
+		t.pendingCommit = pending{}
 	}
 
 	t.Commits = commits
@@ -4009,8 +4018,8 @@ func (t *TUI) showCheckout(_ checkoutRequest, ref string, err error) {
 	t.statusDone("checkout", "checkout "+ref)
 
 	// checkout 会换 HEAD：refs 刷新后选中刚检出的引用，commit 列表定位到 HEAD。
-	t.pendingRef = ref
-	t.pendingCommitHead = true
+	t.pendingRef = pending{kind: pendingValue, value: ref}
+	t.pendingCommit = pending{kind: pendingHead}
 	// commit list 只在 All Commits tab 里可见，checkout 后切过去并聚焦。
 	if t.activeTab != tabCommit {
 		t.switchTab(tabCommit)
@@ -4047,7 +4056,7 @@ func (t *TUI) showCreate(req createRequest, ref string, err error) {
 	t.statusDone("create", t.createOpLabel(req, true))
 
 	// refs 刷新后选中刚创建的引用；commit 列表里的 HEAD 标记也随 checkout 变化。
-	t.pendingRef = ref
+	t.pendingRef = pending{kind: pendingValue, value: ref}
 	t.reloadRefs()
 	t.reloadCommits()
 }
@@ -4216,7 +4225,7 @@ func (t *TUI) showSync(req syncOpRequest, _ string, err error) {
 
 	// pull / 当前分支 fast-forward 成功后 HEAD 前进：refs 刷新后把 commit 列表定位到新的 HEAD。
 	if err == nil && (req.op == opPull || (req.op == opFastForward && req.branch.Name == t.HeadBranch)) {
-		t.pendingCommitHead = true
+		t.pendingCommit = pending{kind: pendingHead}
 	}
 
 	// pull 失败也可能留下冲突或已更新的 refs，统一按当前 tab 刷新。
