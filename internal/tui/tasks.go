@@ -73,19 +73,22 @@ func (r checkoutRequest) name() string {
 	return r.branch.Name
 }
 
-// createOp 是新建引用操作类型。
+// createOp 是新建引用或工作区操作类型。
 type createOp uint8
 
 const (
-	opCreateBranch createOp = iota
+	opCreateWorktree createOp = iota
+	opCreateBranch
 	opCreateTag
 )
 
 type createRequest struct {
-	state  *core.State
-	op     createOp
-	name   string
-	commit *core.Commit // nil 表示从 HEAD 创建
+	state     *core.State
+	op        createOp
+	name      string
+	commit    *core.Commit // nil 表示从 HEAD 创建
+	path      string       // 仅 worktree 使用
+	newBranch bool         // 仅 worktree 使用
 }
 
 // deleteRequest 是一次删除引用操作；force 仅对本地分支生效。

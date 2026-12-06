@@ -210,6 +210,12 @@ func (s *State) RefsSnapshot(ctx context.Context) (string, error) {
 	return GitRefsSnapshot(ctx, s.Repo)
 }
 
+// CreateWorktree 在 path 创建 linked worktree；newBranch 为 true 时从 HEAD
+// 新建 branch，否则检出已有的 branch。返回分支名。
+func (s *State) CreateWorktree(ctx context.Context, path, branch string, newBranch bool) (string, error) {
+	return GitCreateWorktree(ctx, s.Repo, path, branch, newBranch)
+}
+
 // DeleteWorktree 删除 linked worktree；主工作区由调用方拦截，force 为 true 时连同本地改动一起删除。
 func (s *State) DeleteWorktree(ctx context.Context, worktree Worktree, force bool) error {
 	return GitDeleteWorktree(ctx, s.Repo, worktree.Path, force)

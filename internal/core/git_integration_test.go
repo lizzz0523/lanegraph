@@ -327,7 +327,9 @@ func TestGitWorktrees(t *testing.T) {
 	repo.commit("base")
 
 	linked := filepath.Join(t.TempDir(), "linked")
-	repo.git("worktree", "add", "-q", "-b", "linked", linked)
+	if _, err := GitCreateWorktree(ctx, repo.dir, linked, "linked", true); err != nil {
+		t.Fatal(err)
+	}
 
 	mainRoot, err := filepath.EvalSymlinks(repo.dir)
 	if err != nil {
@@ -365,6 +367,18 @@ func TestGitWorktrees(t *testing.T) {
 
 	check(repo.dir, repo.dir)
 	check(linked, linked)
+
+	// branch 行用于判断分支是否已在某个工作区检出。
+	worktrees, err := GitWorktrees(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(worktrees) != 2 {
+		t.Fatalf("GitWorktrees = %+v, want 2 entries", worktrees)
+	}
+	if worktrees[0].Branch != "main" || worktrees[1].Branch != "linked" {
+		t.Errorf("worktree branches = %q/%q, want main/linked", worktrees[0].Branch, worktrees[1].Branch)
+	}
 
 	// locked 状态从 porcelain 的 locked 行读出，unlock 后恢复。
 	lockedState := func() bool {
@@ -407,37 +421,72 @@ func TestGitWorktrees(t *testing.T) {
 	if err := GitSetWorktreeLock(ctx, repo.dir, repo.dir, true); err == nil {
 		t.Errorf("GitSetWorktreeLock(main worktree) = nil, want error")
 	}
+}
 
-	checkOnlyMain := func() {
+func TestGitCreateDeleteWorktree(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "base\n")
+	repo.commit("base")
+
+	hasWorktree := func(path string) bool {
 		t.Helper()
 		worktrees, err := GitWorktrees(ctx, repo.dir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(worktrees) != 1 {
-			t.Fatalf("GitWorktrees = %+v, want only the main worktree", worktrees)
-		}
-		path, err := filepath.EvalSymlinks(worktrees[0].Path)
+		target, err := filepath.EvalSymlinks(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if path != mainRoot {
-			t.Errorf("remaining worktree = %q, want main worktree %q", worktrees[0].Path, repo.dir)
+		for _, worktree := range worktrees {
+			if resolved, err := filepath.EvalSymlinks(worktree.Path); err == nil && resolved == target {
+				return true
+			}
 		}
+		return false
+	}
+
+	// newBranch 为 true 时从 HEAD 新建分支。
+	created := filepath.Join(t.TempDir(), "created")
+	name, err := GitCreateWorktree(ctx, repo.dir, created, "feature", true)
+	if err != nil || name != "feature" {
+		t.Fatalf("GitCreateWorktree = %q, %v", name, err)
+	}
+	if !hasWorktree(created) {
+		t.Errorf("worktree %q not found after GitCreateWorktree", created)
+	}
+	if out := strings.TrimSpace(repo.git("branch", "--list", "feature")); out == "" {
+		t.Errorf("branch feature was not created")
+	}
+
+	// newBranch 为 false 时检出已有分支。
+	repo.git("branch", "existing")
+	checkedOut := filepath.Join(t.TempDir(), "existing")
+	name, err = GitCreateWorktree(ctx, repo.dir, checkedOut, "existing", false)
+	if err != nil || name != "existing" {
+		t.Fatalf("GitCreateWorktree(existing branch) = %q, %v", name, err)
+	}
+	if !hasWorktree(checkedOut) {
+		t.Errorf("worktree %q not found after checking out existing branch", checkedOut)
 	}
 
 	// 干净的 worktree 可以直接删除，不需要 force。
-	if err := GitDeleteWorktree(ctx, repo.dir, linked, false); err != nil {
-		t.Fatal(err)
+	for _, path := range []string{created, checkedOut} {
+		if err := GitDeleteWorktree(ctx, repo.dir, path, false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("clean worktree %q still exists after delete: err = %v", path, err)
+		}
 	}
-	if _, err := os.Stat(linked); !os.IsNotExist(err) {
-		t.Errorf("clean worktree still exists after delete: err = %v", err)
-	}
-	checkOnlyMain()
 
 	// 有本地改动时普通删除会返回 ErrWorktreeDirty，目录保留。
 	dirty := filepath.Join(t.TempDir(), "dirty")
-	repo.git("worktree", "add", "-q", "-b", "dirty", dirty)
+	if _, err := GitCreateWorktree(ctx, repo.dir, dirty, "dirty", true); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dirty, "untracked.txt"), []byte("dirty\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -455,7 +504,6 @@ func TestGitWorktrees(t *testing.T) {
 	if _, err := os.Stat(dirty); !os.IsNotExist(err) {
 		t.Errorf("dirty worktree still exists after force delete: err = %v", err)
 	}
-	checkOnlyMain()
 }
 
 func TestGitBranches(t *testing.T) {

@@ -344,6 +344,9 @@ func (t *TUI) Run() error {
 			case keymap.globalFetch:
 				t.syncBranch(opFetch)
 				return nil
+			case keymap.globalCreateWorktree:
+				t.createWorktree(nil)
+				return nil
 			case keymap.globalCreateBranch:
 				t.createRef(opCreateBranch, nil)
 				return nil
@@ -939,6 +942,11 @@ func (t *TUI) setupUI() tview.Primitive {
 		case keymap.refExclude:
 			t.toggleRefExclude(node)
 			return nil
+		case keymap.refWorktree:
+			if branch, ok := node.GetReference().(core.Branch); ok {
+				t.createWorktree(&branch)
+			}
+			return nil
 		}
 		return event
 	})
@@ -1327,6 +1335,8 @@ func (t *TUI) setupTasks() {
 		Run: func(ctx context.Context, req createRequest) (string, error) {
 			state := req.state
 			switch req.op {
+			case opCreateWorktree:
+				return state.CreateWorktree(ctx, req.path, req.name, req.newBranch)
 			case opCreateBranch:
 				return state.CreateBranch(ctx, req.name, req.commit)
 			case opCreateTag:
@@ -2154,6 +2164,73 @@ func (t *TUI) createRef(op createOp, commit *core.Commit) {
 
 	t.promptVisible = true
 	t.openPopup(page, prompt, prompt)
+}
+
+// createWorktree 创建 worktree。target 为 nil 时弹输入框，从 HEAD 新建分支；
+// 否则以选中的本地分支为目标并弹窗确认。
+func (t *TUI) createWorktree(target *core.Branch) {
+	if t.tasks.create == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
+		return
+	}
+	if len(t.Worktrees) == 0 {
+		return
+	}
+
+	if target == nil {
+		const page = "create-worktree"
+
+		prompt := newModalForm(80).
+			SetText("Create a worktree with a new branch from HEAD").
+			SetLabel("Branch name ").
+			SetButtons([]string{"Cancel", "Create"})
+
+		prompt.SetDoneFunc(func(buttonIndex int, _ string) {
+			name := ""
+			if buttonIndex == 1 {
+				name = strings.TrimSpace(prompt.GetInputText())
+				if name == "" {
+					return
+				}
+			}
+			t.promptVisible = false
+			t.closePopup(page)
+			if buttonIndex == 1 {
+				t.executeWorktreeCreate(name, true)
+			}
+		})
+
+		t.promptVisible = true
+		t.openPopup(page, prompt, prompt)
+		return
+	}
+
+	if target.Remote {
+		t.statusDone("create", "cannot create worktree from remote branch: "+target.Name)
+		return
+	}
+	for _, worktree := range t.Worktrees {
+		if worktree.Branch == target.Name {
+			t.statusDone("create", "branch is already checked out at "+worktree.Path)
+			return
+		}
+	}
+
+	message := "Create a worktree for branch " + tview.Escape(target.Name) + "?"
+
+	const page = "create-worktree-branch"
+
+	prompt := tview.NewModal().
+		SetText(message).
+		AddButtons([]string{"Cancel", "Create"}).
+		SetDoneFunc(func(buttonIndex int, _ string) {
+			t.promptVisible = false
+			t.closePopup(page)
+			if buttonIndex == 1 {
+				t.executeWorktreeCreate(target.Name, false)
+			}
+		})
+
+	t.setupPrompt(page, prompt)
 }
 
 // deleteRef 先弹窗确认，再删除选中的本地分支、远端分支、标签或 stash。
@@ -4188,6 +4265,19 @@ func (t *TUI) executeCreate(op createOp, name string, commit *core.Commit) {
 	t.tasks.create.Execute(createRequest{state: t.State, op: op, name: name, commit: commit})
 }
 
+// executeWorktreeCreate 通过 create task 创建工作区；newBranch 为 true 时从 HEAD 新建分支。
+func (t *TUI) executeWorktreeCreate(branch string, newBranch bool) {
+	main := t.Worktrees[0].Path
+	name := strings.ReplaceAll(branch, "/", "-")
+	t.tasks.create.Execute(createRequest{
+		state:     t.State,
+		op:        opCreateWorktree,
+		name:      branch,
+		path:      filepath.Join(filepath.Dir(main), filepath.Base(main)+"-"+name),
+		newBranch: newBranch,
+	})
+}
+
 func (t *TUI) showCreateRunning(req createRequest) {
 	t.statusStart("create", t.createOpLabel(req, false))
 }
@@ -4196,8 +4286,13 @@ func (t *TUI) showCreate(req createRequest, ref string, err error) {
 	if err != nil {
 		// git 的错误可能是多行，压成一行避免撑坏单行 statusBar。
 		message := strings.Join(strings.Fields(err.Error()), " ")
-		prefix := "create branch failed: "
-		if req.op == opCreateTag {
+		var prefix string
+		switch req.op {
+		case opCreateWorktree:
+			prefix = "create worktree failed: "
+		case opCreateBranch:
+			prefix = "create branch failed: "
+		case opCreateTag:
 			prefix = "create tag failed: "
 		}
 		t.statusDone("create", prefix+message)
@@ -4205,6 +4300,12 @@ func (t *TUI) showCreate(req createRequest, ref string, err error) {
 	}
 
 	t.statusDone("create", t.createOpLabel(req, true))
+
+	// worktree 创建不影响当前引用和 commit，刷新 worktree 面板即可。
+	if req.op == opCreateWorktree {
+		t.reloadRefs()
+		return
+	}
 
 	// refs 刷新后选中刚创建的引用；commit 列表里的 HEAD 标记也随 checkout 变化。
 	t.pendingRef = pendingValue(ref)
@@ -4214,8 +4315,13 @@ func (t *TUI) showCreate(req createRequest, ref string, err error) {
 
 // createOpLabel 返回创建操作的进行中/完成文案。
 func (t *TUI) createOpLabel(req createRequest, done bool) string {
-	noun := "branch"
-	if req.op == opCreateTag {
+	var noun string
+	switch req.op {
+	case opCreateWorktree:
+		noun = "worktree"
+	case opCreateBranch:
+		noun = "branch"
+	case opCreateTag:
 		noun = "tag"
 	}
 	if done {
@@ -4253,7 +4359,20 @@ func (t *TUI) showDelete(req deleteRequest, _ string, err error) {
 	if err != nil {
 		// git 的错误可能是多行，压成一行避免撑坏单行 statusBar。
 		message := strings.Join(strings.Fields(err.Error()), " ")
-		t.statusDone("delete", "delete failed: "+message)
+		var prefix string
+		switch {
+		case req.worktree.Path != "":
+			prefix = "delete worktree failed: "
+		case req.tag.Name != "":
+			prefix = "delete tag failed: "
+		case req.branch.Remote:
+			prefix = "delete remote branch failed: "
+		case req.branch.Name != "":
+			prefix = "delete branch failed: "
+		case req.stash.Name != "":
+			prefix = "delete stash failed: "
+		}
+		t.statusDone("delete", prefix+message)
 		return
 	}
 	t.statusDone("delete", t.deleteOpLabel(req, true))
@@ -4294,7 +4413,7 @@ func (t *TUI) promptForceDeleteWorktree(worktree core.Worktree) {
 
 // deleteOpLabel 返回删除操作的进行中/完成文案。
 func (t *TUI) deleteOpLabel(req deleteRequest, done bool) string {
-	noun := ""
+	var noun string
 	switch {
 	case req.worktree.Path != "":
 		noun = "worktree "
