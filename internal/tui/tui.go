@@ -1712,6 +1712,15 @@ func (t *TUI) quit() {
 	}()
 }
 
+// quitForReason 记录自动退出的原因后调用 quit，原因会在终端恢复后输出。
+// 退出只保留第一个原因：已经进入退出流程时不再覆盖 quitReason。
+func (t *TUI) quitForReason(reason string) {
+	if !t.quitting {
+		t.quitReason = reason
+	}
+	t.quit()
+}
+
 // nextFocus 在当前 tab 的循环顺序里前进 step（±1）。
 func (t *TUI) nextFocus(step int) tview.Primitive {
 	chain := t.focusChain()
@@ -1771,10 +1780,7 @@ func (t *TUI) refreshIfNeeded(ev notifyEvent) {
 	// 目录被外部删除后所有 git 命令都会失败，直接退出；文件监听、兜底轮询和
 	// 终端重新聚焦都会走到这里，统一在入口检查。
 	if t.RepoGone() {
-		if !t.quitting {
-			t.quitReason = "repository directory no longer exists: " + t.Repo
-		}
-		t.quit()
+		t.quitForReason("repository directory no longer exists: " + t.Repo)
 		return
 	}
 	if ev.kind == notifyLocal {
