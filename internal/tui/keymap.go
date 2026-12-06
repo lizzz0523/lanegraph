@@ -22,6 +22,14 @@ var keymap = struct {
 	globalAbort        rune
 	globalToggleAmend  rune
 
+	refPrimary     rune
+	refDelete      rune
+	refFastForward rune
+	refInclude     rune
+	refExclude     rune
+
+	worktreeSwitch rune
+
 	commitReset             rune
 	commitRebase            rune
 	commitInteractiveRebase rune
@@ -35,17 +43,16 @@ var keymap = struct {
 	commitChild             rune
 	commitDetail            rune
 
+	rebasePrev     rune
+	rebaseNext     rune
+	rebaseMoveUp   rune
+	rebaseMoveDown rune
+
 	fileOpen    rune
 	fileHistory rune
 
 	changeStage   rune
 	changeDiscard rune
-
-	refPrimary     rune
-	refDelete      rune
-	refFastForward rune
-	refInclude     rune
-	refExclude     rune
 
 	diffWhitespace  rune
 	diffSideBySide  rune
@@ -57,11 +64,6 @@ var keymap = struct {
 	listUp    rune
 	listFirst rune
 	listLast  rune
-
-	rebasePrev     rune
-	rebaseNext     rune
-	rebaseMoveUp   rune
-	rebaseMoveDown rune
 
 	dialogClose rune
 }{
@@ -78,6 +80,14 @@ var keymap = struct {
 	globalAbort:        'A',
 	globalToggleAmend:  'a',
 
+	refPrimary:     ' ',
+	refDelete:      'd',
+	refFastForward: 'F',
+	refInclude:     'y',
+	refExclude:     'Y',
+
+	worktreeSwitch: ' ',
+
 	commitReset:             'R',
 	commitRebase:            'r',
 	commitInteractiveRebase: 'i',
@@ -91,17 +101,16 @@ var keymap = struct {
 	commitChild:             'N',
 	commitDetail:            ' ',
 
+	rebasePrev:     'h',
+	rebaseNext:     'l',
+	rebaseMoveUp:   '[',
+	rebaseMoveDown: ']',
+
 	fileOpen:    'o',
 	fileHistory: 'h',
 
 	changeStage:   ' ',
 	changeDiscard: 'd',
-
-	refPrimary:     ' ',
-	refDelete:      'd',
-	refFastForward: 'F',
-	refInclude:     'y',
-	refExclude:     'Y',
 
 	diffWhitespace:  'w',
 	diffSideBySide:  's',
@@ -113,11 +122,6 @@ var keymap = struct {
 	listUp:    'k',
 	listFirst: 'g',
 	listLast:  'G',
-
-	rebasePrev:     'h',
-	rebaseNext:     'l',
-	rebaseMoveUp:   '[',
-	rebaseMoveDown: ']',
 
 	dialogClose: 'q',
 }
@@ -161,6 +165,9 @@ var keyBindings = []struct {
 		{keyLabel(keymap.refFastForward), "Fast-forward local branch from its upstream"},
 		{keyLabel(keymap.refInclude), "Show only commits of branch"},
 		{keyLabel(keymap.refExclude), "Hide commits of branch"},
+	}},
+	{"Worktrees", []keyBinding{
+		{keyLabel(keymap.worktreeSwitch), "Switch to worktree"},
 	}},
 	{"All Commits", []keyBinding{
 		{keyLabel(keymap.commitReset), "Reset current branch to selected commit"},

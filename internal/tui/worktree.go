@@ -38,3 +38,23 @@ func buildWorktreeTree(worktrees []core.Worktree, selectedStyle tcell.Style) *tv
 	}
 	return root
 }
+
+// findWorktreeNode 按路径查找 worktree 节点；路径为空或不存在时返回 nil。
+func findWorktreeNode(root *tview.TreeNode, path string) *tview.TreeNode {
+	if path == "" {
+		return nil
+	}
+
+	var found *tview.TreeNode
+	root.Walk(func(node, _ *tview.TreeNode) bool {
+		// Walk 的返回 false 只跳过子节点，不会终止遍历，所以命中后不要再覆盖。
+		if found != nil {
+			return false
+		}
+		if worktree, ok := node.GetReference().(core.Worktree); ok && worktree.Path == path {
+			found = node
+		}
+		return true
+	})
+	return found
+}

@@ -5,40 +5,48 @@ import (
 	"github.com/lizzz0523/lanegraph/internal/core"
 )
 
-type refsRequest struct{}
+// 每个请求都带上调度时的 State 快照：后台执行时使用快照里的仓库，
+// 不读取会随 worktree 切换变化的 t.State。切换时旧 State 保持不变。
+type refsRequest struct{ state *core.State }
 
-type commitsRequest struct{}
+type commitsRequest struct{ state *core.State }
 
 type filesRequest struct {
+	state   *core.State
 	commit  core.Commit
 	compare *core.Commit
 }
 
 type diffRequest struct {
+	state   *core.State
 	commit  core.Commit
 	change  core.FileChange
 	compare *core.Commit
 	options core.DiffOptions
 }
 
-type localFilesRequest struct{}
+type localFilesRequest struct{ state *core.State }
 
 type localDiffRequest struct {
+	state   *core.State
 	change  core.FileChange
 	options core.DiffOptions
 }
 
 type historyRequest struct {
-	path string
+	state *core.State
+	path  string
 }
 
 type historyDiffRequest struct {
+	state   *core.State
 	commit  core.Commit
 	change  core.FileChange
 	options core.DiffOptions
 }
 
 type checkoutRequest struct {
+	state  *core.State
 	branch core.Branch
 	tag    core.Tag
 }
@@ -60,6 +68,7 @@ const (
 )
 
 type createRequest struct {
+	state  *core.State
 	op     createOp
 	name   string
 	commit *core.Commit // nil 表示从 HEAD 创建
@@ -67,6 +76,7 @@ type createRequest struct {
 
 // deleteRequest 是一次删除引用操作；force 仅对本地分支生效。
 type deleteRequest struct {
+	state  *core.State
 	branch core.Branch
 	tag    core.Tag
 	stash  core.Stash
@@ -87,6 +97,7 @@ func (r deleteRequest) name() string {
 
 // stashRequest 是一次创建 stash 操作；subject 留空时使用 git 默认说明。
 type stashRequest struct {
+	state            *core.State
 	subject          string
 	includeUntracked bool
 	files            int // 状态栏提示用：本次 stash 的文件数
@@ -94,6 +105,7 @@ type stashRequest struct {
 
 // applyRequest 是一次应用 stash 操作；stash 应用后仍保留。
 type applyRequest struct {
+	state *core.State
 	stash core.Stash
 }
 
@@ -114,6 +126,7 @@ const (
 )
 
 type syncOpRequest struct {
+	state  *core.State
 	op     syncOp
 	track  bool        // 仅 push 使用：同时把远端分支设为 upstream
 	branch core.Branch // 仅 fast-forward 使用：要快进的本地分支
@@ -144,6 +157,7 @@ const (
 )
 
 type commitOpRequest struct {
+	state         *core.State
 	op            commitOp
 	commit        core.Commit
 	resetMode     core.ResetMode               // 仅 reset 使用
@@ -167,6 +181,7 @@ const (
 // changeOpRequest 是一次本地变更操作；stage/unstage 可针对目录下的多个文件，
 // discard 只对单个文件生效（changes 长度为 1）。
 type changeOpRequest struct {
+	state   *core.State
 	op      changeOp
 	changes []core.FileChange
 	path    string // 状态栏文案：单文件为文件路径，目录为目录路径
@@ -232,6 +247,13 @@ func (ts *tasks) busy() bool {
 func (ts *tasks) wait() {
 	for _, task := range ts.all() {
 		task.Wait()
+	}
+}
+
+// reset 丢弃全部缓存并取消在途请求，用于仓库整体切换后重新加载。
+func (ts *tasks) reset() {
+	for _, task := range ts.all() {
+		task.Reset()
 	}
 }
 
