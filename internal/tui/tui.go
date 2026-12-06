@@ -23,20 +23,54 @@ const (
 	tabCommit = "commit"
 )
 
+// pendingKind 表示某个面板下一次刷新后要恢复的选中项类型。
+type pendingKind uint8
+
+const (
+	pendingKindNone pendingKind = iota
+	pendingKindHead
+	pendingKindValue
+)
+
+// pending 是某个面板下一次刷新后要恢复的选中项：不指定、HEAD 或具体值。
+// value 在 pendingKindValue 时是引用名或 commit hash。
+type pending struct {
+	kind  pendingKind
+	value string
+}
+
+// pendingNone 返回“没有待恢复的选中项”的意图。
+func pendingNone() pending {
+	return pending{kind: pendingKindNone}
+}
+
+// pendingHead 返回“下一次刷新后选中 HEAD”的意图。
+func pendingHead() pending {
+	return pending{kind: pendingKindHead}
+}
+
+// pendingValue 返回“下一次刷新后选中具体值”的意图。
+func pendingValue(value string) pending {
+	return pending{kind: pendingKindValue, value: value}
+}
+
 type TUI struct {
 	*core.State
 
 	app *tview.Application
 
 	// root 包住整个界面，弹窗作为独立页面叠在 main 上，从而覆盖全屏。
-	root       *tview.Pages
-	changeTab  *tview.Button
-	commitTab  *tview.Button
-	refFilter  *tview.TextArea
-	refList    *refTree
-	mainPanels *tview.Pages
-	statusBar  *tview.TextView
-	statusRow  *tview.Flex
+	root         *tview.Pages
+	changeTab    *tview.Button
+	commitTab    *tview.Button
+	worktreeList *refTree
+	refFilter    *tview.TextArea
+	refList      *refTree
+	sidebar      *tview.Flex
+	mainTabs     *tview.Flex
+	mainPanels   *tview.Pages
+	statusBar    *tview.TextView
+	statusRow    *tview.Flex
 	// keybindHint 是状态栏右侧的 “Keybindings: ?” 提示，和 Continue/Abort 互斥显示。
 	keybindHint *tview.TextView
 	// continueButton / abortButton 按当前未完成的操作（rebase / merge / squash / revert / cherry-pick）显示对应文案和动作；
@@ -76,9 +110,9 @@ type TUI struct {
 	activeTab         string            // 当前显示的主面板 tab
 	infoWidth         int               // 当前 commit 信息渲染使用的面板内宽
 	diffWidth         int               // 主面板 diff 的内宽缓存，用于检测宽度变化
-	pendingHead       bool              // pull/checkout 后等待 refs 刷新拿到新 HeadHash 再选中 HEAD 提交
-	pendingRef        string            // checkout 后等待 refs 刷新完成再选中的引用
-	pendingCommit     string            // history 跳转后等待 commits 刷新完成再选中的提交
+	pendingRef        pending           // 下次 refs 刷新后要恢复的引用选中项
+	pendingCommit     pending           // 下次 commits 刷新后要恢复的提交选中项
+	refFilterText     string            // 引用过滤条件的真实状态；refFilter 控件只负责输入和展示
 	refFolderExpanded map[string]bool   // 用户手动展开过的引用树目录，按目录 key 记录
 	refMarquee        *refMarquee       // 引用列表当前的跑马灯状态；nil 表示没有
 	refHover          *refHover         // 鼠标停稳后待启动的跑马灯；nil 表示没有
@@ -99,6 +133,8 @@ type TUI struct {
 	consoleVisible bool          // Debug 控制台是否正在显示
 
 	quitting bool // 退出流程已启动，忽略重复退出
+	// switching 表示正在预加载新仓库；期间旧界面保持不变，输入暂时屏蔽。
+	switching bool
 
 	tasks  tasks
 	notify *notify
@@ -131,6 +167,10 @@ func (t *TUI) Run() error {
 	// 滚轮滚动时指针不动，不会产生 MouseMove，需要在这里主动取消跑马灯；
 	// 滚动本身会触发一次绘制，所以不用 ForceDraw。
 	app.SetMouseCapture(func(event *tcell.EventMouse, action tview.MouseAction) (*tcell.EventMouse, tview.MouseAction) {
+		// 切换仓库期间屏蔽点击和滚轮；鼠标移动只用于悬停，放行。
+		if t.switching && action != tview.MouseMove {
+			return nil, tview.MouseConsumed
+		}
 		x, y := event.Position()
 		switch action {
 		case tview.MouseMove:
@@ -144,6 +184,14 @@ func (t *TUI) Run() error {
 	})
 
 	app.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		// 切换仓库期间旧界面还在，新仓库数据尚未就绪；先屏蔽输入，Ctrl+C 仍可退出。
+		if t.switching {
+			if event.Key() == tcell.KeyCtrlC {
+				t.quit()
+			}
+			return nil
+		}
+
 		// 弹窗显示时，Esc/q 只关闭弹窗；Ctrl+C 仍然随时可退出。
 		// Tab/Backtab 在弹窗内部循环焦点。
 		if t.helpVisible {
@@ -266,7 +314,8 @@ func (t *TUI) Run() error {
 			t.openConsole()
 			return nil
 		case event.Key() == tcell.KeyEscape && filtering:
-			t.refFilter.SetText("", false)
+			t.setRefFilter("")
+			t.refreshRefs(t.currentRef())
 			app.SetFocus(t.refList)
 			return nil
 		// commit 输入框里 Esc 回到 local changes 列表。
@@ -294,6 +343,9 @@ func (t *TUI) Run() error {
 				return nil
 			case keymap.globalFetch:
 				t.syncBranch(opFetch)
+				return nil
+			case keymap.globalCreateWorktree:
+				t.createWorktree(nil)
 				return nil
 			case keymap.globalCreateBranch:
 				t.createRef(opCreateBranch, nil)
@@ -345,6 +397,7 @@ func (t *TUI) Run() error {
 	t.refreshTabStyles()
 	t.refreshRefs(t.HeadRef)
 	t.refreshCommit(t.HeadHash)
+	t.refreshWorktrees()
 	t.refreshHeadLabel()
 
 	return app.Run()
@@ -840,6 +893,12 @@ func (t *TUI) setupUI() tview.Primitive {
 		SetBlurFunc(func() { t.setFocusBorder(refFilter.Box, false) })
 
 	refFilter.SetChangedFunc(func() {
+		text := refFilter.GetText()
+		// 程序化同步（setRefFilter）时文本已经写入状态，不在这里重复重建。
+		if text == t.refFilterText {
+			return
+		}
+		t.refFilterText = text
 		t.refreshRefs(t.currentRef())
 	})
 
@@ -883,6 +942,11 @@ func (t *TUI) setupUI() tview.Primitive {
 		case keymap.refExclude:
 			t.toggleRefExclude(node)
 			return nil
+		case keymap.refWorktree:
+			if branch, ok := node.GetReference().(core.Branch); ok {
+				t.createWorktree(&branch)
+			}
+			return nil
 		}
 		return event
 	})
@@ -900,6 +964,41 @@ func (t *TUI) setupUI() tview.Primitive {
 	})
 
 	t.focusOnScrollTree(refList, nil)
+
+	// worktree 面板：主工作区是父节点，linked worktree 缩进挂在下面。
+	worktreeList := newRefTree()
+
+	worktreeList.SetTitle(" worktrees ").
+		SetTitleAlign(tview.AlignLeft).
+		SetBorder(true).
+		SetBorderPadding(0, 0, 1, 1).
+		SetFocusFunc(func() { t.setFocusBorder(worktreeList.Box, true) }).
+		SetBlurFunc(func() { t.setFocusBorder(worktreeList.Box, false) })
+
+	// 空格把仓库上下文切到选中的 worktree；d 删除非主工作区；l 切换锁定状态。
+	worktreeList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		if event.Key() != tcell.KeyRune {
+			return event
+		}
+		node := worktreeList.GetCurrentNode()
+		if node == nil {
+			return event
+		}
+		switch event.Rune() {
+		case keymap.worktreeSwitch:
+			t.switchWorktree(node)
+			return nil
+		case keymap.worktreeDelete:
+			t.deleteWorktree(node)
+			return nil
+		case keymap.worktreeLock:
+			t.toggleWorktreeLock(node)
+			return nil
+		}
+		return event
+	})
+
+	t.focusOnScrollTree(worktreeList, nil)
 
 	changeTab := tview.NewButton("Local Changes")
 	commitTab := tview.NewButton("All Commits")
@@ -947,6 +1046,7 @@ func (t *TUI) setupUI() tview.Primitive {
 	sidebar := tview.NewFlex().
 		SetDirection(tview.FlexRow).
 		AddItem(mainTabs, 4, 0, false).
+		AddItem(worktreeList, 0, 0, false).
 		AddItem(refFilter, 3, 0, false).
 		AddItem(refList, 0, 1, false)
 
@@ -1019,8 +1119,11 @@ func (t *TUI) setupUI() tview.Primitive {
 	t.root = root
 	t.changeTab = changeTab
 	t.commitTab = commitTab
+	t.worktreeList = worktreeList
 	t.refFilter = refFilter
 	t.refList = refList
+	t.sidebar = sidebar
+	t.mainTabs = mainTabs
 	t.mainPanels = mainPanels
 	t.statusBar = statusBar
 	t.statusRow = statusRow
@@ -1056,6 +1159,7 @@ func (t *TUI) setupUI() tview.Primitive {
 	t.statusBusy = make(map[string]string)
 
 	// SetRoot 只会对 commitList 触发 focus 回调，其余需手动初始化为未聚焦
+	t.setFocusBorder(worktreeList.Box, false)
 	t.setFocusBorder(refFilter.Box, false)
 	t.setFocusBorder(refList.Box, false)
 	t.setFocusBorder(commitList.Box, true)
@@ -1105,8 +1209,8 @@ func (t *TUI) setupTasks() {
 
 	t.tasks.refs = async.New(async.Config[core.Refs, refsRequest]{
 		Key: func(refsRequest) string { return "refs" },
-		Run: func(ctx context.Context, _ refsRequest) (core.Refs, error) {
-			return t.Refs(ctx)
+		Run: func(ctx context.Context, req refsRequest) (core.Refs, error) {
+			return req.state.Refs(ctx)
 		},
 		Post:      post,
 		OnRunning: t.showRefsRunning,
@@ -1116,8 +1220,8 @@ func (t *TUI) setupTasks() {
 
 	t.tasks.commits = async.New(async.Config[[]core.Commit, commitsRequest]{
 		Key: func(commitsRequest) string { return "commits" },
-		Run: func(ctx context.Context, _ commitsRequest) ([]core.Commit, error) {
-			return t.History(ctx)
+		Run: func(ctx context.Context, req commitsRequest) ([]core.Commit, error) {
+			return req.state.History(ctx)
 		},
 		Post:      post,
 		OnRunning: t.showCommitsRunning,
@@ -1130,7 +1234,7 @@ func (t *TUI) setupTasks() {
 			return fmt.Sprintf("%s\x00%s", req.commit.Hash, compareKey(req.compare))
 		},
 		Run: func(ctx context.Context, req filesRequest) ([]core.FileChange, error) {
-			return t.Files(ctx, req.commit, req.compare)
+			return req.state.Files(ctx, req.commit, req.compare)
 		},
 		Post:      post,
 		OnRunning: t.showFilesRunning,
@@ -1142,7 +1246,7 @@ func (t *TUI) setupTasks() {
 			return fmt.Sprintf("%s\x00%s\x00%s\x00%s", req.commit.Hash, compareKey(req.compare), req.change.Path, req.options)
 		},
 		Run: func(ctx context.Context, req diffRequest) (string, error) {
-			return renderDiff(t.Diff(ctx, req.commit, req.compare, req.change, req.options))
+			return renderDiff(req.state.Diff(ctx, req.commit, req.compare, req.change, req.options))
 		},
 		Post:      post,
 		OnRunning: t.showFileDiffRunning,
@@ -1151,8 +1255,8 @@ func (t *TUI) setupTasks() {
 
 	t.tasks.localFiles = async.New(async.Config[[]core.FileChange, localFilesRequest]{
 		Key: func(localFilesRequest) string { return "local" },
-		Run: func(ctx context.Context, _ localFilesRequest) ([]core.FileChange, error) {
-			return t.LocalFiles(ctx)
+		Run: func(ctx context.Context, req localFilesRequest) ([]core.FileChange, error) {
+			return req.state.LocalFiles(ctx)
 		},
 		Post:      post,
 		OnRunning: t.showLocalRunning,
@@ -1165,7 +1269,7 @@ func (t *TUI) setupTasks() {
 			return fmt.Sprintf("%d\x00%s\x00%s", req.change.Scope, req.change.Path, req.options)
 		},
 		Run: func(ctx context.Context, req localDiffRequest) (string, error) {
-			return renderDiff(t.LocalDiff(ctx, req.change, req.options))
+			return renderDiff(req.state.LocalDiff(ctx, req.change, req.options))
 		},
 		Post:      post,
 		OnRunning: t.showLocalDiffRunning,
@@ -1175,7 +1279,7 @@ func (t *TUI) setupTasks() {
 	t.tasks.fileHistory = async.New(async.Config[[]core.Commit, historyRequest]{
 		Key: func(req historyRequest) string { return req.path },
 		Run: func(ctx context.Context, req historyRequest) ([]core.Commit, error) {
-			return t.FileHistory(ctx, req.path)
+			return req.state.FileHistory(ctx, req.path)
 		},
 		Post:      post,
 		OnRunning: t.showHistoryRunning,
@@ -1187,20 +1291,35 @@ func (t *TUI) setupTasks() {
 			return fmt.Sprintf("%s\x00%s\x00%s", req.commit.Hash, req.change.Path, req.options)
 		},
 		Run: func(ctx context.Context, req historyDiffRequest) (string, error) {
-			return renderDiff(t.Diff(ctx, req.commit, nil, req.change, req.options))
+			return renderDiff(req.state.Diff(ctx, req.commit, nil, req.change, req.options))
 		},
 		Post:      post,
 		OnRunning: t.showHistoryDiffRunning,
 		OnResult:  t.showHistoryDiff,
 	})
 
+	t.tasks.worktreeLock = async.New(async.Config[string, worktreeLockRequest]{
+		Key: func(req worktreeLockRequest) string {
+			return fmt.Sprintf("%t\x00%s", req.locked, req.worktree.Path)
+		},
+		Run: func(ctx context.Context, req worktreeLockRequest) (string, error) {
+			return req.name(), req.state.SetWorktreeLock(ctx, req.worktree, req.locked)
+		},
+		Post:      post,
+		OnRunning: t.showWorktreeLockRunning,
+		OnResult:  t.showWorktreeLock,
+		NoCache:   true,
+		Exclusive: true,
+	})
+
 	t.tasks.checkout = async.New(async.Config[string, checkoutRequest]{
 		Key: func(req checkoutRequest) string { return req.name() },
 		Run: func(ctx context.Context, req checkoutRequest) (string, error) {
+			state := req.state
 			if req.tag.Name != "" {
-				return t.CheckoutTag(ctx, req.tag)
+				return state.CheckoutTag(ctx, req.tag)
 			}
-			return t.CheckoutBranch(ctx, req.branch)
+			return state.CheckoutBranch(ctx, req.branch)
 		},
 		Post:      post,
 		OnRunning: t.showCheckoutRunning,
@@ -1214,11 +1333,14 @@ func (t *TUI) setupTasks() {
 			return fmt.Sprintf("%d\x00%s", req.op, req.name)
 		},
 		Run: func(ctx context.Context, req createRequest) (string, error) {
+			state := req.state
 			switch req.op {
+			case opCreateWorktree:
+				return state.CreateWorktree(ctx, req.path, req.name, req.newBranch)
 			case opCreateBranch:
-				return t.CreateBranch(ctx, req.name, req.commit)
+				return state.CreateBranch(ctx, req.name, req.commit)
 			case opCreateTag:
-				return t.CreateTag(ctx, req.name, req.commit)
+				return state.CreateTag(ctx, req.name, req.commit)
 			default:
 				return "", fmt.Errorf("unknown create operation")
 			}
@@ -1232,18 +1354,24 @@ func (t *TUI) setupTasks() {
 
 	t.tasks.delete = async.New(async.Config[string, deleteRequest]{
 		Key: func(req deleteRequest) string {
+			if req.worktree.Path != "" {
+				return "worktree\x00" + req.worktree.Path
+			}
 			return fmt.Sprintf("%t\x00%s", req.force, req.name())
 		},
 		Run: func(ctx context.Context, req deleteRequest) (string, error) {
+			state := req.state
 			switch {
+			case req.worktree.Path != "":
+				return req.name(), state.DeleteWorktree(ctx, req.worktree, req.force)
 			case req.tag.Name != "":
-				return req.name(), t.DeleteTag(ctx, req.tag)
+				return req.name(), state.DeleteTag(ctx, req.tag)
 			case req.stash.Name != "":
-				return req.name(), t.DeleteStash(ctx, req.stash)
+				return req.name(), state.DeleteStash(ctx, req.stash)
 			case req.branch.Remote:
-				return req.name(), t.DeleteRemoteBranch(ctx, req.branch)
+				return req.name(), state.DeleteRemoteBranch(ctx, req.branch)
 			default:
-				return req.name(), t.DeleteBranch(ctx, req.branch, req.force)
+				return req.name(), state.DeleteBranch(ctx, req.branch, req.force)
 			}
 		},
 		Post:      post,
@@ -1258,7 +1386,7 @@ func (t *TUI) setupTasks() {
 			return fmt.Sprintf("%t\x00%s", req.includeUntracked, req.subject)
 		},
 		Run: func(ctx context.Context, req stashRequest) (string, error) {
-			return t.Stash(ctx, req.subject, req.includeUntracked)
+			return req.state.Stash(ctx, req.subject, req.includeUntracked)
 		},
 		Post:      post,
 		OnRunning: t.showStashRunning,
@@ -1270,7 +1398,7 @@ func (t *TUI) setupTasks() {
 	t.tasks.apply = async.New(async.Config[string, applyRequest]{
 		Key: func(req applyRequest) string { return req.name() },
 		Run: func(ctx context.Context, req applyRequest) (string, error) {
-			return t.ApplyStash(ctx, req.stash)
+			return req.state.ApplyStash(ctx, req.stash)
 		},
 		Post:      post,
 		OnRunning: t.showApplyRunning,
@@ -1284,17 +1412,18 @@ func (t *TUI) setupTasks() {
 			return fmt.Sprintf("%d\x00%t\x00%s", req.op, req.track, req.branch.Name)
 		},
 		Run: func(ctx context.Context, req syncOpRequest) (string, error) {
+			state := req.state
 			switch req.op {
 			case opFastForward:
-				return req.branch.Name, t.FastForwardBranch(ctx, req.branch)
+				return req.branch.Name, state.FastForwardBranch(ctx, req.branch)
 			case opPull:
-				return t.Pull(ctx)
+				return state.Pull(ctx)
 			case opPush:
-				return t.Push(ctx, false, req.track)
+				return state.Push(ctx, false, req.track)
 			case opPushForce:
-				return t.Push(ctx, true, req.track)
+				return state.Push(ctx, true, req.track)
 			default:
-				return t.Fetch(ctx)
+				return state.Fetch(ctx)
 			}
 		},
 		Post:      post,
@@ -1309,43 +1438,44 @@ func (t *TUI) setupTasks() {
 			return fmt.Sprintf("%d\x00%s\x00%d\x00%d", req.op, req.commit.Hash, req.resetMode, req.mergeMode)
 		},
 		Run: func(ctx context.Context, req commitOpRequest) (string, error) {
+			state := req.state
 			switch req.op {
 			case opReset:
-				return t.Reset(ctx, req.commit, req.resetMode)
+				return state.Reset(ctx, req.commit, req.resetMode)
 			case opRebase:
-				return t.Rebase(ctx, req.commit)
+				return state.Rebase(ctx, req.commit)
 			case opRebaseInteractive:
-				return t.RebaseInteractive(ctx, req.commit, req.rebaseActions, req.rebaseOrder)
+				return state.RebaseInteractive(ctx, req.commit, req.rebaseActions, req.rebaseOrder)
 			case opReword:
-				return t.Reword(ctx, req.commit, req.subject, req.description)
+				return state.Reword(ctx, req.commit, req.subject, req.description)
 			case opRebaseContinue:
-				return t.RebaseContinue(ctx)
+				return state.RebaseContinue(ctx)
 			case opRebaseAbort:
-				return t.RebaseAbort(ctx)
+				return state.RebaseAbort(ctx)
 			case opMerge:
-				return t.Merge(ctx, req.commit, req.mergeMode)
+				return state.Merge(ctx, req.commit, req.mergeMode)
 			case opMergeContinue:
-				return t.MergeContinue(ctx)
+				return state.MergeContinue(ctx)
 			case opMergeAbort:
-				return t.MergeAbort(ctx)
+				return state.MergeAbort(ctx)
 			case opSquashContinue:
-				return t.SquashContinue(ctx)
+				return state.SquashContinue(ctx)
 			case opSquashAbort:
-				return t.SquashAbort(ctx)
+				return state.SquashAbort(ctx)
 			case opRevert:
-				return t.Revert(ctx, req.commit)
+				return state.Revert(ctx, req.commit)
 			case opRevertContinue:
-				return t.RevertContinue(ctx)
+				return state.RevertContinue(ctx)
 			case opRevertAbort:
-				return t.RevertAbort(ctx)
+				return state.RevertAbort(ctx)
 			case opCherryPick:
-				return t.CherryPick(ctx, req.commit)
+				return state.CherryPick(ctx, req.commit)
 			case opCherryPickContinue:
-				return t.CherryPickContinue(ctx)
+				return state.CherryPickContinue(ctx)
 			case opCherryPickAbort:
-				return t.CherryPickAbort(ctx)
+				return state.CherryPickAbort(ctx)
 			default:
-				return t.Commit(ctx, req.subject, req.description, req.amend)
+				return state.Commit(ctx, req.subject, req.description, req.amend)
 			}
 		},
 		Post:      post,
@@ -1360,21 +1490,49 @@ func (t *TUI) setupTasks() {
 			return fmt.Sprintf("%d\x00%s", req.op, req.path)
 		},
 		Run: func(ctx context.Context, req changeOpRequest) (string, error) {
+			state := req.state
 			switch req.op {
 			case opStage:
-				return req.path, t.Stage(ctx, req.changes)
+				return req.path, state.Stage(ctx, req.changes)
 			case opUnstage:
-				return req.path, t.Unstage(ctx, req.changes)
+				return req.path, state.Unstage(ctx, req.changes)
 			default:
 				if len(req.changes) == 0 {
 					return req.path, nil
 				}
-				return req.path, t.Discard(ctx, req.changes[0])
+				return req.path, state.Discard(ctx, req.changes[0])
 			}
 		},
 		Post:      post,
 		OnRunning: t.showChangeOpRunning,
 		OnResult:  t.showChangeOp,
+		NoCache:   true,
+		Exclusive: true,
+	})
+
+	// 切换 worktree 时先把新仓库的数据全部读出来，成功后再一次性替换界面，
+	// 避免"清空旧数据 -> 分几次加载"造成闪烁。
+	t.tasks.repoSwitch = async.New(async.Config[repoSwitchResult, repoSwitchRequest]{
+		Key: func(repoSwitchRequest) string { return "repo-switch" },
+		Run: func(ctx context.Context, req repoSwitchRequest) (repoSwitchResult, error) {
+			refs, err := req.state.Refs(ctx)
+			if err != nil {
+				return repoSwitchResult{}, err
+			}
+			// commits / changes 加载失败不影响切换本身，各自在对应面板提示。
+			commits, commitsErr := req.state.History(ctx)
+			changes, changesErr := req.state.LocalFiles(ctx)
+			return repoSwitchResult{
+				refs:       refs,
+				commits:    commits,
+				commitsErr: commitsErr,
+				changes:    changes,
+				changesErr: changesErr,
+			}, nil
+		},
+		Post:      post,
+		OnRunning: t.showRepoSwitchRunning,
+		OnResult:  t.showRepoSwitch,
 		NoCache:   true,
 		Exclusive: true,
 	})
@@ -1384,8 +1542,7 @@ func (t *TUI) setupTasks() {
 func (t *TUI) setupNotify(screen *tuiScreen) {
 	notify := &notify{
 		app:           t.app,
-		repo:          t.Repo,
-		snapshot:      t.RefsSnapshot,
+		state:         t.State,
 		refsInterval:  notifyRefsInterval,
 		localInterval: notifyLocalInterval,
 		focused:       true,
@@ -1440,6 +1597,11 @@ func (t *TUI) closePopup(name string) {
 // popupVisible 表示有弹窗正在显示；用于屏蔽底层快捷键和防止弹窗叠加。
 func (t *TUI) popupVisible() bool {
 	return t.helpVisible || t.promptVisible || t.rebaseVisible || t.rewordVisible || t.historyVisible || t.commitVisible || t.consoleVisible
+}
+
+// worktreeVisible 表示仓库里有 linked worktree，需要在 sidebar 显示 worktree 面板。
+func (t *TUI) worktreeVisible() bool {
+	return len(t.Worktrees) > 1
 }
 
 // fixWideOverlaps 让被弹窗压住半个格子的宽字符让位。
@@ -1506,6 +1668,15 @@ func (t *TUI) setFocusBorder(box *tview.Box, focused bool) {
 	box.SetBorderColor(color).SetTitleColor(color)
 }
 
+// setRefFilter 同步过滤框文字和状态；不触发重建，由调用方决定何时刷新。
+func (t *TUI) setRefFilter(text string) {
+	t.refFilterText = text
+	if t.refFilter != nil {
+		// ChangedFunc 会看到控件文本和状态相同而直接返回。
+		t.refFilter.SetText(text, false)
+	}
+}
+
 /** EVENT */
 
 // suspend 让 tview 暂时释放终端，再把自己停到后台。
@@ -1565,9 +1736,17 @@ func (t *TUI) focusChain() []tview.Primitive {
 	if t.consoleVisible {
 		return t.consoleView.focusables()
 	}
-	chain := []tview.Primitive{t.commitTab, t.changeTab, t.refFilter, t.refList, t.commitList, t.commitInfo, t.fileList, t.fileDiff}
-	if t.activeTab == tabChange {
-		chain = []tview.Primitive{t.commitTab, t.changeTab, t.refFilter, t.refList, t.changeList, t.changeDiff, t.commitSubject, t.commitDescription, t.amendCheck, t.commitButton}
+
+	chain := []tview.Primitive{t.commitTab, t.changeTab}
+	if t.worktreeList != nil && t.worktreeVisible() {
+		chain = append(chain, t.worktreeList)
+	}
+	chain = append(chain, t.refFilter, t.refList)
+
+	if t.activeTab == tabCommit {
+		chain = append(chain, t.commitList, t.commitInfo, t.fileList, t.fileDiff)
+	} else {
+		chain = append(chain, t.changeList, t.changeDiff, t.commitSubject, t.commitDescription, t.amendCheck, t.commitButton)
 	}
 	// 有未完成操作时，状态栏的 Continue/Abort 接在焦点链末尾；平时按钮宽度为 0，不进入焦点链。
 	if _, _, continueFunc, _ := t.inProgressActions(); continueFunc != nil {
@@ -1659,6 +1838,123 @@ func (t *TUI) setTabStyle(button *tview.Button, active bool) {
 	button.SetStyle(t.tabStyle).SetActivatedStyle(t.selectedStyle)
 }
 
+// refreshWorktrees 按当前 Worktrees 重建面板，并调整面板高度：
+// 只有当前工作区时把高度收缩为 0，隐藏面板。
+func (t *TUI) refreshWorktrees() {
+	if t.worktreeList == nil || t.sidebar == nil {
+		return
+	}
+
+	// 重建前记下光标所在的 worktree，刷新后按路径恢复，避免总是跳回主工作区。
+	selected := ""
+	if node := t.worktreeList.GetCurrentNode(); node != nil {
+		if worktree, ok := node.GetReference().(core.Worktree); ok {
+			selected = worktree.Path
+		}
+	}
+
+	root := buildWorktreeTree(t.Worktrees, t.selectedStyle)
+	t.worktreeList.SetRoot(root)
+	if node := findWorktreeNode(root, selected); node != nil {
+		t.worktreeList.SetCurrentNode(node)
+	} else if children := root.GetChildren(); len(children) > 0 {
+		t.worktreeList.SetCurrentNode(children[0])
+	}
+
+	height := 0
+	if t.worktreeVisible() {
+		height = min(len(t.Worktrees), 6) + 2
+	} else if t.app != nil && t.worktreeList.HasFocus() {
+		// 面板收起时焦点不能留在看不见的控件上。
+		t.app.SetFocus(t.refList)
+	}
+	t.sidebar.ResizeItem(t.worktreeList, height, 0)
+}
+
+// switchWorktree 把仓库上下文切到选中的 linked worktree。
+func (t *TUI) switchWorktree(node *tview.TreeNode) {
+	worktree, ok := node.GetReference().(core.Worktree)
+	if !ok {
+		return
+	}
+	if worktree.Current || t.tasks.busy() {
+		return
+	}
+	info, err := os.Stat(worktree.Path)
+	if err != nil || !info.IsDir() {
+		t.statusDone("worktree", "cannot switch to "+worktree.Path)
+		return
+	}
+	t.executeRepoSwitch(worktree.Path, "")
+}
+
+// deleteWorktree 先弹窗确认，再删除 linked worktree。
+// 主工作区不能删除；删除当前工作区前先切回主工作区。
+func (t *TUI) deleteWorktree(node *tview.TreeNode) {
+	if t.tasks.delete == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
+		return
+	}
+	worktree, ok := node.GetReference().(core.Worktree)
+	if !ok {
+		return
+	}
+	if len(t.Worktrees) == 0 {
+		return
+	}
+	mainPath := t.Worktrees[0].Path
+	if worktree.Path == mainPath {
+		t.statusDone("delete", "cannot delete main worktree: "+worktree.Path)
+		return
+	}
+	if worktree.Locked {
+		t.statusDone("delete", "worktree "+filepath.Base(worktree.Path)+" is locked, press "+
+			keyLabel(keymap.worktreeLock)+" to unlock first")
+		return
+	}
+
+	message := fmt.Sprintf("Delete worktree %s?\n\n%s", tview.Escape(worktree.Path),
+		colorDanger.markup("This cannot be undone."))
+	if worktree.Current {
+		message += "\n\n" + colorMuted.markup("The current worktree will switch to the main worktree before deletion.")
+	}
+
+	const page = "delete-worktree"
+
+	prompt := tview.NewModal().
+		SetText(message).
+		AddButtons([]string{"Cancel", "Delete"}).
+		SetDoneFunc(func(buttonIndex int, _ string) {
+			t.promptVisible = false
+			t.closePopup(page)
+			if buttonIndex != 1 {
+				return
+			}
+			if worktree.Current {
+				t.executeRepoSwitch(mainPath, worktree.Path)
+			} else {
+				t.executeDelete(node, false)
+			}
+		})
+
+	t.setupPrompt(page, prompt)
+}
+
+// toggleWorktreeLock 锁定或解锁选中的 linked worktree；主工作区不能 lock。
+func (t *TUI) toggleWorktreeLock(node *tview.TreeNode) {
+	if t.tasks.worktreeLock == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
+		return
+	}
+	worktree, ok := node.GetReference().(core.Worktree)
+	if !ok {
+		return
+	}
+	if len(t.Worktrees) > 0 && worktree.Path == t.Worktrees[0].Path {
+		t.statusDone("worktree", "cannot lock main worktree: "+worktree.Path)
+		return
+	}
+	t.executeWorktreeLock(worktree, !worktree.Locked)
+}
+
 // refreshRefs 按当前 Branches / Tags / Stashes 重建引用树；selected 为要选中的引用名，
 // 为空或找不到时默认选中第一个引用。
 func (t *TUI) refreshRefs(selected string) {
@@ -1667,10 +1963,7 @@ func (t *TUI) refreshRefs(selected string) {
 	}
 	t.stopRefMarquee()
 
-	filter := ""
-	if t.refFilter != nil {
-		filter = strings.ToLower(strings.TrimSpace(t.refFilter.GetText()))
-	}
+	filter := strings.ToLower(strings.TrimSpace(t.refFilterText))
 
 	refRoot := buildRefTree(t.Branches, t.Tags, t.Stashes, t.RefSelection, filter, t.HeadBranch, t.syncRef, t.syncSpinner.frame(), t.refFolderExpanded, t.headerStyle, t.headerSelectedStyle, t.selectedStyle)
 	t.refList.SetRoot(refRoot)
@@ -1785,10 +2078,8 @@ func (t *TUI) pushStash() {
 		subject := strings.TrimSpace(prompt.GetInputText())
 		includeUntracked := prompt.IsChecked()
 		files := countLocalFiles(changes, includeUntracked)
-
 		t.promptVisible = false
 		t.closePopup(page)
-
 		if buttonIndex == 1 {
 			t.executeStash(subject, includeUntracked, files)
 		}
@@ -1815,7 +2106,7 @@ func (t *TUI) fastForwardRef(node *tview.TreeNode) {
 	if !ok || branch.Remote {
 		return
 	}
-	t.tasks.sync.Execute(syncOpRequest{op: opFastForward, branch: branch})
+	t.tasks.sync.Execute(syncOpRequest{state: t.State, op: opFastForward, branch: branch})
 }
 
 // createRefFromCommit 从选中的 commit 创建引用。
@@ -1864,10 +2155,8 @@ func (t *TUI) createRef(op createOp, commit *core.Commit) {
 				return
 			}
 		}
-
 		t.promptVisible = false
 		t.closePopup(page)
-
 		if buttonIndex == 1 {
 			t.executeCreate(op, name, commit)
 		}
@@ -1875,6 +2164,73 @@ func (t *TUI) createRef(op createOp, commit *core.Commit) {
 
 	t.promptVisible = true
 	t.openPopup(page, prompt, prompt)
+}
+
+// createWorktree 创建 worktree。target 为 nil 时弹输入框，从 HEAD 新建分支；
+// 否则以选中的本地分支为目标并弹窗确认。
+func (t *TUI) createWorktree(target *core.Branch) {
+	if t.tasks.create == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
+		return
+	}
+	if len(t.Worktrees) == 0 {
+		return
+	}
+
+	if target == nil {
+		const page = "create-worktree"
+
+		prompt := newModalForm(80).
+			SetText("Create a worktree with a new branch from HEAD").
+			SetLabel("Branch name ").
+			SetButtons([]string{"Cancel", "Create"})
+
+		prompt.SetDoneFunc(func(buttonIndex int, _ string) {
+			name := ""
+			if buttonIndex == 1 {
+				name = strings.TrimSpace(prompt.GetInputText())
+				if name == "" {
+					return
+				}
+			}
+			t.promptVisible = false
+			t.closePopup(page)
+			if buttonIndex == 1 {
+				t.executeWorktreeCreate(name, true)
+			}
+		})
+
+		t.promptVisible = true
+		t.openPopup(page, prompt, prompt)
+		return
+	}
+
+	if target.Remote {
+		t.statusDone("create", "cannot create worktree from remote branch: "+target.Name)
+		return
+	}
+	for _, worktree := range t.Worktrees {
+		if worktree.Branch == target.Name {
+			t.statusDone("create", "branch is already checked out at "+worktree.Path)
+			return
+		}
+	}
+
+	message := "Create a worktree for branch " + tview.Escape(target.Name) + "?"
+
+	const page = "create-worktree-branch"
+
+	prompt := tview.NewModal().
+		SetText(message).
+		AddButtons([]string{"Cancel", "Create"}).
+		SetDoneFunc(func(buttonIndex int, _ string) {
+			t.promptVisible = false
+			t.closePopup(page)
+			if buttonIndex == 1 {
+				t.executeWorktreeCreate(target.Name, false)
+			}
+		})
+
+	t.setupPrompt(page, prompt)
 }
 
 // deleteRef 先弹窗确认，再删除选中的本地分支、远端分支、标签或 stash。
@@ -2723,11 +3079,11 @@ func (t *TUI) locateHistory() {
 	hash := commit.Hash
 
 	t.closeHistory()
-	t.pendingCommit = hash
+	t.pendingCommit = pendingValue(hash)
 	if t.activeTab != tabCommit {
 		t.switchTab(tabCommit)
 	} else if row := t.commitRow(hash); row >= 0 {
-		t.pendingCommit = ""
+		t.pendingCommit = pendingNone()
 		t.commitList.SetCurrentItem(row)
 	} else {
 		t.reloadCommits()
@@ -2979,7 +3335,7 @@ func (t *TUI) closeConsole() {
 
 // reloadRefs 重新读取仓库级 refs（分支、标签、stash 和 HEAD）。
 func (t *TUI) reloadRefs() {
-	t.tasks.refs.Execute(refsRequest{})
+	t.tasks.refs.Execute(refsRequest{state: t.State})
 }
 
 func (t *TUI) showRefsRunning(_ refsRequest) {
@@ -2987,21 +3343,54 @@ func (t *TUI) showRefsRunning(_ refsRequest) {
 }
 
 func (t *TUI) showRefs(_ refsRequest, refs core.Refs, err error) {
-	selected := t.pendingRef
-	t.pendingRef = ""
-	if selected == "" {
-		selected = t.currentRef()
-	}
-
 	if err != nil {
 		t.statusDone("refs", "refs: "+err.Error())
 		return
 	}
 	t.statusDone("refs", "")
 
+	// 成功加载后再恢复 pending 意图；失败时保留，等下次刷新再定位。
+	selected := t.currentRef()
+	switch t.pendingRef.kind {
+	case pendingKindHead:
+		selected = refs.HeadRef
+	case pendingKindValue:
+		selected = t.pendingRef.value
+	}
+	t.pendingRef = pendingNone()
+
 	stashesChanged := !sameStashes(t.Stashes, refs.Stashes)
 
+	t.applyRefs(refs)
+
+	// 分支删除后清掉残留的过滤条件，提交列表也立即恢复完整。
+	// stash 增删后同样要重建列表，才能同步 stash 行；commits 正在刷新时交给 showCommits，
+	// 免得用旧的 AllCommits 重绘一遍再被覆盖。
+	if pruned := t.pruneRefSelection(); (stashesChanged || pruned) && !t.tasks.commits.Running() {
+		t.setCommits(t.displayCommits())
+	}
+	t.refreshRefs(selected)
+	t.refreshWorktrees()
+	t.refreshHeadLabel()
+	t.renderInProgressActions()
+
+	// 需要选中 HEAD 提交时，用本次刷新后的 HeadHash 定位；
+	// commits 刷新已由 refreshTab 或调用方发起，这里只应用选择。
+	if t.pendingCommit.kind == pendingKindHead {
+		if row := t.commitRow(t.HeadHash); row >= 0 {
+			t.commitList.SetCurrentItem(row)
+			t.pendingCommit = pendingNone()
+		} else {
+			// commits 还没加载，转成具体 hash 等 setCommits 消费。
+			t.pendingCommit = pendingValue(t.HeadHash)
+		}
+	}
+}
+
+// applyRefs 把 refs 快照写入 State。
+func (t *TUI) applyRefs(refs core.Refs) {
 	t.Snapshot = refs.Snapshot
+	t.Worktrees = refs.Worktrees
 	t.Branches = refs.Branches
 	t.Tags = refs.Tags
 	t.Stashes = refs.Stashes
@@ -3013,27 +3402,6 @@ func (t *TUI) showRefs(_ refsRequest, refs core.Refs, err error) {
 	t.Squashing = refs.Squashing
 	t.Reverting = refs.Reverting
 	t.CherryPicking = refs.CherryPicking
-
-	// 分支删除后清掉残留的过滤条件，提交列表也立即恢复完整。
-	// stash 增删后同样要重建列表，才能同步 stash 行；commits 正在刷新时交给 showCommits，
-	// 免得用旧的 AllCommits 重绘一遍再被覆盖。
-	if pruned := t.pruneRefSelection(); (stashesChanged || pruned) && !t.tasks.commits.Running() {
-		t.setCommits(t.displayCommits())
-	}
-	t.refreshRefs(selected)
-	t.refreshHeadLabel()
-	t.renderInProgressActions()
-
-	// pull/checkout 后 HEAD 已变化，用 refs 里的新 HeadHash 定位到 HEAD 提交。
-	// commits 刷新已由 refreshTab 或调用方发起，这里只应用选择。
-	if t.pendingHead {
-		t.pendingHead = false
-		if row := t.commitRow(t.HeadHash); row >= 0 {
-			t.commitList.SetCurrentItem(row)
-		} else {
-			t.pendingCommit = t.HeadHash
-		}
-	}
 }
 
 // currentRef 返回引用列表当前选中节点的名字；分组标题和目录返回空。
@@ -3173,7 +3541,7 @@ func (t *TUI) stopRefMarquee() {
 
 // reloadCommits 重新读取 git log；加载期间保留旧列表，避免切 tab 时闪空。
 func (t *TUI) reloadCommits() {
-	t.tasks.commits.Execute(commitsRequest{})
+	t.tasks.commits.Execute(commitsRequest{state: t.State})
 }
 
 func (t *TUI) showCommitsRunning(_ commitsRequest) {
@@ -3186,8 +3554,12 @@ func (t *TUI) showCommits(_ commitsRequest, commits []core.Commit, err error) {
 		t.statusDone("commits", "commits: "+err.Error())
 		return
 	}
+	t.applyCommits(commits)
 	t.statusDone("commits", "")
+}
 
+// applyCommits 用 commits 重建提交列表。
+func (t *TUI) applyCommits(commits []core.Commit) {
 	t.AllCommits = commits
 	t.setCommits(t.displayCommits())
 }
@@ -3264,9 +3636,10 @@ func (t *TUI) setCommits(commits []core.Commit) {
 	}
 
 	target := previous
-	if t.pendingCommit != "" {
-		target = t.pendingCommit
-		t.pendingCommit = ""
+	// 显式指定的 commit 优先于按原选中项恢复。
+	if t.pendingCommit.kind == pendingKindValue {
+		target = t.pendingCommit.value
+		t.pendingCommit = pendingNone()
 	}
 
 	t.Commits = commits
@@ -3373,7 +3746,7 @@ func (t *TUI) syncCommitInfoWidth(view *tview.TextView) {
 
 // requestFiles 请求 commit 相对 compare 的文件列表；相同 commit+compare 的重复请求由 Task 去重。
 func (t *TUI) requestFiles(commit core.Commit, compare *core.Commit) {
-	t.tasks.files.Execute(filesRequest{commit: commit, compare: compare})
+	t.tasks.files.Execute(filesRequest{state: t.State, commit: commit, compare: compare})
 	// 命中缓存时文件树可能不重建，树的 changed 不会发 diff，按当前选项补一次。
 	if t.activeTab == tabCommit && !t.tasks.files.Running() {
 		t.refreshActiveDiff()
@@ -3446,6 +3819,7 @@ func (t *TUI) requestFileDiff(commit core.Commit, compare *core.Commit, node *tv
 		t.diffWidth = options.Width
 	}
 	t.tasks.diff.Execute(diffRequest{
+		state:   t.State,
 		commit:  commit,
 		change:  change,
 		compare: compare,
@@ -3481,7 +3855,7 @@ func (t *TUI) clearFileDiff(message string) {
 
 // reloadLocal 重新读取本地变更；加载期间保留旧列表，避免切 tab 时闪空。
 func (t *TUI) reloadLocal() {
-	t.tasks.localFiles.Execute(localFilesRequest{})
+	t.tasks.localFiles.Execute(localFilesRequest{state: t.State})
 }
 
 // showLocalRunning 保留旧变更树，只通过 statusBar 提示加载。
@@ -3495,6 +3869,11 @@ func (t *TUI) showLocalRunning(_ localFilesRequest) {
 }
 
 func (t *TUI) showLocal(_ localFilesRequest, changes []core.FileChange, err error) {
+	if err != nil {
+		t.applyChangesError(err)
+		t.statusDone("local", "")
+		return
+	}
 	// 刷新后尽量恢复原来的选中项，避免每次切 tab 都跳回第一项。
 	// 目录节点按完整路径恢复，这样 stage/unstage 目录后光标会跟到另一组。
 	previous := t.localChange()
@@ -3502,44 +3881,47 @@ func (t *TUI) showLocal(_ localFilesRequest, changes []core.FileChange, err erro
 	if previous.Path == "" {
 		target = folderPath(t.changeList.GetPath(t.changeList.GetCurrentNode()))
 	}
+	t.applyChanges(changes, previous, target)
+	t.statusDone("local", "")
+}
 
-	title := " local changes "
-	var changeRoot *tview.TreeNode
-	switch {
-	case err != nil:
-		changeRoot = tview.NewTreeNode("")
-		changeRoot.AddChild(tview.NewTreeNode(colorDanger.markup("error") + " " + tview.Escape(err.Error())))
-	default:
-		// 即使没有变更也保留分组 header，和初始化时的占位树保持一致，
-		// 避免第一次切到本页时列表从两组 header 跳成一行占位文本。
-		title = fmt.Sprintf(" local changes (%d) ", len(changes))
-		changeRoot = buildLocalTree(changes, t.selectedStyle, t.headerStyle)
-	}
-	t.changeList.SetTitle(title)
+// applyChanges 用 changes 重建本地变更列表；previous/target 用于恢复选中项，
+// 切换仓库时两者传空。只设置选中项，diff 由下一次 Draw 的 changed 回调发起。
+func (t *TUI) applyChanges(changes []core.FileChange, previous core.FileChange, target string) {
+	// 即使没有变更也保留分组 header，和初始化时的占位树保持一致，
+	// 避免第一次切到本页时列表从两组 header 跳成一行占位文本。
+	changeRoot := buildLocalTree(changes, t.selectedStyle, t.headerStyle)
+	t.changeList.SetTitle(fmt.Sprintf(" local changes (%d) ", len(changes)))
 	t.changeList.SetRoot(changeRoot)
 
-	switch {
-	case err != nil:
-		// 失败由 Task 记录，下次请求本地变更时会重试。
-		t.clearLocalDiff("failed to load local changes")
-	case len(changes) == 0:
+	if len(changes) == 0 {
 		t.clearLocalDiff("no changes")
-	default:
-		node := findLocalNode(changeRoot, previous)
-		if node == nil && target != "" {
-			node = findLocalFolder(changeRoot, target)
-		}
-		if node == nil {
-			node = firstFileNode(changeRoot)
-		}
-		if node == nil {
-			t.clearLocalDiff("select a file")
-			break
-		}
-		// 只设置选中项；下一次 Draw 的 changed 回调会统一发起 diff 请求。
-		t.changeList.SetCurrentNode(node)
+		return
 	}
-	t.statusDone("local", "")
+
+	node := findLocalNode(changeRoot, previous)
+	if node == nil && target != "" {
+		node = findLocalFolder(changeRoot, target)
+	}
+	if node == nil {
+		node = firstFileNode(changeRoot)
+	}
+	if node == nil {
+		t.clearLocalDiff("select a file")
+		return
+	}
+	// 只设置选中项；下一次 Draw 的 changed 回调会统一发起 diff 请求。
+	t.changeList.SetCurrentNode(node)
+}
+
+// applyChangesError 在本地变更加载失败时显示错误节点并清空 diff。
+func (t *TUI) applyChangesError(err error) {
+	changeRoot := tview.NewTreeNode("")
+	changeRoot.AddChild(tview.NewTreeNode(colorDanger.markup("error") + " " + tview.Escape(err.Error())))
+	t.changeList.SetTitle(" local changes ")
+	t.changeList.SetRoot(changeRoot)
+	// 失败由 Task 记录，下次请求本地变更时会重试。
+	t.clearLocalDiff("failed to load local changes")
 }
 
 // localChange 返回当前选中项对应的文件变更；目录/分组节点返回零值。
@@ -3573,6 +3955,7 @@ func (t *TUI) requestLocalDiff(node *tview.TreeNode) {
 		t.diffWidth = options.Width
 	}
 	t.tasks.localDiff.Execute(localDiffRequest{
+		state:   t.State,
 		change:  change,
 		options: options,
 	})
@@ -3606,7 +3989,7 @@ func (t *TUI) clearLocalDiff(message string) {
 
 // requestHistory 请求 path 的文件历史；相同路径的重复请求由 Task 去重。
 func (t *TUI) requestHistory(path string) {
-	t.tasks.fileHistory.Execute(historyRequest{path: path})
+	t.tasks.fileHistory.Execute(historyRequest{state: t.State, path: path})
 }
 
 // showHistoryRunning 保留弹窗内容，只通过 statusBar 提示加载。
@@ -3652,6 +4035,7 @@ func (t *TUI) requestHistoryDiff(commit core.Commit) {
 		return
 	}
 	t.tasks.fileHistoryDiff.Execute(historyDiffRequest{
+		state:   t.State,
 		commit:  commit,
 		change:  core.FileChange{Path: t.historyPopup.change.Path},
 		options: options,
@@ -3791,15 +4175,60 @@ func (t *TUI) syncDiffViewWidth(view *diffView) {
 	t.refreshActiveDiff()
 }
 
+/** WORKTREE LOCK */
+
+// executeWorktreeLock 通过 Execute 强制执行锁定/解锁，保证每次操作都真正执行 git 命令。
+func (t *TUI) executeWorktreeLock(worktree core.Worktree, locked bool) {
+	t.tasks.worktreeLock.Execute(worktreeLockRequest{state: t.State, worktree: worktree, locked: locked})
+}
+
+func (t *TUI) showWorktreeLockRunning(req worktreeLockRequest) {
+	t.statusStart("worktree", t.worktreeLockLabel(req, false))
+}
+
+func (t *TUI) showWorktreeLock(req worktreeLockRequest, _ string, err error) {
+	if err != nil {
+		// git 的错误可能是多行，压成一行避免撑坏单行 statusBar。
+		message := strings.Join(strings.Fields(err.Error()), " ")
+		t.statusDone("worktree", "worktree lock failed: "+message)
+		return
+	}
+	t.statusDone("worktree", t.worktreeLockLabel(req, true))
+
+	// 先更新模型并重建面板，避免 refs 刷新回来之前再次 toggle 用旧状态判断方向。
+	for i := range t.Worktrees {
+		if t.Worktrees[i].Path == req.worktree.Path {
+			t.Worktrees[i].Locked = req.locked
+			break
+		}
+	}
+	t.refreshWorktrees()
+
+	// 再用 git 的真实数据覆盖，确保状态最终一致。
+	t.reloadRefs()
+}
+
+// worktreeLockLabel 返回锁定/解锁操作的进行中/完成文案。
+func (t *TUI) worktreeLockLabel(req worktreeLockRequest, done bool) string {
+	verb, past := "locking", "locked"
+	if !req.locked {
+		verb, past = "unlocking", "unlocked"
+	}
+	if done {
+		return past + " worktree " + req.name()
+	}
+	return verb + " worktree " + req.name()
+}
+
 /** CHECKOUT */
 
 // executeCheckout 通过节点引用取分支或标签并强制执行，保证每次按空格都真正执行 git checkout。
 func (t *TUI) executeCheckout(node *tview.TreeNode) {
 	switch ref := node.GetReference().(type) {
 	case core.Branch:
-		t.tasks.checkout.Execute(checkoutRequest{branch: ref})
+		t.tasks.checkout.Execute(checkoutRequest{state: t.State, branch: ref})
 	case core.Tag:
-		t.tasks.checkout.Execute(checkoutRequest{tag: ref})
+		t.tasks.checkout.Execute(checkoutRequest{state: t.State, tag: ref})
 	}
 }
 
@@ -3816,10 +4245,9 @@ func (t *TUI) showCheckout(_ checkoutRequest, ref string, err error) {
 	}
 	t.statusDone("checkout", "checkout "+ref)
 
-	// refs 刷新后选中刚检出的引用并定位到新的 HEAD 提交；
-	// commit 列表里的 HEAD 标记也随 checkout 变化。
-	t.pendingRef = ref
-	t.pendingHead = true
+	// checkout 会换 HEAD：refs 刷新后选中刚检出的引用，commit 列表定位到 HEAD。
+	t.pendingRef = pendingValue(ref)
+	t.pendingCommit = pendingHead()
 	// commit list 只在 All Commits tab 里可见，checkout 后切过去并聚焦。
 	if t.activeTab != tabCommit {
 		t.switchTab(tabCommit)
@@ -3834,7 +4262,20 @@ func (t *TUI) showCheckout(_ checkoutRequest, ref string, err error) {
 
 // executeCreate 通过 Execute 强制执行，保证每次创建都真正执行 git 命令。
 func (t *TUI) executeCreate(op createOp, name string, commit *core.Commit) {
-	t.tasks.create.Execute(createRequest{op: op, name: name, commit: commit})
+	t.tasks.create.Execute(createRequest{state: t.State, op: op, name: name, commit: commit})
+}
+
+// executeWorktreeCreate 通过 create task 创建工作区；newBranch 为 true 时从 HEAD 新建分支。
+func (t *TUI) executeWorktreeCreate(branch string, newBranch bool) {
+	main := t.Worktrees[0].Path
+	name := strings.ReplaceAll(branch, "/", "-")
+	t.tasks.create.Execute(createRequest{
+		state:     t.State,
+		op:        opCreateWorktree,
+		name:      branch,
+		path:      filepath.Join(filepath.Dir(main), filepath.Base(main)+"-"+name),
+		newBranch: newBranch,
+	})
 }
 
 func (t *TUI) showCreateRunning(req createRequest) {
@@ -3845,8 +4286,13 @@ func (t *TUI) showCreate(req createRequest, ref string, err error) {
 	if err != nil {
 		// git 的错误可能是多行，压成一行避免撑坏单行 statusBar。
 		message := strings.Join(strings.Fields(err.Error()), " ")
-		prefix := "create branch failed: "
-		if req.op == opCreateTag {
+		var prefix string
+		switch req.op {
+		case opCreateWorktree:
+			prefix = "create worktree failed: "
+		case opCreateBranch:
+			prefix = "create branch failed: "
+		case opCreateTag:
 			prefix = "create tag failed: "
 		}
 		t.statusDone("create", prefix+message)
@@ -3855,16 +4301,27 @@ func (t *TUI) showCreate(req createRequest, ref string, err error) {
 
 	t.statusDone("create", t.createOpLabel(req, true))
 
+	// worktree 创建不影响当前引用和 commit，刷新 worktree 面板即可。
+	if req.op == opCreateWorktree {
+		t.reloadRefs()
+		return
+	}
+
 	// refs 刷新后选中刚创建的引用；commit 列表里的 HEAD 标记也随 checkout 变化。
-	t.pendingRef = ref
+	t.pendingRef = pendingValue(ref)
 	t.reloadRefs()
 	t.reloadCommits()
 }
 
 // createOpLabel 返回创建操作的进行中/完成文案。
 func (t *TUI) createOpLabel(req createRequest, done bool) string {
-	noun := "branch"
-	if req.op == opCreateTag {
+	var noun string
+	switch req.op {
+	case opCreateWorktree:
+		noun = "worktree"
+	case opCreateBranch:
+		noun = "branch"
+	case opCreateTag:
 		noun = "tag"
 	}
 	if done {
@@ -3875,15 +4332,17 @@ func (t *TUI) createOpLabel(req createRequest, done bool) string {
 
 /** DELETE */
 
-// executeDelete 通过节点引用取分支或标签并强制执行，保证每次删除都真正执行 git 命令。
+// executeDelete 通过节点引用取分支、标签、stash 或 worktree 并强制执行，保证每次删除都真正执行 git 命令。
 func (t *TUI) executeDelete(node *tview.TreeNode, force bool) {
 	switch ref := node.GetReference().(type) {
+	case core.Worktree:
+		t.tasks.delete.Execute(deleteRequest{state: t.State, worktree: ref, force: force})
 	case core.Branch:
-		t.tasks.delete.Execute(deleteRequest{branch: ref, force: force})
+		t.tasks.delete.Execute(deleteRequest{state: t.State, branch: ref, force: force})
 	case core.Tag:
-		t.tasks.delete.Execute(deleteRequest{tag: ref})
+		t.tasks.delete.Execute(deleteRequest{state: t.State, tag: ref})
 	case core.Stash:
-		t.tasks.delete.Execute(deleteRequest{stash: ref})
+		t.tasks.delete.Execute(deleteRequest{state: t.State, stash: ref})
 	}
 }
 
@@ -3892,10 +4351,28 @@ func (t *TUI) showDeleteRunning(req deleteRequest) {
 }
 
 func (t *TUI) showDelete(req deleteRequest, _ string, err error) {
+	if errors.Is(err, core.ErrWorktreeDirty) {
+		t.statusDone("delete", "worktree "+req.name()+" has local changes")
+		t.promptForceDeleteWorktree(req.worktree)
+		return
+	}
 	if err != nil {
 		// git 的错误可能是多行，压成一行避免撑坏单行 statusBar。
 		message := strings.Join(strings.Fields(err.Error()), " ")
-		t.statusDone("delete", "delete failed: "+message)
+		var prefix string
+		switch {
+		case req.worktree.Path != "":
+			prefix = "delete worktree failed: "
+		case req.tag.Name != "":
+			prefix = "delete tag failed: "
+		case req.branch.Remote:
+			prefix = "delete remote branch failed: "
+		case req.branch.Name != "":
+			prefix = "delete branch failed: "
+		case req.stash.Name != "":
+			prefix = "delete stash failed: "
+		}
+		t.statusDone("delete", prefix+message)
 		return
 	}
 	t.statusDone("delete", t.deleteOpLabel(req, true))
@@ -3905,10 +4382,41 @@ func (t *TUI) showDelete(req deleteRequest, _ string, err error) {
 	t.reloadCommits()
 }
 
+// promptForceDeleteWorktree 在 worktree 有本地改动时弹窗确认强制删除。
+func (t *TUI) promptForceDeleteWorktree(worktree core.Worktree) {
+	// 已有弹窗时只保留 statusBar 的提示，避免叠出多个弹窗。
+	if t.root == nil || t.popupVisible() {
+		return
+	}
+
+	message := fmt.Sprintf("Worktree %s contains modified or untracked files.\n\n%s",
+		tview.Escape(worktree.Path), colorDanger.markup("Force deleting it will lose those changes."))
+
+	const page = "force-delete-worktree"
+
+	prompt := tview.NewModal().
+		SetText(message).
+		AddButtons([]string{"Cancel", "Force Delete"}).
+		SetDoneFunc(func(buttonIndex int, _ string) {
+			t.promptVisible = false
+			t.closePopup(page)
+			if buttonIndex != 1 || t.worktreeList == nil {
+				return
+			}
+			if node := findWorktreeNode(t.worktreeList.GetRoot(), worktree.Path); node != nil {
+				t.executeDelete(node, true)
+			}
+		})
+
+	t.setupPrompt(page, prompt)
+}
+
 // deleteOpLabel 返回删除操作的进行中/完成文案。
 func (t *TUI) deleteOpLabel(req deleteRequest, done bool) string {
-	noun := ""
+	var noun string
 	switch {
+	case req.worktree.Path != "":
+		noun = "worktree "
 	case req.tag.Name != "":
 		noun = "tag "
 	case req.branch.Remote:
@@ -3926,7 +4434,7 @@ func (t *TUI) deleteOpLabel(req deleteRequest, done bool) string {
 
 // executeStash 通过 Execute 强制执行，保证每次 stash 都真正执行 git 命令。
 func (t *TUI) executeStash(subject string, includeUntracked bool, files int) {
-	t.tasks.stash.Execute(stashRequest{subject: subject, includeUntracked: includeUntracked, files: files})
+	t.tasks.stash.Execute(stashRequest{state: t.State, subject: subject, includeUntracked: includeUntracked, files: files})
 }
 
 func (t *TUI) showStashRunning(_ stashRequest) {
@@ -3960,7 +4468,7 @@ func (t *TUI) showStash(req stashRequest, name string, err error) {
 
 // executeApply 通过 Execute 强制执行，保证每次应用 stash 都真正执行 git 命令。
 func (t *TUI) executeApply(stash core.Stash) {
-	t.tasks.apply.Execute(applyRequest{stash: stash})
+	t.tasks.apply.Execute(applyRequest{state: t.State, stash: stash})
 }
 
 func (t *TUI) showApplyRunning(req applyRequest) {
@@ -3991,7 +4499,7 @@ func (t *TUI) showApply(req applyRequest, _ string, err error) {
 // executeSync 通过 Execute 强制执行，保证每次按键都真正执行 git 命令。
 // track 仅对 push 生效，表示同时把远端分支设为 upstream。
 func (t *TUI) executeSync(op syncOp, track bool) {
-	t.tasks.sync.Execute(syncOpRequest{op: op, track: track})
+	t.tasks.sync.Execute(syncOpRequest{state: t.State, op: op, track: track})
 }
 
 func (t *TUI) showSyncRunning(req syncOpRequest) {
@@ -4023,9 +4531,9 @@ func (t *TUI) showSync(req syncOpRequest, _ string, err error) {
 	}
 	t.statusDone("sync", message)
 
-	// pull / 当前分支 fast-forward 成功后 HEAD 会前进，等 refs 刷新拿到新的 HeadHash 再选中它。
+	// pull / 当前分支 fast-forward 成功后 HEAD 前进：refs 刷新后把 commit 列表定位到新的 HEAD。
 	if err == nil && (req.op == opPull || (req.op == opFastForward && req.branch.Name == t.HeadBranch)) {
-		t.pendingHead = true
+		t.pendingCommit = pendingHead()
 	}
 
 	// pull 失败也可能留下冲突或已更新的 refs，统一按当前 tab 刷新。
@@ -4160,42 +4668,43 @@ func (t *TUI) renderSyncIndicator() {
 
 // executeReset 通过 Execute 强制执行，把当前分支重置到 commit。
 func (t *TUI) executeReset(commit core.Commit, mode core.ResetMode) {
-	t.tasks.commit.Execute(commitOpRequest{op: opReset, commit: commit, resetMode: mode})
+	t.tasks.commit.Execute(commitOpRequest{state: t.State, op: opReset, commit: commit, resetMode: mode})
 }
 
 // executeRebase 通过 Execute 强制执行，把当前分支 rebase 到 commit。
 func (t *TUI) executeRebase(commit core.Commit) {
-	t.tasks.commit.Execute(commitOpRequest{op: opRebase, commit: commit})
+	t.tasks.commit.Execute(commitOpRequest{state: t.State, op: opRebase, commit: commit})
 }
 
 // executeRebaseInteractive 通过 Execute 强制执行 interactive rebase。
 func (t *TUI) executeRebaseInteractive(commit core.Commit, actions map[string]core.RebaseAction, order []string) {
-	t.tasks.commit.Execute(commitOpRequest{op: opRebaseInteractive, commit: commit, rebaseActions: actions, rebaseOrder: order})
+	t.tasks.commit.Execute(commitOpRequest{state: t.State, op: opRebaseInteractive, commit: commit, rebaseActions: actions, rebaseOrder: order})
 }
 
 // executeReword 通过 Execute 强制执行，改写 commit 的提交信息。
 func (t *TUI) executeReword(commit core.Commit, subject, description string) {
-	t.tasks.commit.Execute(commitOpRequest{op: opReword, commit: commit, subject: subject, description: description})
+	t.tasks.commit.Execute(commitOpRequest{state: t.State, op: opReword, commit: commit, subject: subject, description: description})
 }
 
 // executeMerge 通过 Execute 强制执行，把 commit 合入当前分支。
 func (t *TUI) executeMerge(commit core.Commit, mode core.MergeMode) {
-	t.tasks.commit.Execute(commitOpRequest{op: opMerge, commit: commit, mergeMode: mode})
+	t.tasks.commit.Execute(commitOpRequest{state: t.State, op: opMerge, commit: commit, mergeMode: mode})
 }
 
 // executeRevert 通过 Execute 强制执行，生成一条撤销 commit 的新提交。
 func (t *TUI) executeRevert(commit core.Commit) {
-	t.tasks.commit.Execute(commitOpRequest{op: opRevert, commit: commit})
+	t.tasks.commit.Execute(commitOpRequest{state: t.State, op: opRevert, commit: commit})
 }
 
 // executeCherryPick 通过 Execute 强制执行，把 commit cherry-pick 到当前分支。
 func (t *TUI) executeCherryPick(commit core.Commit) {
-	t.tasks.commit.Execute(commitOpRequest{op: opCherryPick, commit: commit})
+	t.tasks.commit.Execute(commitOpRequest{state: t.State, op: opCherryPick, commit: commit})
 }
 
 // executeCommit 通过 Execute 强制执行，用表单内容提交暂存区改动。
 func (t *TUI) executeCommit(subject, description string, amend bool) {
 	t.tasks.commit.Execute(commitOpRequest{
+		state:       t.State,
 		op:          opCommit,
 		subject:     subject,
 		description: description,
@@ -4205,7 +4714,7 @@ func (t *TUI) executeCommit(subject, description string, amend bool) {
 
 // executeCommitOp 执行只带操作类型的 continue / abort。
 func (t *TUI) executeCommitOp(op commitOp) {
-	t.tasks.commit.Execute(commitOpRequest{op: op})
+	t.tasks.commit.Execute(commitOpRequest{state: t.State, op: op})
 }
 
 func (t *TUI) showCommitOpRunning(req commitOpRequest) {
@@ -4393,7 +4902,7 @@ func (t *TUI) commitOpLabel(req commitOpRequest, done bool) string {
 /** CHANGE OP */
 
 func (t *TUI) executeChangeOp(op changeOp, changes []core.FileChange, path string) {
-	t.tasks.change.Execute(changeOpRequest{op: op, changes: changes, path: path})
+	t.tasks.change.Execute(changeOpRequest{state: t.State, op: op, changes: changes, path: path})
 }
 
 func (t *TUI) showChangeOpRunning(req changeOpRequest) {
@@ -4434,6 +4943,97 @@ func (t *TUI) changeOpLabel(req changeOpRequest, done bool) string {
 			return "discarded " + path
 		}
 		return "discarding " + path
+	}
+}
+
+/** REPO SWITCH */
+
+// executeRepoSwitch 预加载 path 对应的新仓库；完成前保留旧界面，成功后再一次性替换。
+// deleteWorktree 非空时表示切换成功后继续删除该 worktree。
+func (t *TUI) executeRepoSwitch(path, deleteWorktree string) {
+	next := t.State.WithRepo(path)
+	// 取消旧仓库的在途请求并清掉对应状态，避免它们继续回写旧界面。
+	t.tasks.reset()
+	t.statusBusy = make(map[string]string)
+	t.statusMsg = ""
+	t.tasks.repoSwitch.Execute(repoSwitchRequest{state: next, deleteWorktree: deleteWorktree})
+}
+
+func (t *TUI) showRepoSwitchRunning(req repoSwitchRequest) {
+	t.switching = true
+	t.statusStart("worktree", "switching to "+req.state.RepoName)
+}
+
+// showRepoSwitch 在新仓库数据就绪后一次性切换 State 和界面。
+func (t *TUI) showRepoSwitch(req repoSwitchRequest, res repoSwitchResult, err error) {
+	t.switching = false
+	if err != nil {
+		message := strings.Join(strings.Fields(err.Error()), " ")
+		t.statusDone("worktree", "cannot switch to "+req.state.RepoName+": "+message)
+		// executeRepoSwitch 取消了旧仓库的在途请求，重新加载当前仓库。
+		t.refreshTab(t.activeTab)
+		return
+	}
+
+	t.stopSyncSpinner()
+	t.stopRefMarquee()
+	t.cancelRefHover()
+
+	// 旧任务持有旧的 State 指针；WithRepo 返回新 State，旧 State 保持不变。
+	t.State = req.state
+	t.setCompare(nil)
+	t.pendingRef = pendingNone()
+	t.pendingCommit = pendingNone()
+	t.refFolderExpanded = nil
+
+	t.applyRefs(res.refs)
+
+	if t.mainTabs != nil {
+		t.mainTabs.SetTitle(" " + t.RepoName + " ")
+	}
+	t.setRefFilter("")
+	t.refreshRefs(t.HeadRef)
+	t.refreshWorktrees()
+	t.refreshHeadLabel()
+	t.renderInProgressActions()
+
+	// 先清掉旧仓库的提交/文件列表，再选中新 HEAD，避免旧路径或旧 hash 留在界面上。
+	t.setCommits(nil)
+	if res.commitsErr == nil {
+		t.pendingCommit = pendingValue(res.refs.HeadHash)
+		t.applyCommits(res.commits)
+	}
+
+	// 本地变更一起应用，两个 tab 都不会残留旧仓库的路径。
+	if res.changesErr != nil {
+		t.applyChangesError(res.changesErr)
+	} else {
+		t.applyChanges(res.changes, core.FileChange{}, "")
+	}
+
+	t.commitSubject.SetText("", false)
+	t.commitDescription.SetText("", false)
+	t.amendCheck.SetChecked(false)
+
+	t.statusBusy = make(map[string]string)
+	t.statusMsg = ""
+	message := "switched to " + t.RepoName
+	if res.commitsErr != nil {
+		message += "; commits: " + strings.Join(strings.Fields(res.commitsErr.Error()), " ")
+	}
+	t.statusDone("worktree", message)
+
+	if t.notify != nil {
+		t.notify.setState(t.State)
+	}
+
+	// 删除当前 worktree 时先切到这里，切换成功后继续删除。
+	if path := req.deleteWorktree; path != "" {
+		if t.worktreeList != nil {
+			if node := findWorktreeNode(t.worktreeList.GetRoot(), path); node != nil {
+				t.executeDelete(node, false)
+			}
+		}
 	}
 }
 

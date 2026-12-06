@@ -120,6 +120,125 @@ func GitIgnoredDirs(ctx context.Context, repo string) ([]string, error) {
 	return dirs, nil
 }
 
+// Worktree 是 git worktree list 中的一条工作区记录。
+type Worktree struct {
+	// Path 是工作区根目录的绝对路径。
+	Path string
+	// Current 表示这是当前进程所在的工作区。
+	Current bool
+	// Locked 表示工作区被 git worktree lock 锁定，防止被 prune 或 remove。
+	Locked bool
+	// Branch 是工作区检出的本地分支名；detached HEAD 或 bare 时为空。
+	Branch string
+}
+
+// GitWorktrees 返回仓库的全部工作区，主工作区排在最前面。
+// porcelain 里每个工作区以 worktree 行给出路径，branch 行给出检出的本地分支，
+// locked 行表示锁定；其余行与展示无关，跳过。
+func GitWorktrees(ctx context.Context, repo string) ([]Worktree, error) {
+	output, err := gitOutput(ctx, repo, nil, "worktree", "list", "--porcelain")
+	if err != nil {
+		return nil, fmt.Errorf("git worktree list error: %w", gitStderr(err))
+	}
+
+	// 路径可能带符号链接（macOS 的 /var 与 /private/var），比较前先解析。
+	current := filepath.Clean(resolveSymlinks(repo))
+
+	var worktrees []Worktree
+	for line := range strings.Lines(output) {
+		line = strings.TrimRight(line, "\r\n")
+		if path, ok := strings.CutPrefix(line, "worktree "); ok {
+			if path == "" {
+				continue
+			}
+			worktrees = append(worktrees, Worktree{
+				Path:    path,
+				Current: filepath.Clean(resolveSymlinks(path)) == current,
+			})
+			continue
+		}
+		if len(worktrees) == 0 {
+			continue
+		}
+		// branch 行形如 branch refs/heads/foo，记录的是工作区检出的本地分支。
+		if branch, ok := strings.CutPrefix(line, "branch "); ok {
+			worktrees[len(worktrees)-1].Branch = strings.TrimPrefix(branch, "refs/heads/")
+			continue
+		}
+		// locked 行可能带原因（locked <reason>），标记到上一条工作区。
+		if line == "locked" || strings.HasPrefix(line, "locked ") {
+			worktrees[len(worktrees)-1].Locked = true
+		}
+	}
+	return worktrees, nil
+}
+
+// GitCreateWorktree 在 path 创建 linked worktree；newBranch 为 true 时从 HEAD
+// 新建 branch，否则检出已有的 branch。返回分支名。
+func GitCreateWorktree(ctx context.Context, repo, path, branch string, newBranch bool) (string, error) {
+	args := []string{"worktree", "add"}
+	if newBranch {
+		args = append(args, "-b", branch)
+	}
+	args = append(args, path)
+	if !newBranch {
+		args = append(args, branch)
+	}
+	if _, err := gitOutput(ctx, repo, nil, args...); err != nil {
+		return "", fmt.Errorf("git worktree add error: %w", gitStderr(err))
+	}
+	return branch, nil
+}
+
+// ErrWorktreeDirty 表示 worktree 有未提交改动或未跟踪文件，需要用户确认强制删除。
+var ErrWorktreeDirty = errors.New("worktree has local changes")
+
+// GitDeleteWorktree 删除 linked worktree；主工作区由调用方拦截。
+// 内部使用 git worktree remove；force 为 true 时连同本地改动一起删除。
+func GitDeleteWorktree(ctx context.Context, repo, path string, force bool) error {
+	if !force {
+		dirty, err := gitWorktreeDirty(ctx, path)
+		if err != nil {
+			return err
+		}
+		if dirty {
+			return ErrWorktreeDirty
+		}
+	}
+
+	args := []string{"worktree", "remove"}
+	if force {
+		args = append(args, "--force")
+	}
+	args = append(args, path)
+	if _, err := gitOutput(ctx, repo, nil, args...); err != nil {
+		return fmt.Errorf("git worktree remove error: %w", gitStderr(err))
+	}
+	return nil
+}
+
+// GitSetWorktreeLock 锁定或解锁 linked worktree；主工作区由调用方拦截。
+// locked 为 true 时执行 git worktree lock，否则执行 unlock。
+func GitSetWorktreeLock(ctx context.Context, repo, path string, locked bool) error {
+	action := "lock"
+	if !locked {
+		action = "unlock"
+	}
+	if _, err := gitOutput(ctx, repo, nil, "worktree", action, path); err != nil {
+		return fmt.Errorf("git worktree %s error: %w", action, gitStderr(err))
+	}
+	return nil
+}
+
+// gitWorktreeDirty 判断 worktree 是否有未提交改动或未跟踪文件。
+func gitWorktreeDirty(ctx context.Context, path string) (bool, error) {
+	output, err := gitOutput(ctx, path, nil, "status", "--porcelain", "--untracked-files=normal")
+	if err != nil {
+		return false, fmt.Errorf("git status error: %w", gitStderr(err))
+	}
+	return strings.TrimSpace(output) != "", nil
+}
+
 type Branch struct {
 	Name   string
 	Hash   string

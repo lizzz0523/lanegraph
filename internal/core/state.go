@@ -31,9 +31,11 @@ type State struct {
 	// Snapshot 是最近一次加载 refs 时的指纹，用于判断外部是否修改了 refs。
 	Snapshot string
 
-	Branches []Branch
-	Tags     []Tag
-	Stashes  []Stash
+	// Worktrees 是仓库的全部工作区，主工作区排在最前面。
+	Worktrees []Worktree
+	Branches  []Branch
+	Tags      []Tag
+	Stashes   []Stash
 	// RefSelection 记录各分支参与提交过滤的方式，key 为分支名；未出现表示不过滤。
 	RefSelection map[string]RefSelectMode
 
@@ -84,6 +86,7 @@ func NewState(ctx context.Context, args Args) (State, error) {
 		return State{}, err
 	}
 
+	s.Worktrees = refs.Worktrees
 	s.Branches = refs.Branches
 	s.Tags = refs.Tags
 	s.Stashes = refs.Stashes
@@ -111,6 +114,29 @@ func NewState(ctx context.Context, args Args) (State, error) {
 	return s, nil
 }
 
+// WithRepo 返回切换到 repo 的新 State，保留跨仓库的会话设置。
+// 仓库相关的数据全部重置；旧 State 保持不变，因为后台任务可能仍持有它。
+func (s *State) WithRepo(repo string) *State {
+	worktrees := append([]Worktree(nil), s.Worktrees...)
+	current := filepath.Clean(resolveSymlinks(repo))
+	for i := range worktrees {
+		worktrees[i].Current = filepath.Clean(resolveSymlinks(worktrees[i].Path)) == current
+	}
+
+	return &State{
+		Repo:             repo,
+		RepoName:         filepath.Base(repo),
+		Worktrees:        worktrees,
+		IgnoreWhitespace: s.IgnoreWhitespace,
+		SideBySide:       s.SideBySide,
+		ContextSize:      s.ContextSize,
+		Colorizers:       s.Colorizers,
+		Debug:            s.Debug,
+		DebugLog:         s.DebugLog,
+		Repaint:          s.Repaint,
+	}
+}
+
 // RefSelectMode 表示分支参与提交过滤的方式；map 里没有的 key 视为不过滤。
 type RefSelectMode int
 
@@ -124,10 +150,11 @@ const (
 type Refs struct {
 	// Snapshot 是读取这组 refs 前的指纹，与 RefsSnapshot 比较可判断 refs 是否又被修改；
 	// 读取失败时为空。
-	Snapshot string
-	Branches []Branch
-	Tags     []Tag
-	Stashes  []Stash
+	Snapshot  string
+	Worktrees []Worktree
+	Branches  []Branch
+	Tags      []Tag
+	Stashes   []Stash
 	// HeadRef 是 HEAD 的展示名；detached 时可能是 tag 名或短 hash，不能用来判断分支是否已检出。
 	HeadRef  string
 	HeadHash string
@@ -144,6 +171,10 @@ type Refs struct {
 func (s *State) Refs(ctx context.Context) (Refs, error) {
 	// 指纹先于数据读取：期间 refs 有变化时指纹偏旧，下次比较会再刷新一次，不会漏掉。
 	snapshot, _ := GitRefsSnapshot(ctx, s.Repo)
+	worktrees, err := GitWorktrees(ctx, s.Repo)
+	if err != nil {
+		return Refs{}, err
+	}
 	branches, err := GitBranches(ctx, s.Repo)
 	if err != nil {
 		return Refs{}, err
@@ -159,6 +190,7 @@ func (s *State) Refs(ctx context.Context) (Refs, error) {
 	headRef, headBranch, headHash := GitHead(ctx, s.Repo)
 	return Refs{
 		Snapshot:      snapshot,
+		Worktrees:     worktrees,
 		Branches:      branches,
 		Tags:          tags,
 		Stashes:       stashes,
@@ -176,6 +208,22 @@ func (s *State) Refs(ctx context.Context) (Refs, error) {
 // RefsSnapshot 返回分支、标签和 HEAD 的指纹。
 func (s *State) RefsSnapshot(ctx context.Context) (string, error) {
 	return GitRefsSnapshot(ctx, s.Repo)
+}
+
+// CreateWorktree 在 path 创建 linked worktree；newBranch 为 true 时从 HEAD
+// 新建 branch，否则检出已有的 branch。返回分支名。
+func (s *State) CreateWorktree(ctx context.Context, path, branch string, newBranch bool) (string, error) {
+	return GitCreateWorktree(ctx, s.Repo, path, branch, newBranch)
+}
+
+// DeleteWorktree 删除 linked worktree；主工作区由调用方拦截，force 为 true 时连同本地改动一起删除。
+func (s *State) DeleteWorktree(ctx context.Context, worktree Worktree, force bool) error {
+	return GitDeleteWorktree(ctx, s.Repo, worktree.Path, force)
+}
+
+// SetWorktreeLock 锁定或解锁 linked worktree；主工作区由调用方拦截。
+func (s *State) SetWorktreeLock(ctx context.Context, worktree Worktree, locked bool) error {
+	return GitSetWorktreeLock(ctx, s.Repo, worktree.Path, locked)
 }
 
 // CheckoutBranch 切换分支并返回实际检出的本地分支名。

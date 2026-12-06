@@ -42,6 +42,7 @@ type slot[K any] struct {
 type TaskHandle interface {
 	Wait()
 	Close()
+	Reset()
 	Running() bool
 	Exclusive() bool
 }

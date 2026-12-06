@@ -1,0 +1,94 @@
+package core
+
+import (
+	"reflect"
+	"testing"
+)
+
+func TestStateWithRepo(t *testing.T) {
+	debugLog := &DebugLog{}
+	repaint := &RepaintStats{}
+	old := &State{
+		Repo:          "/old",
+		RepoName:      "old",
+		HeadRef:       "main",
+		HeadHash:      "abc",
+		Rebasing:      true,
+		Merging:       true,
+		Squashing:     true,
+		Reverting:     true,
+		CherryPicking: true,
+		Snapshot:      "snapshot",
+		Worktrees: []Worktree{
+			{Path: "/old", Current: true},
+			{Path: "/linked"},
+		},
+		Branches:         []Branch{{Name: "main"}},
+		Tags:             []Tag{{Name: "v1"}},
+		Stashes:          []Stash{{Name: "stash"}},
+		RefSelection:     map[string]RefSelectMode{"main": RefSelectInclude},
+		Commits:          []Commit{{Hash: "abc"}},
+		AllCommits:       []Commit{{Hash: "abc"}},
+		CurrentCommit:    Commit{Hash: "abc"},
+		CompareCommit:    &Commit{Hash: "abc"},
+		IgnoreWhitespace: false,
+		SideBySide:       true,
+		ContextSize:      7,
+		Colorizers:       []DiffColorizer{ColorizerDelta},
+		Debug:            true,
+		DebugLog:         debugLog,
+		Repaint:          repaint,
+	}
+
+	next := old.WithRepo("/linked")
+
+	if next == old {
+		t.Fatal("WithRepo returned the old State pointer")
+	}
+	if next.Repo != "/linked" || next.RepoName != "linked" {
+		t.Errorf("WithRepo repo = %q/%q, want /linked/linked", next.Repo, next.RepoName)
+	}
+	if next.IgnoreWhitespace != old.IgnoreWhitespace ||
+		next.SideBySide != old.SideBySide ||
+		next.ContextSize != old.ContextSize ||
+		!reflect.DeepEqual(next.Colorizers, old.Colorizers) ||
+		next.Debug != old.Debug ||
+		next.DebugLog != debugLog ||
+		next.Repaint != repaint {
+		t.Errorf("WithRepo did not preserve session settings")
+	}
+
+	if next.HeadRef != "" || next.HeadHash != "" ||
+		next.Rebasing || next.Merging || next.Squashing || next.Reverting || next.CherryPicking ||
+		next.Snapshot != "" ||
+		next.Branches != nil || next.Tags != nil || next.Stashes != nil ||
+		next.RefSelection != nil ||
+		next.Commits != nil || next.AllCommits != nil ||
+		!reflect.DeepEqual(next.CurrentCommit, Commit{}) ||
+		next.CompareCommit != nil {
+		t.Errorf("WithRepo did not reset repo-specific state: %+v", next)
+	}
+
+	if len(next.Worktrees) != 2 {
+		t.Fatalf("WithRepo Worktrees = %+v, want 2 entries", next.Worktrees)
+	}
+	if next.Worktrees[0].Current || !next.Worktrees[1].Current {
+		t.Errorf("WithRepo Worktrees Current = %t/%t, want false/true",
+			next.Worktrees[0].Current, next.Worktrees[1].Current)
+	}
+	if &next.Worktrees[0] == &old.Worktrees[0] {
+		t.Error("WithRepo Worktrees shares the old backing array")
+	}
+
+	if old.Repo != "/old" || old.RepoName != "old" ||
+		old.HeadRef != "main" || old.HeadHash != "abc" ||
+		!old.Rebasing || old.Snapshot != "snapshot" ||
+		old.Branches == nil || old.Tags == nil || old.Stashes == nil ||
+		old.RefSelection == nil || old.Commits == nil || old.AllCommits == nil ||
+		old.CompareCommit == nil {
+		t.Errorf("WithRepo modified the old State: %+v", old)
+	}
+	if !old.Worktrees[0].Current || old.Worktrees[1].Current {
+		t.Errorf("WithRepo modified old Worktrees: %+v", old.Worktrees)
+	}
+}

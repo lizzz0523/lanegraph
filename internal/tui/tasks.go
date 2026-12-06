@@ -1,44 +1,66 @@
 package tui
 
 import (
+	"path/filepath"
+
 	"github.com/lizzz0523/lanegraph/internal/async"
 	"github.com/lizzz0523/lanegraph/internal/core"
 )
 
-type refsRequest struct{}
+// 每个请求都带上调度时的 State 快照：后台执行时使用快照里的仓库，
+// 不读取会随 worktree 切换变化的 t.State。切换时旧 State 保持不变。
+type refsRequest struct{ state *core.State }
 
-type commitsRequest struct{}
+type commitsRequest struct{ state *core.State }
 
 type filesRequest struct {
+	state   *core.State
 	commit  core.Commit
 	compare *core.Commit
 }
 
 type diffRequest struct {
+	state   *core.State
 	commit  core.Commit
 	change  core.FileChange
 	compare *core.Commit
 	options core.DiffOptions
 }
 
-type localFilesRequest struct{}
+type localFilesRequest struct{ state *core.State }
 
 type localDiffRequest struct {
+	state   *core.State
 	change  core.FileChange
 	options core.DiffOptions
 }
 
 type historyRequest struct {
-	path string
+	state *core.State
+	path  string
 }
 
 type historyDiffRequest struct {
+	state   *core.State
 	commit  core.Commit
 	change  core.FileChange
 	options core.DiffOptions
 }
 
+// worktreeLockRequest 是一次锁定/解锁 worktree 操作。
+type worktreeLockRequest struct {
+	state    *core.State
+	worktree core.Worktree
+	locked   bool
+}
+
+// name 返回 task key 和状态栏文案使用的名字。
+func (r worktreeLockRequest) name() string {
+	return filepath.Base(r.worktree.Path)
+}
+
 type checkoutRequest struct {
+	state  *core.State
 	branch core.Branch
 	tag    core.Tag
 }
@@ -51,31 +73,39 @@ func (r checkoutRequest) name() string {
 	return r.branch.Name
 }
 
-// createOp 是新建引用操作类型。
+// createOp 是新建引用或工作区操作类型。
 type createOp uint8
 
 const (
-	opCreateBranch createOp = iota
+	opCreateWorktree createOp = iota
+	opCreateBranch
 	opCreateTag
 )
 
 type createRequest struct {
-	op     createOp
-	name   string
-	commit *core.Commit // nil 表示从 HEAD 创建
+	state     *core.State
+	op        createOp
+	name      string
+	commit    *core.Commit // nil 表示从 HEAD 创建
+	path      string       // 仅 worktree 使用
+	newBranch bool         // 仅 worktree 使用
 }
 
 // deleteRequest 是一次删除引用操作；force 仅对本地分支生效。
 type deleteRequest struct {
-	branch core.Branch
-	tag    core.Tag
-	stash  core.Stash
-	force  bool
+	state    *core.State
+	worktree core.Worktree
+	branch   core.Branch
+	tag      core.Tag
+	stash    core.Stash
+	force    bool
 }
 
 // name 返回 task key 和状态栏文案使用的名字。
 func (r deleteRequest) name() string {
 	switch {
+	case r.worktree.Path != "":
+		return filepath.Base(r.worktree.Path)
 	case r.tag.Name != "":
 		return r.tag.Name
 	case r.stash.Name != "":
@@ -87,6 +117,7 @@ func (r deleteRequest) name() string {
 
 // stashRequest 是一次创建 stash 操作；subject 留空时使用 git 默认说明。
 type stashRequest struct {
+	state            *core.State
 	subject          string
 	includeUntracked bool
 	files            int // 状态栏提示用：本次 stash 的文件数
@@ -94,6 +125,7 @@ type stashRequest struct {
 
 // applyRequest 是一次应用 stash 操作；stash 应用后仍保留。
 type applyRequest struct {
+	state *core.State
 	stash core.Stash
 }
 
@@ -114,6 +146,7 @@ const (
 )
 
 type syncOpRequest struct {
+	state  *core.State
 	op     syncOp
 	track  bool        // 仅 push 使用：同时把远端分支设为 upstream
 	branch core.Branch // 仅 fast-forward 使用：要快进的本地分支
@@ -144,6 +177,7 @@ const (
 )
 
 type commitOpRequest struct {
+	state         *core.State
 	op            commitOp
 	commit        core.Commit
 	resetMode     core.ResetMode               // 仅 reset 使用
@@ -167,9 +201,26 @@ const (
 // changeOpRequest 是一次本地变更操作；stage/unstage 可针对目录下的多个文件，
 // discard 只对单个文件生效（changes 长度为 1）。
 type changeOpRequest struct {
+	state   *core.State
 	op      changeOp
 	changes []core.FileChange
 	path    string // 状态栏文案：单文件为文件路径，目录为目录路径
+}
+
+// repoSwitchRequest 是一次 worktree 切换：用 state 在后台读取新仓库的数据。
+// deleteWorktree 是切换成功后要继续删除的 worktree 路径；空表示普通切换。
+type repoSwitchRequest struct {
+	state          *core.State
+	deleteWorktree string
+}
+
+// repoSwitchResult 是切换仓库时要一次性应用到界面的数据。
+type repoSwitchResult struct {
+	refs       core.Refs
+	commits    []core.Commit
+	commitsErr error
+	changes    []core.FileChange
+	changesErr error
 }
 
 // tasks 汇总 TUI 使用的全部异步任务。
@@ -188,14 +239,18 @@ type tasks struct {
 
 	// 操作任务不缓存，每次 Execute 都会真正执行；它们都标记为 Exclusive，
 	// 由 busy 统一判断，避免多个 git 写命令并发。
-	checkout *async.Task[string, checkoutRequest]
-	create   *async.Task[string, createRequest]
-	delete   *async.Task[string, deleteRequest]
-	stash    *async.Task[string, stashRequest]
-	apply    *async.Task[string, applyRequest]
-	sync     *async.Task[string, syncOpRequest]
-	commit   *async.Task[string, commitOpRequest]
-	change   *async.Task[string, changeOpRequest]
+	worktreeLock *async.Task[string, worktreeLockRequest]
+	checkout     *async.Task[string, checkoutRequest]
+	create       *async.Task[string, createRequest]
+	delete       *async.Task[string, deleteRequest]
+	stash        *async.Task[string, stashRequest]
+	apply        *async.Task[string, applyRequest]
+	sync         *async.Task[string, syncOpRequest]
+	commit       *async.Task[string, commitOpRequest]
+	change       *async.Task[string, changeOpRequest]
+
+	// repoSwitch 预加载新仓库的数据，成功后再一次性切换 State 和界面。
+	repoSwitch *async.Task[repoSwitchResult, repoSwitchRequest]
 }
 
 func (ts *tasks) all() []async.TaskHandle {
@@ -208,6 +263,7 @@ func (ts *tasks) all() []async.TaskHandle {
 		ts.localFiles,
 		ts.fileHistory,
 		ts.fileHistoryDiff,
+		ts.worktreeLock,
 		ts.checkout,
 		ts.create,
 		ts.delete,
@@ -216,6 +272,7 @@ func (ts *tasks) all() []async.TaskHandle {
 		ts.sync,
 		ts.commit,
 		ts.change,
+		ts.repoSwitch,
 	}
 }
 
@@ -232,6 +289,13 @@ func (ts *tasks) busy() bool {
 func (ts *tasks) wait() {
 	for _, task := range ts.all() {
 		task.Wait()
+	}
+}
+
+// reset 丢弃全部缓存并取消在途请求，用于仓库整体切换后重新加载。
+func (ts *tasks) reset() {
+	for _, task := range ts.all() {
+		task.Reset()
 	}
 }
 

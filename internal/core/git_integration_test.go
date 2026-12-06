@@ -319,6 +319,193 @@ func TestGitIgnoredDirs(t *testing.T) {
 	}
 }
 
+func TestGitWorktrees(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "base\n")
+	repo.commit("base")
+
+	linked := filepath.Join(t.TempDir(), "linked")
+	if _, err := GitCreateWorktree(ctx, repo.dir, linked, "linked", true); err != nil {
+		t.Fatal(err)
+	}
+
+	mainRoot, err := filepath.EvalSymlinks(repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(dir, current string) {
+		t.Helper()
+		worktrees, err := GitWorktrees(ctx, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(worktrees) != 2 {
+			t.Fatalf("GitWorktrees(%q) = %+v, want 2 entries", dir, worktrees)
+		}
+
+		resolvedCurrent, err := filepath.EvalSymlinks(current)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, worktree := range worktrees {
+			path, err := filepath.EvalSymlinks(worktree.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// 主工作区排在最前面。
+			if i == 0 && path != mainRoot {
+				t.Errorf("GitWorktrees(%q)[0] = %q, want %q", dir, worktree.Path, repo.dir)
+			}
+			if want := path == resolvedCurrent; worktree.Current != want {
+				t.Errorf("GitWorktrees(%q): %q Current = %t, want %t", dir, worktree.Path, worktree.Current, want)
+			}
+		}
+	}
+
+	check(repo.dir, repo.dir)
+	check(linked, linked)
+
+	// branch 行用于判断分支是否已在某个工作区检出。
+	worktrees, err := GitWorktrees(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(worktrees) != 2 {
+		t.Fatalf("GitWorktrees = %+v, want 2 entries", worktrees)
+	}
+	if worktrees[0].Branch != "main" || worktrees[1].Branch != "linked" {
+		t.Errorf("worktree branches = %q/%q, want main/linked", worktrees[0].Branch, worktrees[1].Branch)
+	}
+
+	// locked 状态从 porcelain 的 locked 行读出，unlock 后恢复。
+	lockedState := func() bool {
+		t.Helper()
+		worktrees, err := GitWorktrees(ctx, repo.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target, err := filepath.EvalSymlinks(linked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, worktree := range worktrees {
+			path, err := filepath.EvalSymlinks(worktree.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if path == target {
+				return worktree.Locked
+			}
+		}
+		t.Fatalf("worktree %q not found in %+v", linked, worktrees)
+		return false
+	}
+
+	if err := GitSetWorktreeLock(ctx, repo.dir, linked, true); err != nil {
+		t.Fatal(err)
+	}
+	if !lockedState() {
+		t.Errorf("locked worktree Locked = false, want true")
+	}
+	if err := GitSetWorktreeLock(ctx, repo.dir, linked, false); err != nil {
+		t.Fatal(err)
+	}
+	if lockedState() {
+		t.Errorf("unlocked worktree Locked = true, want false")
+	}
+
+	// 主工作区不能锁定，git 会直接报错。
+	if err := GitSetWorktreeLock(ctx, repo.dir, repo.dir, true); err == nil {
+		t.Errorf("GitSetWorktreeLock(main worktree) = nil, want error")
+	}
+}
+
+func TestGitCreateDeleteWorktree(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "base\n")
+	repo.commit("base")
+
+	hasWorktree := func(path string) bool {
+		t.Helper()
+		worktrees, err := GitWorktrees(ctx, repo.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, worktree := range worktrees {
+			if resolved, err := filepath.EvalSymlinks(worktree.Path); err == nil && resolved == target {
+				return true
+			}
+		}
+		return false
+	}
+
+	// newBranch 为 true 时从 HEAD 新建分支。
+	created := filepath.Join(t.TempDir(), "created")
+	name, err := GitCreateWorktree(ctx, repo.dir, created, "feature", true)
+	if err != nil || name != "feature" {
+		t.Fatalf("GitCreateWorktree = %q, %v", name, err)
+	}
+	if !hasWorktree(created) {
+		t.Errorf("worktree %q not found after GitCreateWorktree", created)
+	}
+	if out := strings.TrimSpace(repo.git("branch", "--list", "feature")); out == "" {
+		t.Errorf("branch feature was not created")
+	}
+
+	// newBranch 为 false 时检出已有分支。
+	repo.git("branch", "existing")
+	checkedOut := filepath.Join(t.TempDir(), "existing")
+	name, err = GitCreateWorktree(ctx, repo.dir, checkedOut, "existing", false)
+	if err != nil || name != "existing" {
+		t.Fatalf("GitCreateWorktree(existing branch) = %q, %v", name, err)
+	}
+	if !hasWorktree(checkedOut) {
+		t.Errorf("worktree %q not found after checking out existing branch", checkedOut)
+	}
+
+	// 干净的 worktree 可以直接删除，不需要 force。
+	for _, path := range []string{created, checkedOut} {
+		if err := GitDeleteWorktree(ctx, repo.dir, path, false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("clean worktree %q still exists after delete: err = %v", path, err)
+		}
+	}
+
+	// 有本地改动时普通删除会返回 ErrWorktreeDirty，目录保留。
+	dirty := filepath.Join(t.TempDir(), "dirty")
+	if _, err := GitCreateWorktree(ctx, repo.dir, dirty, "dirty", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dirty, "untracked.txt"), []byte("dirty\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := GitDeleteWorktree(ctx, repo.dir, dirty, false); !errors.Is(err, ErrWorktreeDirty) {
+		t.Errorf("GitDeleteWorktree(dirty) = %v, want ErrWorktreeDirty", err)
+	}
+	if _, err := os.Stat(dirty); err != nil {
+		t.Errorf("dirty worktree removed without force: %v", err)
+	}
+
+	if err := GitDeleteWorktree(ctx, repo.dir, dirty, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dirty); !os.IsNotExist(err) {
+		t.Errorf("dirty worktree still exists after force delete: err = %v", err)
+	}
+}
+
 func TestGitBranches(t *testing.T) {
 	repo := newTestRepo(t)
 	ctx := context.Background()

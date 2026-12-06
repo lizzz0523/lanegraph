@@ -12,15 +12,27 @@ var keymap = struct {
 	quit rune
 	help rune
 
-	globalPull         rune
-	globalPush         rune
-	globalFetch        rune
-	globalCreateBranch rune
-	globalCreateTag    rune
-	globalStash        rune
-	globalContinue     rune
-	globalAbort        rune
-	globalToggleAmend  rune
+	globalPull           rune
+	globalPush           rune
+	globalFetch          rune
+	globalCreateWorktree rune
+	globalCreateBranch   rune
+	globalCreateTag      rune
+	globalStash          rune
+	globalContinue       rune
+	globalAbort          rune
+	globalToggleAmend    rune
+
+	refPrimary     rune
+	refDelete      rune
+	refFastForward rune
+	refInclude     rune
+	refExclude     rune
+	refWorktree    rune
+
+	worktreeSwitch rune
+	worktreeDelete rune
+	worktreeLock   rune
 
 	commitReset             rune
 	commitRebase            rune
@@ -35,17 +47,16 @@ var keymap = struct {
 	commitChild             rune
 	commitDetail            rune
 
+	rebasePrev     rune
+	rebaseNext     rune
+	rebaseMoveUp   rune
+	rebaseMoveDown rune
+
 	fileOpen    rune
 	fileHistory rune
 
 	changeStage   rune
 	changeDiscard rune
-
-	refPrimary     rune
-	refDelete      rune
-	refFastForward rune
-	refInclude     rune
-	refExclude     rune
 
 	diffWhitespace  rune
 	diffSideBySide  rune
@@ -58,25 +69,32 @@ var keymap = struct {
 	listFirst rune
 	listLast  rune
 
-	rebasePrev     rune
-	rebaseNext     rune
-	rebaseMoveUp   rune
-	rebaseMoveDown rune
-
 	dialogClose rune
 }{
 	quit: 'q',
 	help: '?',
 
-	globalPull:         'p',
-	globalPush:         'P',
-	globalFetch:        'f',
-	globalCreateBranch: 'B',
-	globalCreateTag:    'T',
-	globalStash:        'S',
-	globalContinue:     'C',
-	globalAbort:        'A',
-	globalToggleAmend:  'a',
+	globalPull:           'p',
+	globalPush:           'P',
+	globalFetch:          'f',
+	globalCreateWorktree: 'W',
+	globalCreateBranch:   'B',
+	globalCreateTag:      'T',
+	globalStash:          'S',
+	globalContinue:       'C',
+	globalAbort:          'A',
+	globalToggleAmend:    'a',
+
+	refPrimary:     ' ',
+	refDelete:      'd',
+	refFastForward: 'F',
+	refInclude:     'y',
+	refExclude:     'Y',
+	refWorktree:    'w',
+
+	worktreeSwitch: ' ',
+	worktreeDelete: 'd',
+	worktreeLock:   'l',
 
 	commitReset:             'R',
 	commitRebase:            'r',
@@ -91,17 +109,16 @@ var keymap = struct {
 	commitChild:             'N',
 	commitDetail:            ' ',
 
+	rebasePrev:     'h',
+	rebaseNext:     'l',
+	rebaseMoveUp:   '[',
+	rebaseMoveDown: ']',
+
 	fileOpen:    'o',
 	fileHistory: 'h',
 
 	changeStage:   ' ',
 	changeDiscard: 'd',
-
-	refPrimary:     ' ',
-	refDelete:      'd',
-	refFastForward: 'F',
-	refInclude:     'y',
-	refExclude:     'Y',
 
 	diffWhitespace:  'w',
 	diffSideBySide:  's',
@@ -113,11 +130,6 @@ var keymap = struct {
 	listUp:    'k',
 	listFirst: 'g',
 	listLast:  'G',
-
-	rebasePrev:     'h',
-	rebaseNext:     'l',
-	rebaseMoveUp:   '[',
-	rebaseMoveDown: ']',
 
 	dialogClose: 'q',
 }
@@ -148,6 +160,7 @@ var keyBindings = []struct {
 		{keyLabel(keymap.globalPull), "Pull current branch"},
 		{keyLabel(keymap.globalPush), "Push current branch"},
 		{keyLabel(keymap.globalFetch), "Fetch remote branches and tags"},
+		{keyLabel(keymap.globalCreateWorktree), "Create worktree with a new branch from HEAD"},
 		{keyLabel(keymap.globalCreateBranch), "Create and checkout branch from HEAD"},
 		{keyLabel(keymap.globalCreateTag), "Create tag from HEAD"},
 		{keyLabel(keymap.globalStash), "Stash local changes on Local Changes tab"},
@@ -161,6 +174,12 @@ var keyBindings = []struct {
 		{keyLabel(keymap.refFastForward), "Fast-forward local branch from its upstream"},
 		{keyLabel(keymap.refInclude), "Show only commits of branch"},
 		{keyLabel(keymap.refExclude), "Hide commits of branch"},
+		{keyLabel(keymap.refWorktree), "Create worktree from branch"},
+	}},
+	{"Worktrees", []keyBinding{
+		{keyLabel(keymap.worktreeSwitch), "Switch to worktree"},
+		{keyLabel(keymap.worktreeDelete), "Delete worktree"},
+		{keyLabel(keymap.worktreeLock), "Lock or unlock worktree"},
 	}},
 	{"All Commits", []keyBinding{
 		{keyLabel(keymap.commitReset), "Reset current branch to selected commit"},
