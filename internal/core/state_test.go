@@ -1,6 +1,8 @@
 package core
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -90,5 +92,29 @@ func TestStateWithRepo(t *testing.T) {
 	}
 	if !old.Worktrees[0].Current || old.Worktrees[1].Current {
 		t.Errorf("WithRepo modified old Worktrees: %+v", old.Worktrees)
+	}
+}
+
+func TestStateRepoGone(t *testing.T) {
+	dir := t.TempDir()
+	state := &State{Repo: dir}
+	if state.RepoGone() {
+		t.Fatalf("RepoGone() = true for existing directory %q", dir)
+	}
+
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatalf("remove repository directory: %v", err)
+	}
+	if !state.RepoGone() {
+		t.Errorf("RepoGone() = false after directory removed")
+	}
+
+	file := filepath.Join(t.TempDir(), "repo")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatalf("write repository placeholder: %v", err)
+	}
+	state = &State{Repo: file}
+	if !state.RepoGone() {
+		t.Errorf("RepoGone() = false when repository path is a regular file")
 	}
 }

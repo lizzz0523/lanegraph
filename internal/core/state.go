@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -135,6 +136,16 @@ func (s *State) WithRepo(repo string) *State {
 		DebugLog:         s.DebugLog,
 		Repaint:          s.Repaint,
 	}
+}
+
+// RepoGone 报告仓库工作区目录是否已经不存在。
+// 只检查目录本身；主仓库的 .git 被删除但工作区目录仍在时不算消失。
+func (s *State) RepoGone() bool {
+	info, err := os.Stat(s.Repo)
+	if err != nil {
+		return errors.Is(err, os.ErrNotExist)
+	}
+	return !info.IsDir()
 }
 
 // RefSelectMode 表示分支参与提交过滤的方式；map 里没有的 key 视为不过滤。

@@ -132,9 +132,11 @@ type TUI struct {
 	historyVisible bool          // 文件历史弹窗是否正在显示
 	consoleVisible bool          // Debug 控制台是否正在显示
 
-	quitting bool // 退出流程已启动，忽略重复退出
 	// switching 表示正在预加载新仓库；期间旧界面保持不变，输入暂时屏蔽。
 	switching bool
+
+	quitting   bool   // 退出流程已启动，忽略重复退出
+	quitReason string // quitReason 是自动退出的原因；非空时在终端恢复后输出。
 
 	tasks  tasks
 	notify *notify
@@ -400,7 +402,12 @@ func (t *TUI) Run() error {
 	t.refreshWorktrees("")
 	t.refreshHeadLabel()
 
-	return app.Run()
+	err = app.Run()
+	if t.quitReason != "" {
+		// tview 已恢复终端，自动退出的原因在这里补上，避免看起来像闪退。
+		fmt.Fprintln(os.Stderr, "lanegraph: "+t.quitReason)
+	}
+	return err
 }
 
 // drawInterval 是两次整屏绘制之间的最短间隔，约一帧。
@@ -1759,6 +1766,15 @@ func (t *TUI) focusChain() []tview.Primitive {
 func (t *TUI) refreshIfNeeded(ev notifyEvent) {
 	// 写操作结束后本来就会刷新。
 	if t.tasks.busy() {
+		return
+	}
+	// 目录被外部删除后所有 git 命令都会失败，直接退出；文件监听、兜底轮询和
+	// 终端重新聚焦都会走到这里，统一在入口检查。
+	if t.RepoGone() {
+		if !t.quitting {
+			t.quitReason = "repository directory no longer exists: " + t.Repo
+		}
+		t.quit()
 		return
 	}
 	if ev.kind == notifyLocal {
