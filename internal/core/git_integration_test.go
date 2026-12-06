@@ -178,25 +178,39 @@ func TestGitHead(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ref, hash := GitHead(ctx, repo.dir)
-	if ref != "main" || hash != second {
-		t.Errorf("on branch = (%q, %q), want (main, %s)", ref, hash, second)
+	ref, branch, hash := GitHead(ctx, repo.dir)
+	if ref != "main" || branch != "main" || hash != second {
+		t.Errorf("on branch = (%q, %q, %q), want (main, main, %s)", ref, branch, hash, second)
 	}
 
-	// detached 时优先显示指向该提交的 tag。
+	// detached 时优先显示指向该提交的 tag，且没有检出分支。
 	if _, err := GitCheckout(ctx, repo.dir, "v1"); err != nil {
 		t.Fatal(err)
 	}
-	ref, hash = GitHead(ctx, repo.dir)
-	if ref != "v1" || hash != first {
-		t.Errorf("detached at tag = (%q, %q), want (v1, %s)", ref, hash, first)
+	ref, branch, hash = GitHead(ctx, repo.dir)
+	if ref != "v1" || branch != "" || hash != first {
+		t.Errorf("detached at tag = (%q, %q, %q), want (v1, \"\", %s)", ref, branch, hash, first)
+	}
+
+	// 存在与 tag 同名的本地分支时，detached HEAD 仍不能把它当成已检出的分支。
+	repo.git("branch", "v1", second)
+	ref, branch, hash = GitHead(ctx, repo.dir)
+	if ref != "v1" || branch != "" || hash != first {
+		t.Errorf("detached at tag with same-name branch = (%q, %q, %q), want (v1, \"\", %s)", ref, branch, hash, first)
+	}
+
+	// checkout 同名分支后 HEAD 才真正指向它。
+	repo.checkout("v1")
+	ref, branch, hash = GitHead(ctx, repo.dir)
+	if ref != "v1" || branch != "v1" || hash != second {
+		t.Errorf("on same-name branch = (%q, %q, %q), want (v1, v1, %s)", ref, branch, hash, second)
 	}
 
 	// 没有 tag 时回退到 7 位短 hash。
 	repo.checkout(second)
-	ref, hash = GitHead(ctx, repo.dir)
-	if want := shortHash(second); ref != want || hash != second {
-		t.Errorf("detached at commit = (%q, %q), want (%s, %s)", ref, hash, want, second)
+	ref, branch, hash = GitHead(ctx, repo.dir)
+	if want := shortHash(second); ref != want || branch != "" || hash != second {
+		t.Errorf("detached at commit = (%q, %q, %q), want (%s, \"\", %s)", ref, branch, hash, want, second)
 	}
 }
 
@@ -1607,8 +1621,8 @@ func TestGitEmptyRepo(t *testing.T) {
 		t.Error("GitCommits on empty repo should fail")
 	}
 	// 还没有提交时 HEAD 仍指向分支，hash 为空。
-	if ref, hash := GitHead(ctx, repo.dir); ref != "main" || hash != "" {
-		t.Errorf("GitHead = (%q, %q), want (main, \"\")", ref, hash)
+	if ref, branch, hash := GitHead(ctx, repo.dir); ref != "main" || branch != "main" || hash != "" {
+		t.Errorf("GitHead = (%q, %q, %q), want (main, main, \"\")", ref, branch, hash)
 	}
 	branches, err := GitBranches(ctx, repo.dir)
 	if err != nil || len(branches) != 0 {

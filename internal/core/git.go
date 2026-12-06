@@ -22,28 +22,32 @@ func GitRoot(ctx context.Context, repo string) string {
 	return root
 }
 
-// GitHead 返回 HEAD 的显示名和 hash。
-// HEAD 在分支上时用分支名；detached 时优先用指向该提交的 tag，没有 tag 则用短 hash。
-func GitHead(ctx context.Context, repo string) (string, string) {
+// GitHead 返回 HEAD 的显示名、当前检出的本地分支名和 hash。
+// HEAD 在分支上时显示名和分支名都是分支名；detached 时分支名为空，
+// 显示名优先用指向该提交的 tag，没有 tag 则用短 hash。
+func GitHead(ctx context.Context, repo string) (string, string, string) {
 	hash, _ := gitOutputTrimmed(ctx, repo, "rev-parse", "HEAD")
 
-	// HEAD 指向分支时直接显示分支名
-	if ref, err := gitOutputTrimmed(ctx, repo, "symbolic-ref", "--short", "-q", "HEAD"); err == nil && ref != "" {
-		return ref, hash
+	// HEAD 指向分支时直接显示分支名。
+	// 不能用 symbolic-ref --short：分支和 tag 同名时它返回 heads/v1 这种歧义名。
+	if ref, err := gitOutputTrimmed(ctx, repo, "symbolic-ref", "-q", "HEAD"); err == nil && ref != "" {
+		if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok && branch != "" {
+			return branch, branch, hash
+		}
 	}
 	// detached HEAD：优先显示指向该提交的 tag。
 	// for-each-ref --points-at 不会解引用 annotated tag，改用 git tag 才能匹配。
 	// 这里不能回退到指向同一提交的本地分支，否则 UI 会把它当成已检出的分支。
 	if tags, err := gitOutputTrimmed(ctx, repo, "tag", "--points-at", "HEAD"); err == nil && tags != "" {
 		if ref, _, _ := strings.Cut(tags, "\n"); ref != "" {
-			return ref, hash
+			return ref, "", hash
 		}
 	}
 	// 没有 tag 可显示时回退到 7 位短 hash
 	if hash != "" {
-		return shortHash(hash), hash
+		return shortHash(hash), "", hash
 	}
-	return "HEAD", ""
+	return "HEAD", "", ""
 }
 
 // GitDir 返回仓库的 git 元数据目录；linked worktree、submodule 下也能正确定位。

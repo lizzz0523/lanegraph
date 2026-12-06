@@ -110,18 +110,18 @@ func (s *syncSpinner) start() {
 	s.anim.start()
 }
 
-// isBranchHead 表示 b 是否是 HEAD 指向的本地分支。
-func isBranchHead(b core.Branch, headRef string) bool {
-	return !b.Remote && b.Name == headRef
+// isBranchHead 表示 b 是否是 HEAD 指向的本地分支；headBranch 在 detached HEAD 时为空。
+func isBranchHead(b core.Branch, headBranch string) bool {
+	return headBranch != "" && !b.Remote && b.Name == headBranch
 }
 
 // branchPrefix 返回分支前面的标记和分隔空格，包含提交过滤的圆点；
 // 远端分支没有 HEAD/本地分支标记。spinRef 是当前播放同步动画的分支名。
-func branchPrefix(b core.Branch, mode core.RefSelectMode, headRef, spinRef, spinFrame string) string {
+func branchPrefix(b core.Branch, mode core.RefSelectMode, headBranch, spinRef, spinFrame string) string {
 	spinning := b.Name == spinRef && spinFrame != ""
 	var prefix string
 	switch {
-	case isBranchHead(b, headRef):
+	case isBranchHead(b, headBranch):
 		// HEAD 指向的本地分支前面加绿色对勾；同步操作期间换成点阵动画。
 		mark := "✓"
 		if spinning {
@@ -146,13 +146,13 @@ func branchPrefix(b core.Branch, mode core.RefSelectMode, headRef, spinRef, spin
 }
 
 // branchLabel 返回分支在列表中的显示文本；spinFrame 非空时用动画帧代替 spinRef 分支的标记。
-func branchLabel(b core.Branch, mode core.RefSelectMode, headRef, spinRef, spinFrame string) string {
+func branchLabel(b core.Branch, mode core.RefSelectMode, headBranch, spinRef, spinFrame string) string {
 	name := tview.Escape(refLabel(b.LocalName()))
-	if isBranchHead(b, headRef) {
+	if isBranchHead(b, headBranch) {
 		name = colorText.markup(name, true)
 	}
 	// remote 目录和分支前缀目录已经体现了路径，分支节点只显示最后一段。
-	return branchPrefix(b, mode, headRef, spinRef, spinFrame) + name
+	return branchPrefix(b, mode, headBranch, spinRef, spinFrame) + name
 }
 
 // tagLabel 返回标签在列表中的显示文本。
@@ -231,7 +231,7 @@ func buildPrefixTree(refs []refLeaf, selectedStyle tcell.Style) *tview.TreeNode 
 // spinRef 是当前播放同步动画的分支，spinFrame 是动画帧；
 // 过滤激活时临时展开所有目录，让匹配的引用可见；
 // folderExpanded 记录用户手动切换过的目录，remote、tags 和 stashes 目录默认折叠。
-func buildRefTree(branches []core.Branch, tags []core.Tag, stashes []core.Stash, selection map[string]core.RefSelectMode, filter, headRef, spinRef, spinFrame string, folderExpanded map[string]bool, headerStyle, headerSelectedStyle, selectedStyle tcell.Style) *tview.TreeNode {
+func buildRefTree(branches []core.Branch, tags []core.Tag, stashes []core.Stash, selection map[string]core.RefSelectMode, filter, headBranch, spinRef, spinFrame string, folderExpanded map[string]bool, headerStyle, headerSelectedStyle, selectedStyle tcell.Style) *tview.TreeNode {
 	rootNode := tview.NewTreeNode("")
 
 	// 隐藏 root，用 Local / Remote / Others 作为分组标题。
@@ -261,7 +261,7 @@ func buildRefTree(branches []core.Branch, tags []core.Tag, stashes []core.Stash,
 		ref := refLeaf{
 			group:     "local",
 			name:      branch.Name,
-			label:     branchLabel(branch, selection[branch.Name], headRef, spinRef, spinFrame),
+			label:     branchLabel(branch, selection[branch.Name], headBranch, spinRef, spinFrame),
 			reference: branch,
 		}
 		if !branch.Remote {

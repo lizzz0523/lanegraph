@@ -13,8 +13,11 @@ import (
 type State struct {
 	Repo     string
 	RepoName string
+	// HeadRef 是 HEAD 的展示名；detached 时可能是 tag 名或短 hash，不能用来判断分支是否已检出。
 	HeadRef  string
 	HeadHash string
+	// HeadBranch 是 HEAD 指向的本地分支名；detached HEAD 时为空。
+	HeadBranch string
 	// Rebasing 表示仓库有未完成的 rebase（冲突解决中）。
 	Rebasing bool
 	// Merging 表示仓库有未完成的 merge（冲突解决中）。
@@ -87,6 +90,7 @@ func NewState(ctx context.Context, args Args) (State, error) {
 	s.RepoName = filepath.Base(repo)
 	s.HeadRef = refs.HeadRef
 	s.HeadHash = refs.HeadHash
+	s.HeadBranch = refs.HeadBranch
 	s.Rebasing = refs.Rebasing
 	s.Merging = refs.Merging
 	s.Squashing = refs.Squashing
@@ -98,7 +102,7 @@ func NewState(ctx context.Context, args Args) (State, error) {
 	if args.HeadOnly {
 		// 等同于在当前分支上按 y；detached HEAD 时没有对应的本地分支，不过滤。
 		for _, branch := range s.Branches {
-			if !branch.Remote && branch.Name == s.HeadRef {
+			if !branch.Remote && branch.Name == s.HeadBranch {
 				s.RefSelection = map[string]RefSelectMode{branch.Name: RefSelectInclude}
 				break
 			}
@@ -120,12 +124,15 @@ const (
 type Refs struct {
 	// Snapshot 是读取这组 refs 前的指纹，与 RefsSnapshot 比较可判断 refs 是否又被修改；
 	// 读取失败时为空。
-	Snapshot      string
-	Branches      []Branch
-	Tags          []Tag
-	Stashes       []Stash
-	HeadRef       string
-	HeadHash      string
+	Snapshot string
+	Branches []Branch
+	Tags     []Tag
+	Stashes  []Stash
+	// HeadRef 是 HEAD 的展示名；detached 时可能是 tag 名或短 hash，不能用来判断分支是否已检出。
+	HeadRef  string
+	HeadHash string
+	// HeadBranch 是 HEAD 指向的本地分支名；detached HEAD 时为空。
+	HeadBranch    string
 	Rebasing      bool
 	Merging       bool
 	Squashing     bool
@@ -149,7 +156,7 @@ func (s *State) Refs(ctx context.Context) (Refs, error) {
 	if err != nil {
 		return Refs{}, err
 	}
-	headRef, headHash := GitHead(ctx, s.Repo)
+	headRef, headBranch, headHash := GitHead(ctx, s.Repo)
 	return Refs{
 		Snapshot:      snapshot,
 		Branches:      branches,
@@ -157,6 +164,7 @@ func (s *State) Refs(ctx context.Context) (Refs, error) {
 		Stashes:       stashes,
 		HeadRef:       headRef,
 		HeadHash:      headHash,
+		HeadBranch:    headBranch,
 		Rebasing:      GitRebaseInProgress(ctx, s.Repo),
 		Merging:       GitMergeInProgress(ctx, s.Repo),
 		Squashing:     GitSquashInProgress(ctx, s.Repo),

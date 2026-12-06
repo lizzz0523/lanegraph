@@ -1672,7 +1672,7 @@ func (t *TUI) refreshRefs(selected string) {
 		filter = strings.ToLower(strings.TrimSpace(t.refFilter.GetText()))
 	}
 
-	refRoot := buildRefTree(t.Branches, t.Tags, t.Stashes, t.RefSelection, filter, t.HeadRef, t.syncRef, t.syncSpinner.frame(), t.refFolderExpanded, t.headerStyle, t.headerSelectedStyle, t.selectedStyle)
+	refRoot := buildRefTree(t.Branches, t.Tags, t.Stashes, t.RefSelection, filter, t.HeadBranch, t.syncRef, t.syncSpinner.frame(), t.refFolderExpanded, t.headerStyle, t.headerSelectedStyle, t.selectedStyle)
 	t.refList.SetRoot(refRoot)
 
 	if node := t.refNode(selected); node != nil {
@@ -1887,6 +1887,11 @@ func (t *TUI) deleteRef(node *tview.TreeNode) {
 	var message string
 	switch ref := node.GetReference().(type) {
 	case core.Branch:
+		// 当前分支无法删除，直接拒绝，不必弹窗后再让 git 报错。
+		if isBranchHead(ref, t.HeadBranch) {
+			t.statusDone("delete", "cannot delete current branch: "+ref.Name)
+			return
+		}
 		if ref.Remote {
 			message = fmt.Sprintf("Delete remote branch %s on %s?\n\n%s",
 				tview.Escape(ref.LocalName()), tview.Escape(ref.RemoteName),
@@ -3002,6 +3007,7 @@ func (t *TUI) showRefs(_ refsRequest, refs core.Refs, err error) {
 	t.Stashes = refs.Stashes
 	t.HeadRef = refs.HeadRef
 	t.HeadHash = refs.HeadHash
+	t.HeadBranch = refs.HeadBranch
 	t.Rebasing = refs.Rebasing
 	t.Merging = refs.Merging
 	t.Squashing = refs.Squashing
@@ -3120,8 +3126,8 @@ func (t *TUI) cancelRefHover() {
 func (t *TUI) refMarqueeLabel(node *tview.TreeNode) (string, string, bool, bool) {
 	switch ref := node.GetReference().(type) {
 	case core.Branch:
-		prefix := branchPrefix(ref, t.RefSelection[ref.Name], t.HeadRef, t.syncRef, t.syncSpinner.frame())
-		isHead := isBranchHead(ref, t.HeadRef)
+		prefix := branchPrefix(ref, t.RefSelection[ref.Name], t.HeadBranch, t.syncRef, t.syncSpinner.frame())
+		isHead := isBranchHead(ref, t.HeadBranch)
 		return prefix, refLabel(ref.LocalName()), isHead, true
 	case core.Tag:
 		return "", refLabel(ref.Name), false, true
@@ -3990,7 +3996,7 @@ func (t *TUI) executeSync(op syncOp, track bool) {
 
 func (t *TUI) showSyncRunning(req syncOpRequest) {
 	t.statusStart("sync", t.syncOpLabel(req, false))
-	ref := t.HeadRef
+	ref := t.HeadBranch
 	if req.op == opFastForward {
 		ref = req.branch.Name
 	}
@@ -4018,7 +4024,7 @@ func (t *TUI) showSync(req syncOpRequest, _ string, err error) {
 	t.statusDone("sync", message)
 
 	// pull / 当前分支 fast-forward 成功后 HEAD 会前进，等 refs 刷新拿到新的 HeadHash 再选中它。
-	if err == nil && (req.op == opPull || (req.op == opFastForward && req.branch.Name == t.HeadRef)) {
+	if err == nil && (req.op == opPull || (req.op == opFastForward && req.branch.Name == t.HeadBranch)) {
 		t.pendingHead = true
 	}
 
@@ -4147,7 +4153,7 @@ func (t *TUI) renderSyncIndicator() {
 	if t.refMarquee != nil && t.refMarquee.node == node {
 		t.stopRefMarquee()
 	}
-	node.SetText(branchLabel(branch, t.RefSelection[branch.Name], t.HeadRef, t.syncRef, t.syncSpinner.frame()))
+	node.SetText(branchLabel(branch, t.RefSelection[branch.Name], t.HeadBranch, t.syncRef, t.syncSpinner.frame()))
 }
 
 /** COMMIT OP */
