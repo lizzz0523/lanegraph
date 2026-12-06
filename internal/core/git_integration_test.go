@@ -1596,7 +1596,11 @@ func TestGitFileDiff(t *testing.T) {
 	}
 	ws := commits[0]
 
-	diff, _ = GitFileDiff(ctx, repo.dir, ws, nil, change, DiffOptions{IgnoreWhitespace: true})
+	// 空 diff 不需要着色器，也不应该返回错误。
+	diff, err = GitFileDiff(ctx, repo.dir, ws, nil, change, DiffOptions{IgnoreWhitespace: true})
+	if err != nil {
+		t.Fatalf("ignored whitespace diff error = %v, want nil", err)
+	}
 	if strings.TrimSpace(diff) != "" {
 		t.Errorf("ignored whitespace diff = %q, want empty", diff)
 	}

@@ -65,8 +65,12 @@ func detectDiffColorizers(preferred DiffColorizer) []DiffColorizer {
 }
 
 // colorizeDiff 按 options.Colorizers 的顺序依次尝试为原始 diff 着色；
-// 全部不可用时返回原始 diff 和错误，由调用方决定如何展示。
+// 空 diff 无需着色，全部不可用时返回原始 diff 和错误，由调用方决定如何展示。
 func colorizeDiff(ctx context.Context, diff string, options DiffOptions) (string, error) {
+	// 空 diff 没有可着色的内容，也不应该因为缺少着色器而报错。
+	if diff == "" {
+		return "", nil
+	}
 	if len(options.Colorizers) == 0 {
 		return diff, errors.New("no diff colorizer available")
 	}
