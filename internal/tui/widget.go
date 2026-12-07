@@ -787,6 +787,13 @@ func (v *diffView) toggleHunk(hunk *diffHunk) {
 	v.dragging = false
 }
 
+// clearSelection 清除当前选择。
+func (v *diffView) clearSelection() {
+	v.anchor = -1
+	v.cursor = -1
+	v.dragging = false
+}
+
 // selectionRange 返回当前选择的逻辑行范围，两端都包含；没有选择时返回 -1, -1。
 func (v *diffView) selectionRange() (int, int) {
 	if v.anchor < 0 || v.cursor < 0 {
@@ -796,13 +803,6 @@ func (v *diffView) selectionRange() (int, int) {
 		return v.anchor, v.cursor
 	}
 	return v.cursor, v.anchor
-}
-
-// clearSelection 清除当前选择。
-func (v *diffView) clearSelection() {
-	v.anchor = -1
-	v.cursor = -1
-	v.dragging = false
 }
 
 // treeView 在 tview.TreeView 选中行上补整行底色。
