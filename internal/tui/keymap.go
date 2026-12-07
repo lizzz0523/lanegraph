@@ -88,8 +88,8 @@ var keymap = struct {
 	refPrimary:     ' ',
 	refDelete:      'd',
 	refFastForward: 'F',
-	refInclude:     'y',
-	refExclude:     'Y',
+	refInclude:     'm',
+	refExclude:     'M',
 	refWorktree:    'w',
 
 	worktreeSwitch: ' ',
