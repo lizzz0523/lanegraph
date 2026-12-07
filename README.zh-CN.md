@@ -34,35 +34,6 @@ lanegraph -e         # 只显示当前分支的提交（--head-only）
 
 按 `?` 查看快捷键，按 `q` 退出。
 
-### 更好的 diff 显示
+### diff 显示
 
-lanegraph 会自动探测 `PATH` 中的 diff 着色器，优先使用 `prism`，其次 `delta`，再次 `git-split-diffs`：
-
-```sh
-go install github.com/lizzz0523/lanegraph/cmd/prism@latest   # 或
-brew install git-delta                                      # 或
-npm install -g git-split-diffs
-```
-
-未安装时使用内置的基础着色。
-
-可以用 `--colorizer` 指定优先使用的着色器；本地没有对应命令时退回自动探测：
-
-```sh
-lanegraph --colorizer=prism
-lanegraph --colorizer=delta
-lanegraph --colorizer=split-diffs
-```
-
-### 性能对比
-
-`make bench` 会用同一份合成 diff 对三个着色器做端到端测试。每次迭代都包含进程启动，因此反映的是 lanegraph 切换文件时的真实成本。
-
-在 Apple M2 Pro（macOS，arm64）上执行 `go test ./internal/core -run '^$' -bench 'BenchmarkColorizer' -benchmem` 的结果：
-
-| diff | prism | delta | git-split-diffs |
-|---|---:|---:|---:|
-| small（20 行） | 9ms | 17ms | 137ms |
-| large（4000 行） | 105ms | 146ms | 469ms |
-
-side-by-side 与 unified 的差异在几毫秒内。数字仅供参考，实际结果取决于机器和安装的版本。
+diff 渲染内置完成，支持语法高亮、左右对照、词级强调和整文件上下文，不需要安装任何外部着色器或额外命令。

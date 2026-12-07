@@ -1565,8 +1565,6 @@ type DiffOptions struct {
 	SideBySide       bool
 	// ContextSize 是 hunk 上下文的行数；<=0 时不传 --unified，沿用 git 的默认行为。
 	ContextSize int
-	// Colorizers 是当前环境可用的 diff 着色器，按优先顺序尝试。
-	Colorizers []DiffColorizer
 	// Width 是 diff 渲染的目标宽度（面板内宽）；<=0 时使用默认宽度。
 	Width int
 }
@@ -1579,13 +1577,12 @@ const FullDiffContextSize = 1000000
 
 // String 把影响 diff 渲染结果的选项编码成稳定的缓存 key。
 func (o DiffOptions) String() string {
-	return fmt.Sprintf("%t\x00%t\x00%d\x00%d\x00%v", o.IgnoreWhitespace, o.SideBySide, o.ContextSize, o.Width, o.Colorizers)
+	return fmt.Sprintf("%t\x00%t\x00%d\x00%d", o.IgnoreWhitespace, o.SideBySide, o.ContextSize, o.Width)
 }
 
-// GitFileDiff 相对 compare 计算单个文件的 diff，并交给 diff 着色器处理。
+// GitFileDiff 相对 compare 计算单个文件的 diff，并交给内置渲染器处理。
 // compare 为 nil 时相对第一个 parent；options.IgnoreWhitespace 为 true 时用 -w 忽略纯空白改动；
 // options.ContextSize 控制 hunk 上下文行数，设成 FullDiffContextSize 可显示完整文件。
-// 着色器都不可用时返回原始 diff，由调用方决定如何展示。
 func GitFileDiff(ctx context.Context, repo string, commit Commit, compare *Commit, change FileChange, options DiffOptions) (string, error) {
 	var args []string
 	if base := commit.diffBase(compare); base != "" {
@@ -1610,7 +1607,7 @@ func GitFileDiff(ctx context.Context, repo string, commit Commit, compare *Commi
 		oldSide, newSide := commitBinarySides(commit, compare, change)
 		return binaryDiffSummary(ctx, repo, change, oldSide, newSide), nil
 	}
-	return colorizeDiff(ctx, diff, options)
+	return colorizeDiff(diff, options)
 }
 
 // GitLocalFileDiff 计算本地单个文件的 diff：暂存区相对 HEAD、工作区相对暂存区，
@@ -1641,7 +1638,7 @@ func GitLocalFileDiff(ctx context.Context, repo string, change FileChange, optio
 		oldSide, newSide := localBinarySides(change)
 		return binaryDiffSummary(ctx, repo, change, oldSide, newSide), nil
 	}
-	return colorizeDiff(ctx, diff, options)
+	return colorizeDiff(diff, options)
 }
 
 // diffArgs 生成 git diff 参数：按 options 插入 -w 和 --unified=<n>，其余参数保持调用方顺序。

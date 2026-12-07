@@ -4183,7 +4183,6 @@ func (t *TUI) diffOptions(view *diffView) core.DiffOptions {
 		IgnoreWhitespace: t.IgnoreWhitespace,
 		SideBySide:       t.SideBySide,
 		ContextSize:      t.ContextSize,
-		Colorizers:       t.Colorizers,
 	}
 	if view != nil {
 		if _, _, width, _ := view.GetInnerRect(); width > 0 {

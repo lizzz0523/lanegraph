@@ -36,7 +36,6 @@ func TestStateWithRepo(t *testing.T) {
 		IgnoreWhitespace: false,
 		SideBySide:       true,
 		ContextSize:      7,
-		Colorizers:       []DiffColorizer{ColorizerDelta},
 		Debug:            true,
 		DebugLog:         debugLog,
 		Repaint:          repaint,
@@ -53,7 +52,6 @@ func TestStateWithRepo(t *testing.T) {
 	if next.IgnoreWhitespace != old.IgnoreWhitespace ||
 		next.SideBySide != old.SideBySide ||
 		next.ContextSize != old.ContextSize ||
-		!reflect.DeepEqual(next.Colorizers, old.Colorizers) ||
 		next.Debug != old.Debug ||
 		next.DebugLog != debugLog ||
 		next.Repaint != repaint {
