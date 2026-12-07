@@ -27,6 +27,9 @@ var (
 // Diff 是渲染后的 diff：Text 用于展示，Rows 和 Blocks 保存行级结构。
 type Diff = diff.Document
 
+// Block 是一个 hunk 在渲染文本中的行范围。
+type Block = diff.Block
+
 // colorizeDiff 用内置渲染器为原始 diff 着色；空 diff 无需渲染。
 func colorizeDiff(text string, options DiffOptions) (Diff, error) {
 	if text == "" {

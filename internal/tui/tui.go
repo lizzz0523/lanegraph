@@ -3901,17 +3901,17 @@ func (t *TUI) showFileDiffRunning(req diffRequest) {
 }
 
 func (t *TUI) showFileDiff(req diffRequest, diff core.Diff, err error) {
-	text := diff.Text
 	message := "diff: " + req.change.Path
 	switch {
 	case err != nil:
-		text = colorDanger.markup("error") + " " + tview.Escape(err.Error())
-		message = "diff failed: " + req.change.Path
-	case text == "":
-		text = colorMuted.markup("(no diff)")
-		message = "no diff: " + req.change.Path
+		text := colorDanger.markup("error") + " " + tview.Escape(err.Error())
+		t.setDiffText(t.fileDiff, "diff", req.change, text, "diff failed: "+req.change.Path)
+	case diff.Text == "":
+		text := colorMuted.markup("(no diff)")
+		t.setDiffText(t.fileDiff, "diff", req.change, text, "no diff: "+req.change.Path)
+	default:
+		t.setDiff(t.fileDiff, "diff", req.change, diff, message)
 	}
-	t.setDiff(t.fileDiff, "diff", req.change, text, message)
 }
 
 // clearFileDiff 清空 diff 并让在途请求失效；Task 会取消对应的 git 进程。
@@ -4036,17 +4036,17 @@ func (t *TUI) showLocalDiffRunning(req localDiffRequest) {
 }
 
 func (t *TUI) showLocalDiff(req localDiffRequest, diff core.Diff, err error) {
-	text := diff.Text
 	message := "diff: " + req.change.Path
 	switch {
 	case err != nil:
-		text = colorDanger.markup("error") + " " + tview.Escape(err.Error())
-		message = "diff failed: " + req.change.Path
-	case text == "":
-		text = colorMuted.markup("(no diff)")
-		message = "no diff: " + req.change.Path
+		text := colorDanger.markup("error") + " " + tview.Escape(err.Error())
+		t.setDiffText(t.changeDiff, "local-diff", req.change, text, "diff failed: "+req.change.Path)
+	case diff.Text == "":
+		text := colorMuted.markup("(no diff)")
+		t.setDiffText(t.changeDiff, "local-diff", req.change, text, "no diff: "+req.change.Path)
+	default:
+		t.setDiff(t.changeDiff, "local-diff", req.change, diff, message)
 	}
-	t.setDiff(t.changeDiff, "local-diff", req.change, text, message)
 }
 
 // clearLocalDiff 清空 diff 并让在途请求失效；Task 会取消对应的 git 进程。
@@ -4123,17 +4123,19 @@ func (t *TUI) showHistoryDiff(req historyDiffRequest, diff core.Diff, err error)
 		return
 	}
 
-	text := diff.Text
 	message := "history diff: " + req.change.Path
 	switch {
 	case err != nil:
-		text = colorDanger.markup("error") + " " + tview.Escape(err.Error())
+		text := colorDanger.markup("error") + " " + tview.Escape(err.Error())
+		t.historyView.SetText(req.change.Path, text)
 		message = "history diff failed: " + req.change.Path
-	case text == "":
-		text = colorMuted.markup("(no diff)")
+	case diff.Text == "":
+		text := colorMuted.markup("(no diff)")
+		t.historyView.SetText(req.change.Path, text)
 		message = "no diff: " + req.change.Path
+	default:
+		t.historyView.SetDiff(req.change.Path, diff)
 	}
-	t.historyView.SetDiff(req.change.Path, text)
 	t.statusDone("history-diff", message)
 }
 
@@ -4147,14 +4149,27 @@ func (t *TUI) syncHistoryDiffWidth() {
 
 /** DIFF */
 
-func (t *TUI) setDiff(view *diffView, slot string, change core.FileChange, text, message string) {
+// setDiff 显示结构化 diff。
+func (t *TUI) setDiff(view *diffView, slot string, change core.FileChange, diff core.Diff, message string) {
 	t.statusDone(slot, message)
+	t.setDiffTitle(view, change)
+	view.SetDiff(diff)
+}
+
+// setDiffText 显示错误、空 diff 等非结构化文本。
+func (t *TUI) setDiffText(view *diffView, slot string, change core.FileChange, text, message string) {
+	t.statusDone(slot, message)
+	t.setDiffTitle(view, change)
+	view.SetText(text)
+}
+
+// setDiffTitle 更新 diff 面板标题；文件变化时回到顶部。
+func (t *TUI) setDiffTitle(view *diffView, change core.FileChange) {
 	title := " file diff: " + tview.Escape(change.Path) + " "
 	if view.GetTitle() != title {
 		view.ScrollToBeginning()
 	}
 	view.SetTitle(title)
-	view.SetText(text)
 }
 
 func (t *TUI) clearDiff(view *diffView, slot, message string) {
