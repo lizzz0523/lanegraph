@@ -1582,9 +1582,12 @@ func TestGitFileDiff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("diff error = %v, want nil", err)
 	}
-	plain := stripANSI(diff)
+	plain := stripANSI(diff.Text)
 	if !strings.Contains(plain, "- two") || !strings.Contains(plain, "+ two changed") {
 		t.Errorf("diff = %q, want removed and added lines", plain)
+	}
+	if len(diff.Rows) == 0 || len(diff.Blocks) == 0 {
+		t.Errorf("diff rows = %d, blocks = %d, want non-empty structure", len(diff.Rows), len(diff.Blocks))
 	}
 
 	// 纯空白改动：忽略空白时 diff 为空。
@@ -1600,15 +1603,15 @@ func TestGitFileDiff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ignored whitespace diff error = %v, want nil", err)
 	}
-	if strings.TrimSpace(diff) != "" {
-		t.Errorf("ignored whitespace diff = %q, want empty", diff)
+	if strings.TrimSpace(diff.Text) != "" {
+		t.Errorf("ignored whitespace diff = %q, want empty", diff.Text)
 	}
 	diff, err = GitFileDiff(ctx, repo.dir, ws, nil, change, DiffOptions{})
 	if err != nil {
 		t.Fatalf("whitespace diff error = %v, want nil", err)
 	}
-	if !strings.Contains(stripANSI(diff), "+ one ") {
-		t.Errorf("diff = %q, want whitespace change", stripANSI(diff))
+	if !strings.Contains(stripANSI(diff.Text), "+ one ") {
+		t.Errorf("diff = %q, want whitespace change", stripANSI(diff.Text))
 	}
 }
 
@@ -1635,7 +1638,7 @@ func TestGitFileDiffContextSize(t *testing.T) {
 
 	// 默认上下文只保留改动附近的几行。
 	diff, _ := GitFileDiff(ctx, repo.dir, commits[0], nil, change, DiffOptions{})
-	plain := stripANSI(diff)
+	plain := stripANSI(diff.Text)
 	if !strings.Contains(plain, "line-11 changed") {
 		t.Fatalf("default diff = %q, want changed line", plain)
 	}
@@ -1645,7 +1648,7 @@ func TestGitFileDiffContextSize(t *testing.T) {
 
 	// 完整上下文把整个文件都带出来。
 	diff, _ = GitFileDiff(ctx, repo.dir, commits[0], nil, change, DiffOptions{ContextSize: FullDiffContextSize})
-	plain = stripANSI(diff)
+	plain = stripANSI(diff.Text)
 	for _, want := range []string{"line-01", "line-11 changed", "line-20"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("full diff = %q, want %q", plain, want)
@@ -1670,8 +1673,8 @@ func TestGitLocalFileDiff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unstaged diff error = %v, want nil", err)
 	}
-	if !strings.Contains(stripANSI(diff), "+ 2") {
-		t.Errorf("unstaged diff = %q, want added line", stripANSI(diff))
+	if !strings.Contains(stripANSI(diff.Text), "+ 2") {
+		t.Errorf("unstaged diff = %q, want added line", stripANSI(diff.Text))
 	}
 
 	repo.write("new.txt", "hello\n")
@@ -1684,8 +1687,8 @@ func TestGitLocalFileDiff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("untracked diff error = %v, want nil", err)
 	}
-	if !strings.Contains(stripANSI(diff), "+ hello") {
-		t.Errorf("untracked diff = %q, want added line", stripANSI(diff))
+	if !strings.Contains(stripANSI(diff.Text), "+ hello") {
+		t.Errorf("untracked diff = %q, want added line", stripANSI(diff.Text))
 	}
 
 	repo.git("add", "a.txt")
@@ -1698,8 +1701,8 @@ func TestGitLocalFileDiff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("staged diff error = %v, want nil", err)
 	}
-	if !strings.Contains(stripANSI(diff), "+ 2") {
-		t.Errorf("staged diff = %q, want added line", stripANSI(diff))
+	if !strings.Contains(stripANSI(diff.Text), "+ 2") {
+		t.Errorf("staged diff = %q, want added line", stripANSI(diff.Text))
 	}
 
 	if _, err := GitLocalFileDiff(ctx, repo.dir, FileChange{Path: "a.txt"}, DiffOptions{}); err == nil {

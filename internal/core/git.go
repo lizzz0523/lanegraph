@@ -1583,7 +1583,7 @@ func (o DiffOptions) String() string {
 // GitFileDiff 相对 compare 计算单个文件的 diff，并交给内置渲染器处理。
 // compare 为 nil 时相对第一个 parent；options.IgnoreWhitespace 为 true 时用 -w 忽略纯空白改动；
 // options.ContextSize 控制 hunk 上下文行数，设成 FullDiffContextSize 可显示完整文件。
-func GitFileDiff(ctx context.Context, repo string, commit Commit, compare *Commit, change FileChange, options DiffOptions) (string, error) {
+func GitFileDiff(ctx context.Context, repo string, commit Commit, compare *Commit, change FileChange, options DiffOptions) (Diff, error) {
 	var args []string
 	if base := commit.diffBase(compare); base != "" {
 		args = diffArgs([]string{"diff", "-M", "--no-color", "--no-ext-diff"}, options, base, commit.Hash, "--")
@@ -1598,14 +1598,14 @@ func GitFileDiff(ctx context.Context, repo string, commit Commit, compare *Commi
 
 	diff, err := gitOutput(ctx, repo, gitDiffEnv(), args...)
 	if err != nil {
-		return "", fmt.Errorf("git file diff error: %w", err)
+		return Diff{}, fmt.Errorf("git file diff error: %w", err)
 	}
 	if ctx.Err() != nil {
-		return "", ctx.Err()
+		return Diff{}, ctx.Err()
 	}
 	if isBinaryDiff(diff) {
 		oldSide, newSide := commitBinarySides(commit, compare, change)
-		return binaryDiffSummary(ctx, repo, change, oldSide, newSide), nil
+		return Diff{Text: binaryDiffSummary(ctx, repo, change, oldSide, newSide)}, nil
 	}
 	return colorizeDiff(diff, options)
 }
@@ -1614,7 +1614,7 @@ func GitFileDiff(ctx context.Context, repo string, commit Commit, compare *Commi
 // 未跟踪文件则与 /dev/null 对比，生成可直接展示的新增 diff。
 // 已跟踪文件按 options.IgnoreWhitespace 决定是否用 -w 忽略纯空白改动；
 // 未跟踪文件与 /dev/null 对比，无需该参数。
-func GitLocalFileDiff(ctx context.Context, repo string, change FileChange, options DiffOptions) (string, error) {
+func GitLocalFileDiff(ctx context.Context, repo string, change FileChange, options DiffOptions) (Diff, error) {
 	var diff string
 	var err error
 
@@ -1626,17 +1626,17 @@ func GitLocalFileDiff(ctx context.Context, repo string, change FileChange, optio
 	case ScopeUntracked:
 		diff, err = gitDiffNoIndex(ctx, repo, change.Path)
 	default:
-		return "", fmt.Errorf("unknown change scope: %d", change.Scope)
+		return Diff{}, fmt.Errorf("unknown change scope: %d", change.Scope)
 	}
 	if err != nil {
-		return "", fmt.Errorf("git local diff error: %w", err)
+		return Diff{}, fmt.Errorf("git local diff error: %w", err)
 	}
 	if ctx.Err() != nil {
-		return "", ctx.Err()
+		return Diff{}, ctx.Err()
 	}
 	if isBinaryDiff(diff) {
 		oldSide, newSide := localBinarySides(change)
-		return binaryDiffSummary(ctx, repo, change, oldSide, newSide), nil
+		return Diff{Text: binaryDiffSummary(ctx, repo, change, oldSide, newSide)}, nil
 	}
 	return colorizeDiff(diff, options)
 }

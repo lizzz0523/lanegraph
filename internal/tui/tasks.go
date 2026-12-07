@@ -230,14 +230,14 @@ type tasks struct {
 	refs    *async.Task[core.Refs, refsRequest]
 	commits *async.Task[[]core.Commit, commitsRequest]
 
-	diff  *async.Task[string, diffRequest]
+	diff  *async.Task[core.Diff, diffRequest]
 	files *async.Task[[]core.FileChange, filesRequest]
 
-	localDiff  *async.Task[string, localDiffRequest]
+	localDiff  *async.Task[core.Diff, localDiffRequest]
 	localFiles *async.Task[[]core.FileChange, localFilesRequest]
 
 	fileHistory     *async.Task[[]core.Commit, historyRequest]
-	fileHistoryDiff *async.Task[string, historyDiffRequest]
+	fileHistoryDiff *async.Task[core.Diff, historyDiffRequest]
 
 	// 操作任务不缓存，每次 Execute 都会真正执行；它们都标记为 Exclusive，
 	// 由 busy 统一判断，避免多个 git 写命令并发。

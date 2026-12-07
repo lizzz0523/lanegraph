@@ -1270,11 +1270,11 @@ func (t *TUI) setupTasks() {
 		OnResult:  t.showFiles,
 	})
 
-	t.tasks.diff = async.New(async.Config[string, diffRequest]{
+	t.tasks.diff = async.New(async.Config[core.Diff, diffRequest]{
 		Key: func(req diffRequest) string {
 			return fmt.Sprintf("%s\x00%s\x00%s\x00%s", req.commit.Hash, compareKey(req.compare), req.change.Path, req.options)
 		},
-		Run: func(ctx context.Context, req diffRequest) (string, error) {
+		Run: func(ctx context.Context, req diffRequest) (core.Diff, error) {
 			return renderDiff(req.state.Diff(ctx, req.commit, req.compare, req.change, req.options))
 		},
 		Post:      post,
@@ -1293,11 +1293,11 @@ func (t *TUI) setupTasks() {
 		NoCache:   true,
 	})
 
-	t.tasks.localDiff = async.New(async.Config[string, localDiffRequest]{
+	t.tasks.localDiff = async.New(async.Config[core.Diff, localDiffRequest]{
 		Key: func(req localDiffRequest) string {
 			return fmt.Sprintf("%d\x00%s\x00%s", req.change.Scope, req.change.Path, req.options)
 		},
-		Run: func(ctx context.Context, req localDiffRequest) (string, error) {
+		Run: func(ctx context.Context, req localDiffRequest) (core.Diff, error) {
 			return renderDiff(req.state.LocalDiff(ctx, req.change, req.options))
 		},
 		Post:      post,
@@ -1315,11 +1315,11 @@ func (t *TUI) setupTasks() {
 		OnResult:  t.showHistory,
 	})
 
-	t.tasks.fileHistoryDiff = async.New(async.Config[string, historyDiffRequest]{
+	t.tasks.fileHistoryDiff = async.New(async.Config[core.Diff, historyDiffRequest]{
 		Key: func(req historyDiffRequest) string {
 			return fmt.Sprintf("%s\x00%s\x00%s", req.commit.Hash, req.change.Path, req.options)
 		},
-		Run: func(ctx context.Context, req historyDiffRequest) (string, error) {
+		Run: func(ctx context.Context, req historyDiffRequest) (core.Diff, error) {
 			return renderDiff(req.state.Diff(ctx, req.commit, nil, req.change, req.options))
 		},
 		Post:      post,
@@ -3900,7 +3900,8 @@ func (t *TUI) showFileDiffRunning(req diffRequest) {
 	t.statusStart("diff", "loading diff "+req.change.Path)
 }
 
-func (t *TUI) showFileDiff(req diffRequest, text string, err error) {
+func (t *TUI) showFileDiff(req diffRequest, diff core.Diff, err error) {
+	text := diff.Text
 	message := "diff: " + req.change.Path
 	switch {
 	case err != nil:
@@ -4034,7 +4035,8 @@ func (t *TUI) showLocalDiffRunning(req localDiffRequest) {
 	t.statusStart("local-diff", "loading diff "+req.change.Path)
 }
 
-func (t *TUI) showLocalDiff(req localDiffRequest, text string, err error) {
+func (t *TUI) showLocalDiff(req localDiffRequest, diff core.Diff, err error) {
+	text := diff.Text
 	message := "diff: " + req.change.Path
 	switch {
 	case err != nil:
@@ -4115,12 +4117,13 @@ func (t *TUI) showHistoryDiffRunning(req historyDiffRequest) {
 	t.statusStart("history-diff", "loading history diff "+req.change.Path)
 }
 
-func (t *TUI) showHistoryDiff(req historyDiffRequest, text string, err error) {
+func (t *TUI) showHistoryDiff(req historyDiffRequest, diff core.Diff, err error) {
 	if !t.historyVisible || t.historyView == nil {
 		t.statusCancel("history-diff")
 		return
 	}
 
+	text := diff.Text
 	message := "history diff: " + req.change.Path
 	switch {
 	case err != nil:

@@ -24,12 +24,15 @@ var (
 	fgInserted = ansiFg(102, 204, 102)
 )
 
+// Diff 是渲染后的 diff：Text 用于展示，Rows 和 Blocks 保存行级结构。
+type Diff = diff.Document
+
 // colorizeDiff 用内置渲染器为原始 diff 着色；空 diff 无需渲染。
-func colorizeDiff(text string, options DiffOptions) (string, error) {
+func colorizeDiff(text string, options DiffOptions) (Diff, error) {
 	if text == "" {
-		return "", nil
+		return Diff{}, nil
 	}
-	return diff.Render(text, diff.Options{
+	return diff.RenderDiff(text, diff.Options{
 		Width:      options.Width,
 		SideBySide: options.SideBySide,
 	}), nil

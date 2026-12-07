@@ -8,15 +8,60 @@ import (
 	"github.com/rivo/uniseg"
 )
 
+// Document 是渲染后的 diff。
+type Document struct {
+	// Text 是带 ANSI 的展示文本，不含末尾换行。
+	Text string
+	// Rows 与 Text 的逻辑行一一对应。
+	Rows []Row
+	// Blocks 记录每个 hunk 在渲染文本中的标题块和内容范围。
+	Blocks []Block
+}
+
+// Row 描述一行渲染文本的来源。
+type Row struct {
+	// OldNo、NewNo 是旧/新版本行号；0 表示该侧不存在。
+	OldNo int
+	NewNo int
+	// Old、New 是这一行对应的完整旧/新内容；折行续行留空。
+	Old string
+	New string
+	// HasOld、HasNew 表示该侧是否存在内容。
+	HasOld bool
+	HasNew bool
+	// WrapOf 是折行续行指向的首个物理行；不是续行时为 -1。
+	WrapOf int
+}
+
+// Block 是一个 hunk 在渲染文本中的行范围，范围为左闭右开。
+type Block struct {
+	// HeaderStart、HeaderEnd 是标题块：上分隔线 + 标题（含折行）+ 下分隔线。
+	HeaderStart int
+	HeaderEnd   int
+	// ContentStart、ContentEnd 是 diff 内容行。
+	ContentStart int
+	ContentEnd   int
+}
+
 // Render 把原始 unified diff 渲染成带 ANSI 颜色的文本。
 func Render(input string, options Options) string {
+	document := RenderDiff(input, options)
+	if document.Text == "" {
+		return ""
+	}
+	return document.Text + "\n"
+}
+
+// RenderDiff 把原始 unified diff 渲染成带行级结构的 Document。
+// 没有可解析 hunk 时保留原文，Rows 和 Blocks 为空。
+func RenderDiff(input string, options Options) Document {
 	options = options.normalized()
 	files := parseDiff(input)
 	if len(files) == 0 {
-		return input
+		return Document{Text: strings.TrimRight(input, "\n")}
 	}
 
-	var b strings.Builder
+	var b builder
 	for _, file := range files {
 		path := file.newPath
 		if path == "" {
@@ -27,45 +72,52 @@ func Render(input string, options Options) string {
 			renderHunk(&b, diffHunk, highlighter, options)
 		}
 	}
-	return b.String()
+	return Document{Text: b.String(), Rows: b.rows, Blocks: b.blocks}
 }
 
-func renderHunk(b *strings.Builder, hunk diffHunk, highlighter *highlighter, options Options) {
-	divider := fgBorder + strings.Repeat("─", options.Width) + ansiReset + "\n"
-	b.WriteString(divider)
+func renderHunk(b *builder, hunk diffHunk, highlighter *highlighter, options Options) {
+	block := Block{HeaderStart: len(b.rows)}
+	divider := fgBorder + strings.Repeat("─", options.Width) + ansiReset
+	b.writeRow(divider, Row{WrapOf: -1})
 	renderHunkHeader(b, hunk, options.Width)
-	b.WriteString(divider)
+	b.writeRow(divider, Row{WrapOf: -1})
+	block.HeaderEnd = len(b.rows)
+	block.ContentStart = block.HeaderEnd
 
 	if options.SideBySide {
 		renderSideBySide(b, hunk, highlighter, options.Width)
 	} else {
 		renderUnified(b, hunk, highlighter, options.Width)
 	}
+
+	block.ContentEnd = len(b.rows)
+	b.blocks = append(b.blocks, block)
 }
 
-func renderHunkHeader(b *strings.Builder, hunk diffHunk, width int) {
+func renderHunkHeader(b *builder, hunk diffHunk, width int) {
 	used := uniseg.StringWidth(hunk.oldRange) + 1 + uniseg.StringWidth(hunk.newRange)
 	if hunk.context != "" {
 		used += 1 + uniseg.StringWidth(hunk.context)
 	}
 
-	b.WriteString(fgHunk)
-	b.WriteString(fgDeleted)
-	b.WriteString(hunk.oldRange)
-	b.WriteString(fgHunk)
-	b.WriteString(" ")
-	b.WriteString(fgInserted)
-	b.WriteString(hunk.newRange)
-	b.WriteString(fgHunk)
+	line := b.beginRow()
+	line.WriteString(fgHunk)
+	line.WriteString(fgDeleted)
+	line.WriteString(hunk.oldRange)
+	line.WriteString(fgHunk)
+	line.WriteString(" ")
+	line.WriteString(fgInserted)
+	line.WriteString(hunk.newRange)
+	line.WriteString(fgHunk)
 	if hunk.context != "" {
-		b.WriteString(" ")
-		b.WriteString(hunk.context)
+		line.WriteString(" ")
+		line.WriteString(hunk.context)
 	}
 	if width > used {
-		b.WriteString(strings.Repeat(" ", width-used))
+		line.WriteString(strings.Repeat(" ", width-used))
 	}
-	b.WriteString(ansiReset)
-	b.WriteByte('\n')
+	line.WriteString(ansiReset)
+	b.endRow(Row{WrapOf: -1})
 }
 
 type span struct {
@@ -74,7 +126,7 @@ type span struct {
 	bg   string
 }
 
-func renderUnified(b *strings.Builder, hunk diffHunk, highlighter *highlighter, width int) {
+func renderUnified(b *builder, hunk diffHunk, highlighter *highlighter, width int) {
 	lnw := lineNoWidth(hunk)
 	prefixWidth := lnw + 4
 	contentWidth := width - prefixWidth
@@ -94,19 +146,40 @@ func renderUnified(b *strings.Builder, hunk diffHunk, highlighter *highlighter, 
 			sign = "-"
 		}
 
+		first := -1
 		for i, chunk := range chunks {
+			row := Row{WrapOf: -1}
 			if i == 0 {
-				b.WriteString(linePrefix(number, sign, line.kind, lnw))
+				first = len(b.rows)
+				switch line.kind {
+				case contextLine:
+					row.OldNo, row.NewNo = line.oldNo, line.newNo
+					row.Old, row.New = line.text, line.text
+					row.HasOld, row.HasNew = true, true
+				case deletedLine:
+					row.OldNo = line.oldNo
+					row.Old, row.HasOld = line.text, true
+				case addedLine:
+					row.NewNo = line.newNo
+					row.New, row.HasNew = line.text, true
+				}
 			} else {
-				b.WriteString(styledCells(lnw+4, " ", "", bg))
+				row.WrapOf = first
 			}
-			b.WriteString(renderSpans(chunk, contentWidth, bg))
-			b.WriteByte('\n')
+
+			lineBuilder := b.beginRow()
+			if i == 0 {
+				writeLinePrefix(lineBuilder, number, sign, line.kind, lnw)
+			} else {
+				writeStyledCells(lineBuilder, lnw+4, " ", "", bg)
+			}
+			writeLineSpans(lineBuilder, chunk, contentWidth, bg)
+			b.endRow(row)
 		}
 	}
 }
 
-func renderSideBySide(b *strings.Builder, hunk diffHunk, highlighter *highlighter, width int) {
+func renderSideBySide(b *builder, hunk diffHunk, highlighter *highlighter, width int) {
 	lnw := lineNoWidth(hunk)
 	prefixWidth := lnw + 4
 	contentWidth := (width - 2*prefixWidth) / 2
@@ -142,6 +215,7 @@ func renderSideBySide(b *strings.Builder, hunk diffHunk, highlighter *highlighte
 			newChunks = [][]span{{}}
 		}
 
+		first := -1
 		for i := 0; i < max(len(oldChunks), len(newChunks)); i++ {
 			var oldChunk, newChunk []span
 			if i < len(oldChunks) {
@@ -151,40 +225,56 @@ func renderSideBySide(b *strings.Builder, hunk diffHunk, highlighter *highlighte
 				newChunk = newChunks[i]
 			}
 
+			meta := Row{WrapOf: -1}
+			if i == 0 {
+				first = len(b.rows)
+				if row.old != nil {
+					meta.OldNo = row.old.oldNo
+					meta.Old, meta.HasOld = row.old.text, true
+				}
+				if row.new != nil {
+					meta.NewNo = row.new.newNo
+					meta.New, meta.HasNew = row.new.text, true
+				}
+			} else {
+				meta.WrapOf = first
+			}
+
+			line := b.beginRow()
 			switch {
 			case row.old == nil:
-				b.WriteString(styledCells(prefixWidth, "⢕", fgMuted, ""))
+				writeStyledCells(line, prefixWidth, "⢕", fgMuted, "")
 			case i == 0:
-				b.WriteString(linePrefix(row.old.oldNo, oldSign, row.old.kind, lnw))
+				writeLinePrefix(line, row.old.oldNo, oldSign, row.old.kind, lnw)
 			default:
-				b.WriteString(styledCells(lnw+4, " ", "", oldBg))
+				writeStyledCells(line, lnw+4, " ", "", oldBg)
 			}
 			if row.old == nil {
-				b.WriteString(styledCells(contentWidth, "⢕", fgMuted, ""))
+				writeStyledCells(line, contentWidth, "⢕", fgMuted, "")
 			} else {
-				b.WriteString(renderSpans(oldChunk, contentWidth, oldBg))
+				writeLineSpans(line, oldChunk, contentWidth, oldBg)
 			}
 
 			switch {
 			case row.new == nil:
-				b.WriteString(styledCells(prefixWidth, "⢕", fgMuted, ""))
+				writeStyledCells(line, prefixWidth, "⢕", fgMuted, "")
 			case i == 0:
-				b.WriteString(linePrefix(row.new.newNo, newSign, row.new.kind, lnw))
+				writeLinePrefix(line, row.new.newNo, newSign, row.new.kind, lnw)
 			default:
-				b.WriteString(styledCells(lnw+4, " ", "", newBg))
+				writeStyledCells(line, lnw+4, " ", "", newBg)
 			}
 			if row.new == nil {
-				b.WriteString(styledCells(contentWidth, "⢕", fgMuted, ""))
+				writeStyledCells(line, contentWidth, "⢕", fgMuted, "")
 			} else {
-				b.WriteString(renderSpans(newChunk, contentWidth, newBg))
+				writeLineSpans(line, newChunk, contentWidth, newBg)
 			}
-			b.WriteByte('\n')
+			b.endRow(meta)
 		}
 	}
 }
 
-func renderSpans(spans []span, width int, lineBg string) string {
-	var b strings.Builder
+// writeLineSpans 写入一行的内容片段，并补齐到 width。
+func writeLineSpans(line *strings.Builder, spans []span, width int, lineBg string) {
 	used := 0
 	for _, item := range spans {
 		if item.text == "" {
@@ -194,16 +284,15 @@ func renderSpans(spans []span, width int, lineBg string) string {
 		if background == "" {
 			background = lineBg
 		}
-		b.WriteString(item.fg)
-		b.WriteString(background)
-		b.WriteString(item.text)
-		b.WriteString(ansiReset)
+		line.WriteString(item.fg)
+		line.WriteString(background)
+		line.WriteString(item.text)
+		line.WriteString(ansiReset)
 		used += uniseg.StringWidth(item.text)
 	}
 	if used < width {
-		b.WriteString(styledCells(width-used, " ", "", lineBg))
+		writeStyledCells(line, width-used, " ", "", lineBg)
 	}
-	return b.String()
 }
 
 type cell struct {
@@ -328,30 +417,6 @@ func lineNoWidth(hunk diffHunk) int {
 	return width
 }
 
-func linePrefix(number int, sign string, kind lineKind, lnw int) string {
-	numberFg, numberBg, signFg := fgMuted, "", ""
-	switch kind {
-	case deletedLine:
-		numberFg, numberBg, signFg = fgDeletedNo, bgDeletedNo, fgDeleted
-	case addedLine:
-		numberFg, numberBg, signFg = fgInsertedNo, bgInsertedNo, fgInserted
-	}
-	background := lineBackground(kind)
-
-	var b strings.Builder
-	b.WriteString(numberFg)
-	b.WriteString(numberBg)
-	b.WriteString(fmt.Sprintf("%*d", lnw, number))
-	b.WriteString(ansiReset)
-	b.WriteString(background)
-	b.WriteString("  ")
-	b.WriteString(signFg)
-	b.WriteString(sign)
-	b.WriteString(" ")
-	b.WriteString(ansiReset)
-	return b.String()
-}
-
 func lineBackground(kind lineKind) string {
 	switch kind {
 	case deletedLine:
@@ -363,13 +428,68 @@ func lineBackground(kind lineKind) string {
 	}
 }
 
-// styledCells 用 char 填满 width 个单元格，并套上指定的前景色和背景色。
-func styledCells(width int, char, fg, bg string) string {
+func writeLinePrefix(line *strings.Builder, number int, sign string, kind lineKind, lnw int) {
+	numberFg, numberBg, signFg := fgMuted, "", ""
+	switch kind {
+	case deletedLine:
+		numberFg, numberBg, signFg = fgDeletedNo, bgDeletedNo, fgDeleted
+	case addedLine:
+		numberFg, numberBg, signFg = fgInsertedNo, bgInsertedNo, fgInserted
+	}
+	background := lineBackground(kind)
+
+	line.WriteString(numberFg)
+	line.WriteString(numberBg)
+	line.WriteString(fmt.Sprintf("%*d", lnw, number))
+	line.WriteString(ansiReset)
+	line.WriteString(background)
+	line.WriteString("  ")
+	line.WriteString(signFg)
+	line.WriteString(sign)
+	line.WriteString(" ")
+	line.WriteString(ansiReset)
+}
+
+// writeStyledCells 用 char 填满 width 个单元格，并套上指定的前景色和背景色。
+func writeStyledCells(line *strings.Builder, width int, char, fg, bg string) {
 	if width <= 0 {
-		return ""
+		return
 	}
 	if fg == "" && bg == "" {
-		return strings.Repeat(char, width)
+		line.WriteString(strings.Repeat(char, width))
+		return
 	}
-	return fg + bg + strings.Repeat(char, width) + ansiReset
+	line.WriteString(fg)
+	line.WriteString(bg)
+	line.WriteString(strings.Repeat(char, width))
+	line.WriteString(ansiReset)
+}
+
+// builder 在拼接渲染文本的同时记录每一行的来源。
+type builder struct {
+	text   strings.Builder
+	rows   []Row
+	blocks []Block
+}
+
+// beginRow 返回当前行要写入的缓冲区；调用方写完后必须调用 endRow。
+func (b *builder) beginRow() *strings.Builder {
+	return &b.text
+}
+
+// endRow 结束一行，追加换行并记录行元数据。
+func (b *builder) endRow(row Row) {
+	b.text.WriteByte('\n')
+	b.rows = append(b.rows, row)
+}
+
+// writeRow 追加一整行文本，并记录该行元数据。
+func (b *builder) writeRow(text string, row Row) {
+	b.beginRow().WriteString(text)
+	b.endRow(row)
+}
+
+// String 返回不含末尾换行的渲染文本。
+func (b *builder) String() string {
+	return strings.TrimSuffix(b.text.String(), "\n")
 }

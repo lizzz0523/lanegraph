@@ -222,16 +222,14 @@ func countLocalFiles(changes []core.FileChange, includeUntracked bool) int {
 	return len(seen)
 }
 
-// renderDiff 统一处理着色器的输出；着色器都不可用时退回到原始 diff。
-func renderDiff(output string, err error) (string, error) {
-	switch {
-	case err != nil && output == "":
-		return "", err
-	case err != nil:
-		return renderPlainDiff(output), nil
-	default:
-		return renderANSIDiff(output), nil
+// renderDiff 把 diff 的 ANSI 文本转成 tview 文本，保留行级结构。
+// 转换放在后台任务里执行，避免大 diff 阻塞 UI 线程。
+func renderDiff(diff core.Diff, err error) (core.Diff, error) {
+	if err != nil {
+		return core.Diff{}, err
 	}
+	diff.Text = renderANSIDiff(diff.Text)
+	return diff, nil
 }
 
 func renderANSIDiff(output string) string {
@@ -270,50 +268,6 @@ func renderANSIDiff(output string) string {
 			out.WriteString(tview.Escape(output[i:end]))
 			i = end
 		}
-	}
-	return out.String()
-}
-
-// renderPlainDiff 是着色器都不可用时的兜底着色。
-func renderPlainDiff(diff string) string {
-	if diff == "" {
-		return ""
-	}
-	diff = strings.ReplaceAll(diff, "\r\n", "\n")
-	// 末尾换行会在 TextView 中多出一行
-	diff = strings.TrimRight(diff, "\n")
-
-	var out strings.Builder
-	out.Grow(len(diff) + len(diff)/16)
-
-	for line := range strings.Lines(diff) {
-		line = strings.TrimRight(line, "\n")
-		var color themeColor
-		switch {
-		case strings.HasPrefix(line, "+++"), strings.HasPrefix(line, "---"):
-			color = colorMuted
-		case strings.HasPrefix(line, "+"):
-			color = colorSuccess
-		case strings.HasPrefix(line, "-"):
-			color = colorDanger
-		case strings.HasPrefix(line, "@@"):
-			color = colorAccent
-		case strings.HasPrefix(line, "diff "),
-			strings.HasPrefix(line, "index "),
-			strings.HasPrefix(line, "new file"),
-			strings.HasPrefix(line, "deleted file"),
-			strings.HasPrefix(line, "similarity"),
-			strings.HasPrefix(line, "rename"),
-			strings.HasPrefix(line, "Binary files"),
-			strings.HasPrefix(line, "\\"):
-			color = colorMuted
-		}
-		if color.tag != "" {
-			out.WriteString(color.markup(tview.Escape(line)))
-		} else {
-			out.WriteString(tview.Escape(line))
-		}
-		out.WriteByte('\n')
 	}
 	return out.String()
 }
