@@ -467,6 +467,8 @@ type diffView struct {
 	diff   core.Diff
 	hunkAt []int // 行号 -> diff.Blocks 下标，-1 表示不属于任何 hunk
 
+	reference any // 调用方挂载的任意数据，控件本身不解释含义
+
 	cache cellCache[diffCacheKey] // 内容区缓存，SetText 时清空
 }
 
@@ -607,20 +609,33 @@ func (v *diffView) SetDiff(diff core.Diff) *diffView {
 	return v
 }
 
-// SelectedText 返回选中行整理后的文本；没有结构化 diff 时退回原始选中文本。
-func (v *diffView) SelectedText() string {
+// SetReference 挂载调用方的数据；用法与 tview.TreeNode.SetReference 一致。
+func (v *diffView) SetReference(reference any) {
+	v.reference = reference
+}
+
+// GetReference 返回 SetReference 挂载的数据。
+func (v *diffView) GetReference() any {
+	return v.reference
+}
+
+// SelectedText 返回选中行整理后的新旧两段文本；ok 为 false 表示选区里没有 diff 内容。
+func (v *diffView) SelectedText() (string, bool) {
 	start, end := v.selectionRange()
 	if start < 0 {
-		return ""
+		return "", false
 	}
-	if text, ok := v.diff.TextForRows(start, end); ok {
-		return text
-	}
+	return v.diff.TextForRows(start, end)
+}
 
-	lines := strings.Split(v.TextView.GetText(true), "\n")
-	start = min(max(start, 0), len(lines)-1)
-	end = min(max(end, 0), len(lines)-1)
-	return strings.Join(lines[start:end+1], "\n")
+// SelectedPatch 把选中行整理成可以直接交给 git apply 的补丁。
+// reverse 为 true 时新侧是索引内容（取消暂存），否则旧侧是索引内容（暂存）。
+func (v *diffView) SelectedPatch(path string, reverse bool) (string, bool) {
+	start, end := v.selectionRange()
+	if start < 0 {
+		return "", false
+	}
+	return v.diff.PatchForRows(start, end, path, reverse)
 }
 
 // buildHunks 根据 diff.Blocks 标记每一行所属的 hunk。

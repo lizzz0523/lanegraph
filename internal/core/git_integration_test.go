@@ -123,6 +123,18 @@ func changeFor(t *testing.T, changes []FileChange, scope ChangeScope, path strin
 	return FileChange{}
 }
 
+// diffRowWithNew 返回新侧内容为 text 的渲染行号。
+func diffRowWithNew(t *testing.T, doc Diff, text string) int {
+	t.Helper()
+	for i, row := range doc.Rows {
+		if row.HasNew && row.New == text {
+			return i
+		}
+	}
+	t.Fatalf("no row with new content %q", text)
+	return -1
+}
+
 // conflictingRepo 构造两个分支修改同一文件的仓库，返回 main 和 feature 的最新提交。
 func conflictingRepo(t *testing.T) (*testRepo, string, string) {
 	t.Helper()
@@ -1768,6 +1780,65 @@ func TestGitApplyPatch(t *testing.T) {
 	}
 	if got := repo.git("show", ":new.txt"); got != "x\nz\n" {
 		t.Errorf("index for new.txt = %q, want %q", got, "x\nz\n")
+	}
+
+	// 未跟踪文件（索引里还没有）也能只把选中的行加入暂存区。
+	repo.write("u.txt", "L1\nL2\nL3\n")
+	newFile = "--- /dev/null\n+++ b/u.txt\n@@ -0,0 +1,2 @@\n+L1\n+L2\n"
+	if err := GitApplyPatch(ctx, repo.dir, newFile, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := repo.git("show", ":u.txt"); got != "L1\nL2\n" {
+		t.Errorf("index for u.txt = %q, want %q", got, "L1\nL2\n")
+	}
+}
+
+func TestGitApplyPatchFromLocalDiff(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "a\nb\nc\n")
+	repo.commit("base")
+	repo.write("a.txt", "a\nx\nb\ny\nc\n")
+
+	// 用真实的未暂存 diff 生成补丁：只暂存 x，未选中的 y 不进入索引。
+	options := DiffOptions{Width: 80}
+	change := FileChange{Status: "M", Path: "a.txt", Scope: ScopeUnstaged}
+	doc, err := GitLocalFileDiff(ctx, repo.dir, change, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := diffRowWithNew(t, doc, "x")
+	patch, ok := doc.PatchForRows(row, row, change.Path, false)
+	if !ok {
+		t.Fatal("PatchForRows returned ok = false")
+	}
+	if err := GitApplyPatch(ctx, repo.dir, patch, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := repo.git("show", ":a.txt"); got != "a\nx\nb\nc\n" {
+		t.Errorf("index after stage = %q, want %q", got, "a\nx\nb\nc\n")
+	}
+
+	// 整个文件暂存后，再从已暂存 diff 里只取消 x；未选中的 y 要留在索引里。
+	if err := GitStage(ctx, repo.dir, []FileChange{change}); err != nil {
+		t.Fatal(err)
+	}
+	change.Scope = ScopeStaged
+	doc, err = GitLocalFileDiff(ctx, repo.dir, change, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row = diffRowWithNew(t, doc, "x")
+	patch, ok = doc.PatchForRows(row, row, change.Path, true)
+	if !ok {
+		t.Fatal("PatchForRows reverse returned ok = false")
+	}
+	if err := GitApplyPatch(ctx, repo.dir, patch, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := repo.git("show", ":a.txt"); got != "a\nb\ny\nc\n" {
+		t.Errorf("index after unstage = %q, want %q", got, "a\nb\ny\nc\n")
 	}
 }
 

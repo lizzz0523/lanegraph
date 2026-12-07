@@ -825,6 +825,9 @@ func (t *TUI) setupUI() tview.Primitive {
 		case keymap.diffFullContext:
 			t.toggleFullContext()
 			return nil
+		case keymap.diffStage:
+			t.toggleLocalLines()
+			return nil
 		case keymap.copy:
 			t.copyDiff(changeDiff)
 			return nil
@@ -1511,6 +1514,10 @@ func (t *TUI) setupTasks() {
 				return req.path, state.Stage(ctx, req.changes)
 			case opUnstage:
 				return req.path, state.Unstage(ctx, req.changes)
+			case opStageLines:
+				return req.path, state.ApplyPatch(ctx, req.patch, false)
+			case opUnstageLines:
+				return req.path, state.ApplyPatch(ctx, req.patch, true)
 			default:
 				if len(req.changes) == 0 {
 					return req.path, nil
@@ -3174,7 +3181,7 @@ func (t *TUI) toggleLocalChange() {
 		if change.Scope == core.ScopeStaged {
 			op = opUnstage
 		}
-		t.executeChangeOp(op, []core.FileChange{change}, change.Path)
+		t.executeChangeOp(op, []core.FileChange{change}, change.Path, "")
 		return
 	}
 
@@ -3193,7 +3200,42 @@ func (t *TUI) toggleLocalChange() {
 	if changes[0].Scope == core.ScopeStaged {
 		op = opUnstage
 	}
-	t.executeChangeOp(op, changes, folderPath(t.changeList.GetPath(node)))
+	t.executeChangeOp(op, changes, folderPath(t.changeList.GetPath(node)), "")
+}
+
+// toggleLocalLines 把本地变更 diff 中鼠标选中的连续行暂存或取消暂存。
+// 未跟踪、已删除的文件也能按行处理；rename 无法用单文件补丁表达，退回整文件操作。
+func (t *TUI) toggleLocalLines() {
+	if t.tasks.change == nil || t.tasks.localDiff.Running() ||
+		t.tasks.localFiles.Running() || t.tasks.busy() {
+		return
+	}
+	view := t.changeDiff
+	change, isChange := view.GetReference().(core.FileChange)
+	current := t.localChange()
+	switch {
+	case current.Path == "":
+		t.statusDone("change", "select a file")
+		return
+	case !isChange || change.Path != current.Path || change.Scope != current.Scope:
+		t.statusDone("change", "diff is still loading")
+		return
+	case change.OldPath != "":
+		t.statusDone("change", "renames are staged as a whole")
+		return
+	}
+
+	reverse := change.Scope == core.ScopeStaged
+	op := opStageLines
+	if reverse {
+		op = opUnstageLines
+	}
+	patch, hasPatch := view.SelectedPatch(change.Path, reverse)
+	if !hasPatch {
+		t.statusDone("change", "no changed lines selected")
+		return
+	}
+	t.executeChangeOp(op, []core.FileChange{change}, change.Path, patch)
 }
 
 // discardLocalChange 先弹窗确认，再丢弃当前文件的改动。
@@ -3229,7 +3271,7 @@ func (t *TUI) discardLocalChange() {
 			t.promptVisible = false
 			t.closePopup(page)
 			if buttonIndex == 1 {
-				t.executeChangeOp(opDiscard, []core.FileChange{change}, change.Path)
+				t.executeChangeOp(opDiscard, []core.FileChange{change}, change.Path, "")
 			}
 		})
 
@@ -4153,6 +4195,7 @@ func (t *TUI) syncHistoryDiffWidth() {
 func (t *TUI) setDiff(view *diffView, slot string, change core.FileChange, diff core.Diff, message string) {
 	t.statusDone(slot, message)
 	t.setDiffTitle(view, change)
+	view.SetReference(change)
 	view.SetDiff(diff)
 }
 
@@ -4160,6 +4203,7 @@ func (t *TUI) setDiff(view *diffView, slot string, change core.FileChange, diff 
 func (t *TUI) setDiffText(view *diffView, slot string, change core.FileChange, text, message string) {
 	t.statusDone(slot, message)
 	t.setDiffTitle(view, change)
+	view.SetReference(change)
 	view.SetText(text)
 }
 
@@ -4175,6 +4219,7 @@ func (t *TUI) setDiffTitle(view *diffView, change core.FileChange) {
 func (t *TUI) clearDiff(view *diffView, slot, message string) {
 	t.statusDone(slot, message)
 	view.SetTitle(" file diff ")
+	view.SetReference(nil)
 	if message == "" {
 		view.SetText("")
 	} else {
@@ -4912,8 +4957,14 @@ func (t *TUI) commitOpLabel(req commitOpRequest, done bool) string {
 
 /** CHANGE OP */
 
-func (t *TUI) executeChangeOp(op changeOp, changes []core.FileChange, path string) {
-	t.tasks.change.Execute(changeOpRequest{state: t.State, op: op, changes: changes, path: path})
+func (t *TUI) executeChangeOp(op changeOp, changes []core.FileChange, path, patch string) {
+	t.tasks.change.Execute(changeOpRequest{
+		state:   t.State,
+		op:      op,
+		changes: changes,
+		path:    path,
+		patch:   patch,
+	})
 }
 
 func (t *TUI) showChangeOpRunning(req changeOpRequest) {
@@ -4925,6 +4976,10 @@ func (t *TUI) showChangeOp(req changeOpRequest, _ string, err error) {
 	if err != nil {
 		// git 的错误可能是多行，压成一行避免撑坏单行 statusBar。
 		message += " failed: " + strings.Join(strings.Fields(err.Error()), " ")
+		// 默认的 -w diff 里上下文带的是工作区文本，遇到纯空白改动时补丁可能匹配不上。
+		if t.IgnoreWhitespace && (req.op == opStageLines || req.op == opUnstageLines) {
+			message += " (try turning off whitespace ignore with w)"
+		}
 		t.statusDone("change", message)
 		return
 	}
@@ -4949,6 +5004,16 @@ func (t *TUI) changeOpLabel(req changeOpRequest, done bool) string {
 			return "unstaged " + path
 		}
 		return "unstaging " + path
+	case opStageLines:
+		if done {
+			return "staged selected lines of " + path
+		}
+		return "staging selected lines of " + path
+	case opUnstageLines:
+		if done {
+			return "unstaged selected lines of " + path
+		}
+		return "unstaging selected lines of " + path
 	default:
 		if done {
 			return "discarded " + path
@@ -5216,8 +5281,8 @@ func (t *TUI) copyDiff(view *diffView) {
 	if view == nil {
 		return
 	}
-	text := view.SelectedText()
-	if text == "" {
+	text, hasText := view.SelectedText()
+	if !hasText {
 		t.statusDone("copy", "no lines selected")
 		return
 	}
