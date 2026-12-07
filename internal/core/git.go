@@ -1566,6 +1566,9 @@ type Diff = diff.Document
 // Block 是一个 hunk 在渲染文本中的行范围。
 type Block = diff.Block
 
+// LineRef 按文件行号标识 diff 中的一行改动。
+type LineRef = diff.LineRef
+
 // DiffOptions 是渲染单个文件 diff 时的展示选项。
 // 它只作为方法参数使用，由调用方按当前状态动态组装，不保存在 State 中。
 type DiffOptions struct {
@@ -1697,9 +1700,22 @@ func gitDiffEnv() []string {
 	return append(os.Environ(), "LC_ALL=C")
 }
 
-// GitApplyPatch 把 unified patch 应用到暂存区；reverse 为 true 时反向应用，
-// 用于把选中的行从暂存区移回工作区。补丁通过 stdin 传入，失败时索引保持不变。
-func GitApplyPatch(ctx context.Context, repo, patch string, reverse bool) error {
+// GitApplyLines 把 lines 对应的改动暂存；change 已暂存时反向应用，把这些行移回工作区。
+// lines 可以来自 -w 的 diff：这里会重新取一份不忽略空白的单栏 diff 生成补丁，
+// 否则只改了空白的行在补丁里是工作区文本，和索引对不上。
+// 选中的行在新 diff 里找不到时说明文件已经变化，直接报错，不改索引。
+// 补丁通过 stdin 交给 git apply，失败时索引保持不变。
+func GitApplyLines(ctx context.Context, repo string, change FileChange, lines []LineRef) error {
+	diff, err := GitLocalFileDiff(ctx, repo, change, DiffOptions{})
+	if err != nil {
+		return err
+	}
+	reverse := change.Scope == ScopeStaged
+	patch, ok := diff.PatchForLines(lines, change.Path, reverse)
+	if !ok {
+		return errors.New("diff changed, reload and retry")
+	}
+
 	args := []string{"apply", "--cached", "--recount", "--whitespace=nowarn"}
 	if reverse {
 		args = append(args, "--reverse")

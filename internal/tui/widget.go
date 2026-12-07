@@ -619,23 +619,22 @@ func (v *diffView) GetReference() any {
 	return v.reference
 }
 
-// SelectedText 返回选中行整理后的新旧两段文本；ok 为 false 表示选区里没有 diff 内容。
-func (v *diffView) SelectedText() (string, bool) {
+// SelectedText 返回选中行整理后的新旧两段文本；没有选择或选区里没有 diff 内容时为空串。
+func (v *diffView) SelectedText() string {
 	start, end := v.selectionRange()
 	if start < 0 {
-		return "", false
+		return ""
 	}
 	return v.diff.TextForRows(start, end)
 }
 
-// SelectedPatch 把选中行整理成可以直接交给 git apply 的补丁。
-// reverse 为 true 时新侧是索引内容（取消暂存），否则旧侧是索引内容（暂存）。
-func (v *diffView) SelectedPatch(path string, reverse bool) (string, bool) {
+// SelectedLines 返回选中范围内的改动行；没有选择或只选中上下文时为空。
+func (v *diffView) SelectedLines() []core.LineRef {
 	start, end := v.selectionRange()
 	if start < 0 {
-		return "", false
+		return nil
 	}
-	return v.diff.PatchForRows(start, end, path, reverse)
+	return v.diff.LinesForRows(start, end)
 }
 
 // buildHunks 根据 diff.Blocks 标记每一行所属的 hunk。

@@ -1514,10 +1514,8 @@ func (t *TUI) setupTasks() {
 				return req.path, state.Stage(ctx, req.changes)
 			case opUnstage:
 				return req.path, state.Unstage(ctx, req.changes)
-			case opStageLines:
-				return req.path, state.ApplyPatch(ctx, req.patch, false)
-			case opUnstageLines:
-				return req.path, state.ApplyPatch(ctx, req.patch, true)
+			case opStageLines, opUnstageLines:
+				return req.path, state.ApplyLines(ctx, req.changes[0], req.lines)
 			default:
 				if len(req.changes) == 0 {
 					return req.path, nil
@@ -3181,7 +3179,7 @@ func (t *TUI) toggleLocalChange() {
 		if change.Scope == core.ScopeStaged {
 			op = opUnstage
 		}
-		t.executeChangeOp(op, []core.FileChange{change}, change.Path, "")
+		t.executeChangeOp(op, []core.FileChange{change}, change.Path, nil)
 		return
 	}
 
@@ -3200,7 +3198,7 @@ func (t *TUI) toggleLocalChange() {
 	if changes[0].Scope == core.ScopeStaged {
 		op = opUnstage
 	}
-	t.executeChangeOp(op, changes, folderPath(t.changeList.GetPath(node)), "")
+	t.executeChangeOp(op, changes, folderPath(t.changeList.GetPath(node)), nil)
 }
 
 // toggleLocalLines 把本地变更 diff 中鼠标选中的连续行暂存或取消暂存。
@@ -3225,17 +3223,16 @@ func (t *TUI) toggleLocalLines() {
 		return
 	}
 
-	reverse := change.Scope == core.ScopeStaged
 	op := opStageLines
-	if reverse {
+	if change.Scope == core.ScopeStaged {
 		op = opUnstageLines
 	}
-	patch, hasPatch := view.SelectedPatch(change.Path, reverse)
-	if !hasPatch {
+	lines := view.SelectedLines()
+	if len(lines) == 0 {
 		t.statusDone("change", "no changed lines selected")
 		return
 	}
-	t.executeChangeOp(op, []core.FileChange{change}, change.Path, patch)
+	t.executeChangeOp(op, []core.FileChange{change}, change.Path, lines)
 }
 
 // discardLocalChange 先弹窗确认，再丢弃当前文件的改动。
@@ -3271,7 +3268,7 @@ func (t *TUI) discardLocalChange() {
 			t.promptVisible = false
 			t.closePopup(page)
 			if buttonIndex == 1 {
-				t.executeChangeOp(opDiscard, []core.FileChange{change}, change.Path, "")
+				t.executeChangeOp(opDiscard, []core.FileChange{change}, change.Path, nil)
 			}
 		})
 
@@ -4957,13 +4954,13 @@ func (t *TUI) commitOpLabel(req commitOpRequest, done bool) string {
 
 /** CHANGE OP */
 
-func (t *TUI) executeChangeOp(op changeOp, changes []core.FileChange, path, patch string) {
+func (t *TUI) executeChangeOp(op changeOp, changes []core.FileChange, path string, lines []core.LineRef) {
 	t.tasks.change.Execute(changeOpRequest{
 		state:   t.State,
 		op:      op,
 		changes: changes,
 		path:    path,
-		patch:   patch,
+		lines:   lines,
 	})
 }
 
@@ -4976,10 +4973,6 @@ func (t *TUI) showChangeOp(req changeOpRequest, _ string, err error) {
 	if err != nil {
 		// git 的错误可能是多行，压成一行避免撑坏单行 statusBar。
 		message += " failed: " + strings.Join(strings.Fields(err.Error()), " ")
-		// 默认的 -w diff 里上下文带的是工作区文本，遇到纯空白改动时补丁可能匹配不上。
-		if t.IgnoreWhitespace && (req.op == opStageLines || req.op == opUnstageLines) {
-			message += " (try turning off whitespace ignore with w)"
-		}
 		t.statusDone("change", message)
 		return
 	}
@@ -5281,8 +5274,8 @@ func (t *TUI) copyDiff(view *diffView) {
 	if view == nil {
 		return
 	}
-	text, hasText := view.SelectedText()
-	if !hasText {
+	text := view.SelectedText()
+	if text == "" {
 		t.statusDone("copy", "no lines selected")
 		return
 	}

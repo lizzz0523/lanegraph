@@ -135,26 +135,27 @@ func diffRowWithNew(t *testing.T, doc Diff, text string) int {
 	return -1
 }
 
-// applyLocalLines 在 change 的本地 diff 里选中新侧内容从 lines 首项到末项的连续行，
-// 生成补丁并应用到暂存区；lines 为空时选中整份 diff。已暂存的改动反向应用，与 diff 面板一致。
-func applyLocalLines(t *testing.T, repo *testRepo, change FileChange, lines ...string) error {
+// selectedLines 在 change 的本地 diff 里选中新侧内容从 lines 首项到末项的连续行；
+// lines 为空时选中整份 diff。diff 和界面默认一样忽略空白。
+func selectedLines(t *testing.T, repo *testRepo, change FileChange, lines ...string) []LineRef {
 	t.Helper()
-	ctx := context.Background()
-	doc, err := GitLocalFileDiff(ctx, repo.dir, change, DiffOptions{Width: 80})
+	options := DiffOptions{IgnoreWhitespace: true, Width: 80}
+	diff, err := GitLocalFileDiff(context.Background(), repo.dir, change, options)
 	if err != nil {
 		t.Fatal(err)
 	}
-	start, end := 0, len(doc.Rows)-1
+	start, end := 0, len(diff.Rows)-1
 	if len(lines) > 0 {
-		start = diffRowWithNew(t, doc, lines[0])
-		end = diffRowWithNew(t, doc, lines[len(lines)-1])
+		start = diffRowWithNew(t, diff, lines[0])
+		end = diffRowWithNew(t, diff, lines[len(lines)-1])
 	}
-	reverse := change.Scope == ScopeStaged
-	patch, ok := doc.PatchForRows(start, end, change.Path, reverse)
-	if !ok {
-		t.Fatal("PatchForRows returned ok = false")
-	}
-	return GitApplyPatch(ctx, repo.dir, patch, reverse)
+	return diff.LinesForRows(start, end)
+}
+
+// applyLocalLines 选中 lines 对应的行并暂存；change 已暂存时取消暂存，与 diff 面板按空格一致。
+func applyLocalLines(t *testing.T, repo *testRepo, change FileChange, lines ...string) error {
+	t.Helper()
+	return GitApplyLines(context.Background(), repo.dir, change, selectedLines(t, repo, change, lines...))
 }
 
 // conflictingRepo 构造两个分支修改同一文件的仓库，返回 main 和 feature 的最新提交。
@@ -1744,7 +1745,7 @@ func TestGitLocalFileDiff(t *testing.T) {
 	}
 }
 
-func TestGitApplyPatch(t *testing.T) {
+func TestGitApplyLines(t *testing.T) {
 	t.Run("stage and unstage selected lines", func(t *testing.T) {
 		repo := newTestRepo(t)
 		repo.write("a.txt", "a\nb\nc\n")
@@ -1774,18 +1775,47 @@ func TestGitApplyPatch(t *testing.T) {
 		}
 	})
 
-	t.Run("stale patch fails", func(t *testing.T) {
+	t.Run("ignore whitespace", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.txt", "a\n  b\nc\n")
+		repo.commit("base")
+		repo.write("a.txt", "a\nb\nc\nd\n")
+
+		// -w 的 diff 里 b 只是上下文；暂存 d 时补丁要用索引里的 "  b"，空白改动不跟着暂存。
+		change := FileChange{Status: "M", Path: "a.txt", Scope: ScopeUnstaged}
+		if err := applyLocalLines(t, repo, change, "d"); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("show", ":a.txt"); got != "a\n  b\nc\nd\n" {
+			t.Errorf("index after stage = %q, want %q", got, "a\n  b\nc\nd\n")
+		}
+
+		// 整个文件暂存后只取消 d，空白改动留在索引里。
+		repo.git("add", "a.txt")
+		change.Scope = ScopeStaged
+		if err := applyLocalLines(t, repo, change, "d"); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("show", ":a.txt"); got != "a\nb\nc\n" {
+			t.Errorf("index after unstage = %q, want %q", got, "a\nb\nc\n")
+		}
+	})
+
+	t.Run("changed since display", func(t *testing.T) {
 		repo := newTestRepo(t)
 		repo.write("a.txt", "a\nb\nc\n")
 		repo.commit("base")
+		repo.write("a.txt", "a\nx\nb\nc\n")
 
-		// 上下文不匹配的过期补丁要失败，且不改索引。
-		stale := "--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,3 @@\n a\n+z\n+b\n"
-		if err := GitApplyPatch(context.Background(), repo.dir, stale, false); err == nil {
-			t.Fatal("stale patch should fail")
+		// 选中 x 之后文件又被改过，x 换了行号：不能按旧选区猜测，要报错且不改索引。
+		change := FileChange{Status: "M", Path: "a.txt", Scope: ScopeUnstaged}
+		lines := selectedLines(t, repo, change, "x")
+		repo.write("a.txt", "a\nb\nc\nx\n")
+		if err := GitApplyLines(context.Background(), repo.dir, change, lines); err == nil {
+			t.Fatal("GitApplyLines should fail after the diff changed")
 		}
 		if got := repo.git("show", ":a.txt"); got != "a\nb\nc\n" {
-			t.Errorf("index after failed patch = %q, want unchanged", got)
+			t.Errorf("index after failed apply = %q, want unchanged", got)
 		}
 	})
 

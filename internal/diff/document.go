@@ -51,8 +51,8 @@ type Block struct {
 }
 
 // TextForRows 把渲染行 [start,end] 整理成 "+++ 新版本 / --- 旧版本" 两段。
-// 两个端点都包含；ok 为 false 表示范围内没有 diff 内容。
-func (d Document) TextForRows(start, end int) (string, bool) {
+// 两个端点都包含；范围内没有 diff 内容时返回空串。
+func (d Document) TextForRows(start, end int) string {
 	var oldLines, newLines []string
 	for _, line := range d.logicalRows(start, end) {
 		row := d.Rows[line]
@@ -64,7 +64,7 @@ func (d Document) TextForRows(start, end int) (string, bool) {
 		}
 	}
 	if len(oldLines) == 0 && len(newLines) == 0 {
-		return "", false
+		return ""
 	}
 
 	out := make([]string, 0, len(newLines)+len(oldLines)+2)
@@ -72,20 +72,72 @@ func (d Document) TextForRows(start, end int) (string, bool) {
 	out = append(out, newLines...)
 	out = append(out, "---")
 	out = append(out, oldLines...)
-	return strings.Join(out, "\n"), true
+	return strings.Join(out, "\n")
 }
 
-// PatchForRows 把渲染行 [start,end] 中选中的改动整理成 unified patch 文本。
+// LineRef 按文件行号标识一行改动；开不开 -w，同一行的行号和文本都不变。
+type LineRef struct {
+	// Old 为 true 表示旧侧（删除行），否则是新侧（新增行）。
+	Old  bool
+	No   int
+	Text string
+}
+
+// LinesForRows 返回渲染行 [start,end] 中改动行的 LineRef；上下文行不收集。
+// 左右对照里配对显示的修改行，新旧两侧都会收集。
+func (d Document) LinesForRows(start, end int) []LineRef {
+	var lines []LineRef
+	for _, line := range d.logicalRows(start, end) {
+		row := d.Rows[line]
+		if row.HasOld && row.HasNew && row.Old == row.New {
+			continue
+		}
+		if row.HasOld {
+			lines = append(lines, LineRef{Old: true, No: row.OldNo, Text: row.Old})
+		}
+		if row.HasNew {
+			lines = append(lines, LineRef{No: row.NewNo, Text: row.New})
+		}
+	}
+	return lines
+}
+
+// PatchForLines 把 lines 对应的改动整理成 unified patch 文本。
 // reverse 为 true 时新侧是索引内容（取消暂存），否则旧侧是索引内容（暂存）。
 // 未选中的改动保持在索引侧：索引里有的行输出为上下文，没有的行直接略去。
-// ok 为 false 表示选区里没有可应用的改动。
-func (d Document) PatchForRows(start, end int, path string, reverse bool) (string, bool) {
-	if len(d.Rows) == 0 || path == "" {
+// 左右对照会把一对删除/新增放在同一行，要精确按行生成补丁时应传入单栏的 Document。
+// ok 为 false 表示 lines 里有找不到的行（diff 已经变化），或者没有可应用的改动。
+func (d Document) PatchForLines(lines []LineRef, path string, reverse bool) (string, bool) {
+	if len(d.Rows) == 0 || len(lines) == 0 || path == "" {
 		return "", false
 	}
+	type lineKey struct {
+		old bool
+		no  int
+	}
+	wanted := make(map[lineKey]string, len(lines))
+	for _, line := range lines {
+		wanted[lineKey{line.Old, line.No}] = line.Text
+	}
+
 	selected := make(map[int]struct{})
-	for _, line := range d.logicalRows(start, end) {
-		selected[line] = struct{}{}
+	found := 0
+	for _, line := range d.logicalRows(0, len(d.Rows)-1) {
+		row := d.Rows[line]
+		if row.HasOld && row.HasNew && row.Old == row.New {
+			continue
+		}
+		if text, ok := wanted[lineKey{true, row.OldNo}]; ok && row.HasOld && text == row.Old {
+			selected[line] = struct{}{}
+			found++
+		}
+		if text, ok := wanted[lineKey{false, row.NewNo}]; ok && row.HasNew && text == row.New {
+			selected[line] = struct{}{}
+			found++
+		}
+	}
+	if found < len(wanted) {
+		return "", false
 	}
 
 	var hunks []string

@@ -189,14 +189,14 @@ const (
 )
 
 // changeOpRequest 是一次本地变更操作；stage/unstage 可针对目录下的多个文件，
-// stageLines/unstageLines 只处理单个文件，patch 是选中行生成的补丁，
+// stageLines/unstageLines 只处理单个文件，lines 是选中的改动行，
 // discard 只对单个文件生效（changes 长度为 1）。
 type changeOpRequest struct {
 	state   *core.State
 	op      changeOp
 	changes []core.FileChange
-	path    string // 状态栏文案：单文件为文件路径，目录为目录路径
-	patch   string // stageLines/unstageLines 应用到暂存区的补丁
+	path    string         // 状态栏文案：单文件为文件路径，目录为目录路径
+	lines   []core.LineRef // stageLines/unstageLines 选中的改动行
 }
 
 // worktreeLockRequest 是一次锁定/解锁 worktree 操作。
