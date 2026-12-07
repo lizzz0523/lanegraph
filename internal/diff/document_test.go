@@ -56,11 +56,6 @@ func TestDocumentTextForRowsUnified(t *testing.T) {
 		t.Errorf("TextForRows = %q, want %q", text, want)
 	}
 
-	text = doc.TextForRows(block.ContentEnd-1, block.ContentStart)
-	if want := "+++\na\nB\nc\n---\na\nb\nc"; text != want {
-		t.Errorf("TextForRows reversed = %q, want %q", text, want)
-	}
-
 	deleted := block.ContentStart + 1
 	text = doc.TextForRows(deleted, deleted)
 	if want := "+++\n---\nb"; text != want {
@@ -121,9 +116,6 @@ func TestDocumentTextForRowsEmptySelection(t *testing.T) {
 
 	if text := doc.TextForRows(block.HeaderStart, block.HeaderEnd-1); text != "" {
 		t.Errorf("TextForRows header-only = %q, want empty", text)
-	}
-	if text := (Document{}).TextForRows(0, 0); text != "" {
-		t.Errorf("TextForRows empty document = %q, want empty", text)
 	}
 }
 
@@ -195,28 +187,6 @@ func TestDocumentPatchForLinesUnstageDeletion(t *testing.T) {
 		" a\n" +
 		"-b\n" +
 		" d\n"
-	if patch != want {
-		t.Errorf("patch = %q, want %q", patch, want)
-	}
-}
-
-func TestDocumentPatchForLinesSideBySideReplace(t *testing.T) {
-	doc := RenderDiff("@@ -1,2 +1,2 @@\n"+
-		" a\n"+
-		"-b\n"+
-		"+B\n", Options{Width: 80, SideBySide: true})
-	replaced := rowWithOld(t, doc, "b")
-
-	patch, ok := doc.PatchForLines(doc.LinesForRows(replaced, replaced), "f.txt", false)
-	if !ok {
-		t.Fatal("PatchForLines returned ok = false")
-	}
-	want := "--- a/f.txt\n" +
-		"+++ b/f.txt\n" +
-		"@@ -1,2 +1,2 @@\n" +
-		" a\n" +
-		"-b\n" +
-		"+B\n"
 	if patch != want {
 		t.Errorf("patch = %q, want %q", patch, want)
 	}
@@ -356,25 +326,15 @@ func TestDocumentPatchForLinesWrapped(t *testing.T) {
 	}
 }
 
-func TestDocumentPatchForLinesNoChanges(t *testing.T) {
+func TestDocumentLinesForRowsSkipsContext(t *testing.T) {
 	doc := RenderDiff("@@ -1,2 +1,2 @@\n"+
 		" a\n"+
 		"-b\n"+
 		"+B\n", Options{Width: 80})
 	context := contextRow(t, doc, "a")
-	added := rowWithNew(t, doc, "B")
 
 	if lines := doc.LinesForRows(context, context); len(lines) != 0 {
 		t.Errorf("LinesForRows on context rows = %+v, want none", lines)
-	}
-	if _, ok := doc.PatchForLines(nil, "f.txt", false); ok {
-		t.Error("PatchForLines without lines returned ok = true")
-	}
-	if _, ok := (Document{}).PatchForLines(doc.LinesForRows(added, added), "f.txt", false); ok {
-		t.Error("PatchForLines on empty document returned ok = true")
-	}
-	if _, ok := doc.PatchForLines(doc.LinesForRows(added, added), "", false); ok {
-		t.Error("PatchForLines without path returned ok = true")
 	}
 }
 

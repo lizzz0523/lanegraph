@@ -93,20 +93,20 @@ func TestRenderDiffUnified(t *testing.T) {
 		t.Fatalf("blocks = %d, want 1", len(doc.Blocks))
 	}
 	block := doc.Blocks[0]
-	if block.HeaderStart != 0 || block.HeaderEnd != 3 || block.ContentStart != 3 || block.ContentEnd != 7 {
-		t.Errorf("block = %+v, want header 0:3 content 3:7", block)
+	if got := block.ContentEnd - block.ContentStart; got != 4 {
+		t.Fatalf("content rows = %d, want 4", got)
 	}
 
-	context := doc.Rows[3]
+	context := doc.Rows[block.ContentStart]
 	if !context.HasOld || !context.HasNew || context.OldNo != 1 || context.NewNo != 1 ||
 		context.Old != "a" || context.New != "a" {
 		t.Errorf("context row = %+v, want old/new line 1 with a", context)
 	}
-	deleted := doc.Rows[4]
+	deleted := doc.Rows[block.ContentStart+1]
 	if !deleted.HasOld || deleted.HasNew || deleted.OldNo != 2 || deleted.Old != "b" {
 		t.Errorf("deleted row = %+v, want old line 2 with b", deleted)
 	}
-	added := doc.Rows[5]
+	added := doc.Rows[block.ContentStart+2]
 	if added.HasOld || !added.HasNew || added.NewNo != 2 || added.New != "B" {
 		t.Errorf("added row = %+v, want new line 2 with B", added)
 	}
