@@ -23,12 +23,9 @@ func TestParseArgs(t *testing.T) {
 		{"short head only", []string{"-e"}, Args{Path: cwd, HeadOnly: true}},
 		{"combined short", []string{"-eD"}, Args{Path: cwd, Debug: true, HeadOnly: true}},
 		{"combined short reversed", []string{"-De"}, Args{Path: cwd, Debug: true, HeadOnly: true}},
-		{"colorizer equals", []string{"--colorizer=delta"}, Args{Path: cwd, Colorizer: ColorizerDelta}},
-		{"colorizer value", []string{"--colorizer", "split-diffs"}, Args{Path: cwd, Colorizer: ColorizerSplitDiff}},
-		{"colorizer prism", []string{"--colorizer=prism"}, Args{Path: cwd, Colorizer: ColorizerPrism}},
 		{"path", []string{"/tmp/repo"}, Args{Path: "/tmp/repo"}},
-		{"flag after path", []string{"/tmp/repo", "--colorizer=delta"}, Args{Path: "/tmp/repo", Colorizer: ColorizerDelta}},
-		{"flag before path", []string{"--colorizer=delta", "/tmp/repo"}, Args{Path: "/tmp/repo", Colorizer: ColorizerDelta}},
+		{"flag after path", []string{"/tmp/repo", "--head-only"}, Args{Path: "/tmp/repo", HeadOnly: true}},
+		{"flag before path", []string{"--head-only", "/tmp/repo"}, Args{Path: "/tmp/repo", HeadOnly: true}},
 		{"debug after path", []string{"/tmp/repo", "-D"}, Args{Path: "/tmp/repo", Debug: true}},
 	}
 	for _, tt := range tests {
@@ -44,20 +41,8 @@ func TestParseArgs(t *testing.T) {
 	}
 }
 
-func TestParseArgsColorizerMissingValue(t *testing.T) {
-	if _, err := ParseArgs([]string{"--colorizer"}); err == nil {
-		t.Error("ParseArgs(--colorizer) error = nil, want error")
-	}
-}
-
 func TestParseArgsUnknownShortFlag(t *testing.T) {
 	if _, err := ParseArgs([]string{"-x"}); err == nil {
 		t.Error("ParseArgs(-x) error = nil, want error")
-	}
-}
-
-func TestParseArgsColorizerUnknown(t *testing.T) {
-	if _, err := ParseArgs([]string{"--colorizer=foo"}); err == nil {
-		t.Error("ParseArgs(--colorizer=foo) error = nil, want error")
 	}
 }

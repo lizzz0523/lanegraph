@@ -183,16 +183,20 @@ type changeOp uint8
 const (
 	opStage changeOp = iota
 	opUnstage
+	opStageLines
+	opUnstageLines
 	opDiscard
 )
 
 // changeOpRequest 是一次本地变更操作；stage/unstage 可针对目录下的多个文件，
+// stageLines/unstageLines 只处理单个文件，lines 是选中的改动行，
 // discard 只对单个文件生效（changes 长度为 1）。
 type changeOpRequest struct {
 	state   *core.State
 	op      changeOp
 	changes []core.FileChange
-	path    string // 状态栏文案：单文件为文件路径，目录为目录路径
+	path    string         // 状态栏文案：单文件为文件路径，目录为目录路径
+	lines   []core.LineRef // stageLines/unstageLines 选中的改动行
 }
 
 // worktreeLockRequest 是一次锁定/解锁 worktree 操作。
@@ -230,14 +234,14 @@ type tasks struct {
 	refs    *async.Task[core.Refs, refsRequest]
 	commits *async.Task[[]core.Commit, commitsRequest]
 
-	diff  *async.Task[string, diffRequest]
+	diff  *async.Task[core.Diff, diffRequest]
 	files *async.Task[[]core.FileChange, filesRequest]
 
-	localDiff  *async.Task[string, localDiffRequest]
+	localDiff  *async.Task[core.Diff, localDiffRequest]
 	localFiles *async.Task[[]core.FileChange, localFilesRequest]
 
 	fileHistory     *async.Task[[]core.Commit, historyRequest]
-	fileHistoryDiff *async.Task[string, historyDiffRequest]
+	fileHistoryDiff *async.Task[core.Diff, historyDiffRequest]
 
 	// 操作任务不缓存，每次 Execute 都会真正执行；它们都标记为 Exclusive，
 	// 由 busy 统一判断，避免多个 git 写命令并发。

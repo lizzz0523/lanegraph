@@ -825,6 +825,9 @@ func (t *TUI) setupUI() tview.Primitive {
 		case keymap.diffFullContext:
 			t.toggleFullContext()
 			return nil
+		case keymap.diffStage:
+			t.toggleLocalLines()
+			return nil
 		case keymap.copy:
 			t.copyDiff(changeDiff)
 			return nil
@@ -1270,11 +1273,11 @@ func (t *TUI) setupTasks() {
 		OnResult:  t.showFiles,
 	})
 
-	t.tasks.diff = async.New(async.Config[string, diffRequest]{
+	t.tasks.diff = async.New(async.Config[core.Diff, diffRequest]{
 		Key: func(req diffRequest) string {
 			return fmt.Sprintf("%s\x00%s\x00%s\x00%s", req.commit.Hash, compareKey(req.compare), req.change.Path, req.options)
 		},
-		Run: func(ctx context.Context, req diffRequest) (string, error) {
+		Run: func(ctx context.Context, req diffRequest) (core.Diff, error) {
 			return renderDiff(req.state.Diff(ctx, req.commit, req.compare, req.change, req.options))
 		},
 		Post:      post,
@@ -1293,11 +1296,11 @@ func (t *TUI) setupTasks() {
 		NoCache:   true,
 	})
 
-	t.tasks.localDiff = async.New(async.Config[string, localDiffRequest]{
+	t.tasks.localDiff = async.New(async.Config[core.Diff, localDiffRequest]{
 		Key: func(req localDiffRequest) string {
 			return fmt.Sprintf("%d\x00%s\x00%s", req.change.Scope, req.change.Path, req.options)
 		},
-		Run: func(ctx context.Context, req localDiffRequest) (string, error) {
+		Run: func(ctx context.Context, req localDiffRequest) (core.Diff, error) {
 			return renderDiff(req.state.LocalDiff(ctx, req.change, req.options))
 		},
 		Post:      post,
@@ -1315,11 +1318,11 @@ func (t *TUI) setupTasks() {
 		OnResult:  t.showHistory,
 	})
 
-	t.tasks.fileHistoryDiff = async.New(async.Config[string, historyDiffRequest]{
+	t.tasks.fileHistoryDiff = async.New(async.Config[core.Diff, historyDiffRequest]{
 		Key: func(req historyDiffRequest) string {
 			return fmt.Sprintf("%s\x00%s\x00%s", req.commit.Hash, req.change.Path, req.options)
 		},
-		Run: func(ctx context.Context, req historyDiffRequest) (string, error) {
+		Run: func(ctx context.Context, req historyDiffRequest) (core.Diff, error) {
 			return renderDiff(req.state.Diff(ctx, req.commit, nil, req.change, req.options))
 		},
 		Post:      post,
@@ -1511,6 +1514,8 @@ func (t *TUI) setupTasks() {
 				return req.path, state.Stage(ctx, req.changes)
 			case opUnstage:
 				return req.path, state.Unstage(ctx, req.changes)
+			case opStageLines, opUnstageLines:
+				return req.path, state.ApplyLines(ctx, req.changes[0], req.lines)
 			default:
 				if len(req.changes) == 0 {
 					return req.path, nil
@@ -3174,7 +3179,7 @@ func (t *TUI) toggleLocalChange() {
 		if change.Scope == core.ScopeStaged {
 			op = opUnstage
 		}
-		t.executeChangeOp(op, []core.FileChange{change}, change.Path)
+		t.executeChangeOp(op, []core.FileChange{change}, change.Path, nil)
 		return
 	}
 
@@ -3193,7 +3198,41 @@ func (t *TUI) toggleLocalChange() {
 	if changes[0].Scope == core.ScopeStaged {
 		op = opUnstage
 	}
-	t.executeChangeOp(op, changes, folderPath(t.changeList.GetPath(node)))
+	t.executeChangeOp(op, changes, folderPath(t.changeList.GetPath(node)), nil)
+}
+
+// toggleLocalLines 把本地变更 diff 中鼠标选中的连续行暂存或取消暂存。
+// 未跟踪、已删除的文件也能按行处理；rename 无法用单文件补丁表达，退回整文件操作。
+func (t *TUI) toggleLocalLines() {
+	if t.tasks.change == nil || t.tasks.localDiff.Running() ||
+		t.tasks.localFiles.Running() || t.tasks.busy() {
+		return
+	}
+	view := t.changeDiff
+	change, isChange := view.GetReference().(core.FileChange)
+	current := t.localChange()
+	switch {
+	case current.Path == "":
+		t.statusDone("change", "select a file")
+		return
+	case !isChange || change.Path != current.Path || change.Scope != current.Scope:
+		t.statusDone("change", "diff is still loading")
+		return
+	case change.OldPath != "":
+		t.statusDone("change", "renames are staged as a whole")
+		return
+	}
+
+	op := opStageLines
+	if change.Scope == core.ScopeStaged {
+		op = opUnstageLines
+	}
+	lines := view.SelectedLines()
+	if len(lines) == 0 {
+		t.statusDone("change", "no changed lines selected")
+		return
+	}
+	t.executeChangeOp(op, []core.FileChange{change}, change.Path, lines)
 }
 
 // discardLocalChange 先弹窗确认，再丢弃当前文件的改动。
@@ -3229,7 +3268,7 @@ func (t *TUI) discardLocalChange() {
 			t.promptVisible = false
 			t.closePopup(page)
 			if buttonIndex == 1 {
-				t.executeChangeOp(opDiscard, []core.FileChange{change}, change.Path)
+				t.executeChangeOp(opDiscard, []core.FileChange{change}, change.Path, nil)
 			}
 		})
 
@@ -3900,17 +3939,18 @@ func (t *TUI) showFileDiffRunning(req diffRequest) {
 	t.statusStart("diff", "loading diff "+req.change.Path)
 }
 
-func (t *TUI) showFileDiff(req diffRequest, text string, err error) {
+func (t *TUI) showFileDiff(req diffRequest, diff core.Diff, err error) {
 	message := "diff: " + req.change.Path
 	switch {
 	case err != nil:
-		text = colorDanger.markup("error") + " " + tview.Escape(err.Error())
-		message = "diff failed: " + req.change.Path
-	case text == "":
-		text = colorMuted.markup("(no diff)")
-		message = "no diff: " + req.change.Path
+		text := colorDanger.markup("error") + " " + tview.Escape(err.Error())
+		t.setDiffText(t.fileDiff, "diff", req.change, text, "diff failed: "+req.change.Path)
+	case diff.Text == "":
+		text := colorMuted.markup("(no diff)")
+		t.setDiffText(t.fileDiff, "diff", req.change, text, "no diff: "+req.change.Path)
+	default:
+		t.setDiff(t.fileDiff, "diff", req.change, diff, message)
 	}
-	t.setDiff(t.fileDiff, "diff", req.change, text, message)
 }
 
 // clearFileDiff 清空 diff 并让在途请求失效；Task 会取消对应的 git 进程。
@@ -4034,17 +4074,18 @@ func (t *TUI) showLocalDiffRunning(req localDiffRequest) {
 	t.statusStart("local-diff", "loading diff "+req.change.Path)
 }
 
-func (t *TUI) showLocalDiff(req localDiffRequest, text string, err error) {
+func (t *TUI) showLocalDiff(req localDiffRequest, diff core.Diff, err error) {
 	message := "diff: " + req.change.Path
 	switch {
 	case err != nil:
-		text = colorDanger.markup("error") + " " + tview.Escape(err.Error())
-		message = "diff failed: " + req.change.Path
-	case text == "":
-		text = colorMuted.markup("(no diff)")
-		message = "no diff: " + req.change.Path
+		text := colorDanger.markup("error") + " " + tview.Escape(err.Error())
+		t.setDiffText(t.changeDiff, "local-diff", req.change, text, "diff failed: "+req.change.Path)
+	case diff.Text == "":
+		text := colorMuted.markup("(no diff)")
+		t.setDiffText(t.changeDiff, "local-diff", req.change, text, "no diff: "+req.change.Path)
+	default:
+		t.setDiff(t.changeDiff, "local-diff", req.change, diff, message)
 	}
-	t.setDiff(t.changeDiff, "local-diff", req.change, text, message)
 }
 
 // clearLocalDiff 清空 diff 并让在途请求失效；Task 会取消对应的 git 进程。
@@ -4115,7 +4156,7 @@ func (t *TUI) showHistoryDiffRunning(req historyDiffRequest) {
 	t.statusStart("history-diff", "loading history diff "+req.change.Path)
 }
 
-func (t *TUI) showHistoryDiff(req historyDiffRequest, text string, err error) {
+func (t *TUI) showHistoryDiff(req historyDiffRequest, diff core.Diff, err error) {
 	if !t.historyVisible || t.historyView == nil {
 		t.statusCancel("history-diff")
 		return
@@ -4124,13 +4165,16 @@ func (t *TUI) showHistoryDiff(req historyDiffRequest, text string, err error) {
 	message := "history diff: " + req.change.Path
 	switch {
 	case err != nil:
-		text = colorDanger.markup("error") + " " + tview.Escape(err.Error())
+		text := colorDanger.markup("error") + " " + tview.Escape(err.Error())
+		t.historyView.SetText(req.change.Path, text)
 		message = "history diff failed: " + req.change.Path
-	case text == "":
-		text = colorMuted.markup("(no diff)")
+	case diff.Text == "":
+		text := colorMuted.markup("(no diff)")
+		t.historyView.SetText(req.change.Path, text)
 		message = "no diff: " + req.change.Path
+	default:
+		t.historyView.SetDiff(req.change.Path, diff)
 	}
-	t.historyView.SetDiff(req.change.Path, text)
 	t.statusDone("history-diff", message)
 }
 
@@ -4144,19 +4188,35 @@ func (t *TUI) syncHistoryDiffWidth() {
 
 /** DIFF */
 
-func (t *TUI) setDiff(view *diffView, slot string, change core.FileChange, text, message string) {
+// setDiff 显示结构化 diff。
+func (t *TUI) setDiff(view *diffView, slot string, change core.FileChange, diff core.Diff, message string) {
 	t.statusDone(slot, message)
+	t.setDiffTitle(view, change)
+	view.SetReference(change)
+	view.SetDiff(diff)
+}
+
+// setDiffText 显示错误、空 diff 等非结构化文本。
+func (t *TUI) setDiffText(view *diffView, slot string, change core.FileChange, text, message string) {
+	t.statusDone(slot, message)
+	t.setDiffTitle(view, change)
+	view.SetReference(change)
+	view.SetText(text)
+}
+
+// setDiffTitle 更新 diff 面板标题；文件变化时回到顶部。
+func (t *TUI) setDiffTitle(view *diffView, change core.FileChange) {
 	title := " file diff: " + tview.Escape(change.Path) + " "
 	if view.GetTitle() != title {
 		view.ScrollToBeginning()
 	}
 	view.SetTitle(title)
-	view.SetText(text)
 }
 
 func (t *TUI) clearDiff(view *diffView, slot, message string) {
 	t.statusDone(slot, message)
 	view.SetTitle(" file diff ")
+	view.SetReference(nil)
 	if message == "" {
 		view.SetText("")
 	} else {
@@ -4183,7 +4243,6 @@ func (t *TUI) diffOptions(view *diffView) core.DiffOptions {
 		IgnoreWhitespace: t.IgnoreWhitespace,
 		SideBySide:       t.SideBySide,
 		ContextSize:      t.ContextSize,
-		Colorizers:       t.Colorizers,
 	}
 	if view != nil {
 		if _, _, width, _ := view.GetInnerRect(); width > 0 {
@@ -4895,8 +4954,14 @@ func (t *TUI) commitOpLabel(req commitOpRequest, done bool) string {
 
 /** CHANGE OP */
 
-func (t *TUI) executeChangeOp(op changeOp, changes []core.FileChange, path string) {
-	t.tasks.change.Execute(changeOpRequest{state: t.State, op: op, changes: changes, path: path})
+func (t *TUI) executeChangeOp(op changeOp, changes []core.FileChange, path string, lines []core.LineRef) {
+	t.tasks.change.Execute(changeOpRequest{
+		state:   t.State,
+		op:      op,
+		changes: changes,
+		path:    path,
+		lines:   lines,
+	})
 }
 
 func (t *TUI) showChangeOpRunning(req changeOpRequest) {
@@ -4932,6 +4997,16 @@ func (t *TUI) changeOpLabel(req changeOpRequest, done bool) string {
 			return "unstaged " + path
 		}
 		return "unstaging " + path
+	case opStageLines:
+		if done {
+			return "staged selected lines of " + path
+		}
+		return "staging selected lines of " + path
+	case opUnstageLines:
+		if done {
+			return "unstaged selected lines of " + path
+		}
+		return "unstaging selected lines of " + path
 	default:
 		if done {
 			return "discarded " + path
@@ -5204,7 +5279,7 @@ func (t *TUI) copyDiff(view *diffView) {
 		t.statusDone("copy", "no lines selected")
 		return
 	}
-	if !t.clipboard.copyDiff(text) {
+	if !t.clipboard.copy(text) {
 		t.statusDone("copy", "nothing to copy")
 		return
 	}

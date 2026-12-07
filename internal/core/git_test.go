@@ -198,7 +198,7 @@ func TestDiffOptionsString(t *testing.T) {
 	}{
 		{
 			name: "zero",
-			want: "false\x00false\x000\x000\x00[]",
+			want: "false\x00false\x000\x000",
 		},
 		{
 			name: "all fields",
@@ -207,14 +207,13 @@ func TestDiffOptionsString(t *testing.T) {
 				SideBySide:       true,
 				ContextSize:      10,
 				Width:            80,
-				Colorizers:       []DiffColorizer{ColorizerSplitDiff, ColorizerDelta},
 			},
-			want: "true\x00true\x0010\x0080\x00[2 1]",
+			want: "true\x00true\x0010\x0080",
 		},
 		{
 			name:    "full context",
 			options: DiffOptions{ContextSize: FullDiffContextSize},
-			want:    "false\x00false\x001000000\x000\x00[]",
+			want:    "false\x00false\x001000000\x000",
 		},
 	}
 	for _, tt := range tests {

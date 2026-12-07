@@ -3,7 +3,6 @@ package tui
 import (
 	"fmt"
 	"math"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -453,12 +452,6 @@ func (v *textView) MouseHandler() func(action tview.MouseAction, event *tcell.Ev
 	}
 }
 
-// diffHunk 描述一个 hunk 的标题块和内容行范围，两个范围都是左闭右开。
-type diffHunk struct {
-	headerStart, headerEnd   int // 标题块：上分隔线 + 标题（含折行）+ 下分隔线
-	contentStart, contentEnd int // diff 内容行
-}
-
 // diffView 在 TextView 之上增加鼠标悬停和拖拽选择时的整行高亮。
 // hover 是逻辑行号，-1 表示当前没有高亮；anchor 为 -1 表示没有选择。
 type diffView struct {
@@ -471,8 +464,10 @@ type diffView struct {
 	cursor   int  // 选择终点
 	dragging bool // 是否正在按住左键拖拽
 
-	hunks  []diffHunk
-	hunkAt []int // 行号 -> hunks 下标，-1 表示不属于任何 hunk
+	diff   core.Diff
+	hunkAt []int // 行号 -> diff.Blocks 下标，-1 表示不属于任何 hunk
+
+	reference any // 调用方挂载的任意数据，控件本身不解释含义
 
 	cache cellCache[diffCacheKey] // 内容区缓存，SetText 时清空
 }
@@ -591,17 +586,22 @@ func (v *diffView) SetHoverEnabled(enabled bool) {
 	}
 }
 
-var (
-	// diffHunkHeaderPattern 匹配 hunk 标题：原始 @@、各着色器改写后的“-旧范围 +新范围”，
-	// 以及带行号的 box 标题。
-	diffHunkHeaderPattern = regexp.MustCompile(`^(?:@@|-\d+(?:,\d+)?\s+\+\d+(?:,\d+)?(?:\s|$)|\d+:.*│$)`)
-	// diffHunkDividerPattern 匹配 hunk 标题上下的横线分隔。
-	diffHunkDividerPattern = regexp.MustCompile(`^─+$`)
-)
-
-// SetText 更新 diff 文本，并重新计算 hunk 范围；旧的高亮和选择不能沿用到新内容。
+// SetText 更新纯文本内容；错误提示、占位文案等非 diff 文本使用它。
+// 旧的结构、高亮和选择不能沿用到新内容。
 func (v *diffView) SetText(text string) *diffView {
 	v.TextView.SetText(text)
+	v.diff = core.Diff{}
+	v.hunkAt = nil
+	v.cache.reset()
+	v.hover = -1
+	v.clearSelection()
+	return v
+}
+
+// SetDiff 更新结构化 diff；diff.Text 必须是已经转成 tview 文本的内容。
+func (v *diffView) SetDiff(diff core.Diff) *diffView {
+	v.TextView.SetText(diff.Text)
+	v.diff = diff
 	v.cache.reset()
 	v.hover = -1
 	v.clearSelection()
@@ -609,86 +609,45 @@ func (v *diffView) SetText(text string) *diffView {
 	return v
 }
 
-// SelectedText 返回选中行的纯文本；没有选择时返回空串。
+// SetReference 挂载调用方的数据；用法与 tview.TreeNode.SetReference 一致。
+func (v *diffView) SetReference(reference any) {
+	v.reference = reference
+}
+
+// GetReference 返回 SetReference 挂载的数据。
+func (v *diffView) GetReference() any {
+	return v.reference
+}
+
+// SelectedText 返回选中行整理后的新旧两段文本；没有选择或选区里没有 diff 内容时为空串。
 func (v *diffView) SelectedText() string {
 	start, end := v.selectionRange()
 	if start < 0 {
 		return ""
 	}
-	lines := strings.Split(v.TextView.GetText(true), "\n")
-	start = min(max(start, 0), len(lines)-1)
-	end = min(max(end, 0), len(lines)-1)
-	return strings.Join(lines[start:end+1], "\n")
+	return v.diff.TextForRows(start, end)
 }
 
-// buildHunks 根据逻辑行标记每个 hunk 的标题块和内容范围。
-func (v *diffView) buildHunks() {
-	lines := strings.Split(v.TextView.GetText(true), "\n")
+// SelectedLines 返回选中范围内的改动行；没有选择或只选中上下文时为空。
+func (v *diffView) SelectedLines() []core.LineRef {
+	start, end := v.selectionRange()
+	if start < 0 {
+		return nil
+	}
+	return v.diff.LinesForRows(start, end)
+}
 
-	v.hunkAt = make([]int, len(lines))
+// buildHunks 根据 diff.Blocks 标记每一行所属的 hunk。
+func (v *diffView) buildHunks() {
+	v.hunkAt = make([]int, len(v.diff.Rows))
 	for line := range v.hunkAt {
 		v.hunkAt[line] = -1
 	}
-	v.hunks = v.hunks[:0]
-
-	isDivider := func(line int) bool {
-		return line >= 0 && line < len(lines) && diffHunkDividerPattern.MatchString(strings.TrimSpace(lines[line]))
-	}
-	hasDivider := false
-	var headerLines []int
-	for line, text := range lines {
-		trimmed := strings.TrimSpace(text)
-		switch {
-		case diffHunkDividerPattern.MatchString(trimmed):
-			hasDivider = true
-		case diffHunkHeaderPattern.MatchString(trimmed):
-			headerLines = append(headerLines, line)
-		}
-	}
-
-	for headerIndex, headerLine := range headerLines {
-		headerStart, headerEnd := headerLine, headerLine+1
-		if isDivider(headerStart - 1) {
-			headerStart--
-		}
-		if hasDivider {
-			nextHeader := len(lines)
-			if headerIndex+1 < len(headerLines) {
-				nextHeader = headerLines[headerIndex+1]
-			}
-			// 标题和紧随其后的分隔线之间可能有窄面板下的折行，统一算进标题块。
-			for line := headerLine + 1; line < nextHeader; line++ {
-				if isDivider(line) {
-					headerEnd = line + 1
-					break
-				}
-			}
-		}
-		v.hunks = append(v.hunks, diffHunk{
-			headerStart:  headerStart,
-			headerEnd:    headerEnd,
-			contentStart: headerEnd,
-			contentEnd:   len(lines),
-		})
-	}
-
-	for hunkIndex := range v.hunks {
-		hunk := &v.hunks[hunkIndex]
-		if hunkIndex+1 < len(v.hunks) {
-			hunk.contentEnd = v.hunks[hunkIndex+1].headerStart
-		}
-		if hunk.contentStart > hunk.contentEnd {
-			hunk.contentStart = hunk.contentEnd
-		}
-	}
-
-	for hunkIndex := range v.hunks {
-		hunk := &v.hunks[hunkIndex]
-		for line := hunk.headerStart; line < hunk.headerEnd; line++ {
-			v.hunkAt[line] = hunkIndex
-		}
-		for line := hunk.contentStart; line < hunk.contentEnd; line++ {
-			v.hunkAt[line] = hunkIndex
+	for index, block := range v.diff.Blocks {
+		start := max(block.HeaderStart, 0)
+		end := min(block.ContentEnd, len(v.hunkAt))
+		for line := start; line < end; line++ {
+			v.hunkAt[line] = index
 		}
 	}
 }
@@ -706,10 +665,10 @@ func (v *diffView) selectAt(posX, posY int) bool {
 	case hunk == nil:
 		v.clearSelection()
 		return false
-	case line >= hunk.headerStart && line < hunk.headerEnd:
+	case line >= hunk.HeaderStart && line < hunk.HeaderEnd:
 		v.toggleHunk(hunk)
 		return false
-	case line >= hunk.contentStart && line < hunk.contentEnd:
+	case line >= hunk.ContentStart && line < hunk.ContentEnd:
 		v.anchor = line
 		v.cursor = line
 		v.dragging = true
@@ -724,7 +683,7 @@ func (v *diffView) selectAt(posX, posY int) bool {
 // hoverAt 按鼠标位置更新悬停行；hunk 标题块和分隔线不参与悬停。返回是否发生变化。
 func (v *diffView) hoverAt(posX, posY int) bool {
 	line := v.lineAt(posX, posY)
-	if hunk := v.hunkAtLine(line); hunk != nil && line >= hunk.headerStart && line < hunk.headerEnd {
+	if hunk := v.hunkAtLine(line); hunk != nil && line >= hunk.HeaderStart && line < hunk.HeaderEnd {
 		line = -1
 	}
 	if line == v.hover {
@@ -760,7 +719,7 @@ func (v *diffView) dragLineAt(posY int) int {
 }
 
 // hunkAtLine 返回行号所属的 hunk；不属于任何 hunk 时返回 nil。
-func (v *diffView) hunkAtLine(line int) *diffHunk {
+func (v *diffView) hunkAtLine(line int) *core.Block {
 	if line < 0 || line >= len(v.hunkAt) {
 		return nil
 	}
@@ -768,22 +727,22 @@ func (v *diffView) hunkAtLine(line int) *diffHunk {
 	if hunkIndex < 0 {
 		return nil
 	}
-	return &v.hunks[hunkIndex]
+	return &v.diff.Blocks[hunkIndex]
 }
 
 // toggleHunk 点击标题块时整块选中 hunk：已经正好选中该 hunk 时清除，否则改为选中全部内容行。
-func (v *diffView) toggleHunk(hunk *diffHunk) {
-	if hunk.contentStart >= hunk.contentEnd {
+func (v *diffView) toggleHunk(hunk *core.Block) {
+	if hunk.ContentStart >= hunk.ContentEnd {
 		v.clearSelection()
 		return
 	}
 	selectionStart, selectionEnd := v.selectionRange()
-	if selectionStart == hunk.contentStart && selectionEnd == hunk.contentEnd-1 {
+	if selectionStart == hunk.ContentStart && selectionEnd == hunk.ContentEnd-1 {
 		v.clearSelection()
 		return
 	}
-	v.anchor = hunk.contentStart
-	v.cursor = hunk.contentEnd - 1
+	v.anchor = hunk.ContentStart
+	v.cursor = hunk.ContentEnd - 1
 	v.dragging = false
 }
 
@@ -1686,7 +1645,14 @@ func (v *historyView) SetError(message string) {
 }
 
 // SetDiff 更新 diff 标题和正文，并回到顶部。
-func (v *historyView) SetDiff(path, text string) {
+func (v *historyView) SetDiff(path string, diff core.Diff) {
+	v.diff.SetTitle(" file diff: " + tview.Escape(path) + " ")
+	v.diff.SetDiff(diff)
+	v.diff.ScrollToBeginning()
+}
+
+// SetText 在 diff 面板显示错误或占位文本。
+func (v *historyView) SetText(path, text string) {
 	v.diff.SetTitle(" file diff: " + tview.Escape(path) + " ")
 	v.diff.SetText(text)
 	v.diff.ScrollToBeginning()

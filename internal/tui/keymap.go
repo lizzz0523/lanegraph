@@ -64,6 +64,7 @@ var keymap = struct {
 	diffContextDown rune
 	diffContextUp   rune
 	diffFullContext rune
+	diffStage       rune
 
 	listDown  rune
 	listUp    rune
@@ -127,6 +128,7 @@ var keymap = struct {
 	diffContextDown: '[',
 	diffContextUp:   ']',
 	diffFullContext: 'u',
+	diffStage:       ' ',
 
 	listDown:  'j',
 	listUp:    'k',
@@ -224,6 +226,7 @@ var keyBindings = []struct {
 		{keyLabel(keymap.diffSideBySide), "Toggle side-by-side view"},
 		{keyLabel(keymap.diffFullContext), "Toggle full file diff"},
 		{keyLabel(keymap.diffContextDown) + " / " + keyLabel(keymap.diffContextUp), "Decrease or increase diff context"},
+		{keyLabel(keymap.diffStage), "Stage or unstage selected lines"},
 		{keyLabel(keymap.copy), "Copy selected lines"},
 	}},
 	{"Navigation", []keyBinding{

@@ -125,15 +125,15 @@ func TestGitFileDiffBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertDiffContains(t, diff, "Binary file\n", "size: ", "image: PNG 8x6 → PNG 4x3")
+	assertDiffContains(t, diff.Text, "Binary file\n", "size: ", "image: PNG 8x6 → PNG 4x3")
 	for _, want := range []string{
 		ansiBold + "Binary file" + ansiNormal,
 		ansiDim + "size: " + ansiNormal,
 		fgDeleted,
 		fgInserted,
 	} {
-		if !strings.Contains(diff, want) {
-			t.Errorf("diff %q does not contain %q", diff, want)
+		if !strings.Contains(diff.Text, want) {
+			t.Errorf("diff %q does not contain %q", diff.Text, want)
 		}
 	}
 
@@ -147,9 +147,9 @@ func TestGitFileDiffBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertDiffContains(t, diff, "Binary file\n", "size: ", "image: PNG 8x6")
-	if strings.Contains(diff, "→") {
-		t.Errorf("added binary diff should not have an arrow: %q", diff)
+	assertDiffContains(t, diff.Text, "Binary file\n", "size: ", "image: PNG 8x6")
+	if strings.Contains(diff.Text, "→") {
+		t.Errorf("added binary diff should not have an arrow: %q", diff.Text)
 	}
 }
 
@@ -170,7 +170,7 @@ func TestGitLocalFileDiffBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertDiffContains(t, diff, "Binary file\n", "image: PNG 8x6 → PNG 4x3")
+	assertDiffContains(t, diff.Text, "Binary file\n", "image: PNG 8x6 → PNG 4x3")
 
 	repo.git("add", "logo.png")
 	changes, err = GitLocalChanges(ctx, repo.dir)
@@ -182,7 +182,7 @@ func TestGitLocalFileDiffBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertDiffContains(t, diff, "Binary file\n", "image: PNG 8x6 → PNG 4x3")
+	assertDiffContains(t, diff.Text, "Binary file\n", "image: PNG 8x6 → PNG 4x3")
 
 	// 未跟踪文件只有新侧信息。
 	writePNG(t, repo, "other.png", 2, 2)
@@ -195,9 +195,9 @@ func TestGitLocalFileDiffBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertDiffContains(t, diff, "Binary file\n", "image: PNG 2x2")
-	if strings.Contains(diff, "→") {
-		t.Errorf("untracked binary diff should not have an arrow: %q", diff)
+	assertDiffContains(t, diff.Text, "Binary file\n", "image: PNG 2x2")
+	if strings.Contains(diff.Text, "→") {
+		t.Errorf("untracked binary diff should not have an arrow: %q", diff.Text)
 	}
 
 	// 删除后的二进制只有旧侧信息。
@@ -213,8 +213,8 @@ func TestGitLocalFileDiffBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertDiffContains(t, diff, "Binary file\n", "image: PNG 4x3")
-	if strings.Contains(diff, "→") {
-		t.Errorf("deleted binary diff should not have an arrow: %q", diff)
+	assertDiffContains(t, diff.Text, "Binary file\n", "image: PNG 4x3")
+	if strings.Contains(diff.Text, "→") {
+		t.Errorf("deleted binary diff should not have an arrow: %q", diff.Text)
 	}
 }

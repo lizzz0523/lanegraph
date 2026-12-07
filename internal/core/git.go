@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/lizzz0523/lanegraph/internal/diff"
 )
 
 // GitRoot 返回仓库根目录；repo 不在 git 仓库内时返回原路径。
@@ -1558,6 +1560,15 @@ func parseNameStatus(output string, scope ChangeScope) []FileChange {
 	return changes
 }
 
+// Diff 是渲染后的 diff：Text 用于展示，Rows 和 Blocks 保存行级结构。
+type Diff = diff.Document
+
+// Block 是一个 hunk 在渲染文本中的行范围。
+type Block = diff.Block
+
+// LineRef 按文件行号标识 diff 中的一行改动。
+type LineRef = diff.LineRef
+
 // DiffOptions 是渲染单个文件 diff 时的展示选项。
 // 它只作为方法参数使用，由调用方按当前状态动态组装，不保存在 State 中。
 type DiffOptions struct {
@@ -1565,8 +1576,6 @@ type DiffOptions struct {
 	SideBySide       bool
 	// ContextSize 是 hunk 上下文的行数；<=0 时不传 --unified，沿用 git 的默认行为。
 	ContextSize int
-	// Colorizers 是当前环境可用的 diff 着色器，按优先顺序尝试。
-	Colorizers []DiffColorizer
 	// Width 是 diff 渲染的目标宽度（面板内宽）；<=0 时使用默认宽度。
 	Width int
 }
@@ -1579,14 +1588,13 @@ const FullDiffContextSize = 1000000
 
 // String 把影响 diff 渲染结果的选项编码成稳定的缓存 key。
 func (o DiffOptions) String() string {
-	return fmt.Sprintf("%t\x00%t\x00%d\x00%d\x00%v", o.IgnoreWhitespace, o.SideBySide, o.ContextSize, o.Width, o.Colorizers)
+	return fmt.Sprintf("%t\x00%t\x00%d\x00%d", o.IgnoreWhitespace, o.SideBySide, o.ContextSize, o.Width)
 }
 
-// GitFileDiff 相对 compare 计算单个文件的 diff，并交给 diff 着色器处理。
+// GitFileDiff 相对 compare 计算单个文件的 diff，并交给内置渲染器处理。
 // compare 为 nil 时相对第一个 parent；options.IgnoreWhitespace 为 true 时用 -w 忽略纯空白改动；
 // options.ContextSize 控制 hunk 上下文行数，设成 FullDiffContextSize 可显示完整文件。
-// 着色器都不可用时返回原始 diff，由调用方决定如何展示。
-func GitFileDiff(ctx context.Context, repo string, commit Commit, compare *Commit, change FileChange, options DiffOptions) (string, error) {
+func GitFileDiff(ctx context.Context, repo string, commit Commit, compare *Commit, change FileChange, options DiffOptions) (Diff, error) {
 	var args []string
 	if base := commit.diffBase(compare); base != "" {
 		args = diffArgs([]string{"diff", "-M", "--no-color", "--no-ext-diff"}, options, base, commit.Hash, "--")
@@ -1601,23 +1609,23 @@ func GitFileDiff(ctx context.Context, repo string, commit Commit, compare *Commi
 
 	diff, err := gitOutput(ctx, repo, gitDiffEnv(), args...)
 	if err != nil {
-		return "", fmt.Errorf("git file diff error: %w", err)
+		return Diff{}, fmt.Errorf("git file diff error: %w", err)
 	}
 	if ctx.Err() != nil {
-		return "", ctx.Err()
+		return Diff{}, ctx.Err()
 	}
 	if isBinaryDiff(diff) {
 		oldSide, newSide := commitBinarySides(commit, compare, change)
-		return binaryDiffSummary(ctx, repo, change, oldSide, newSide), nil
+		return Diff{Text: binaryDiffSummary(ctx, repo, change, oldSide, newSide)}, nil
 	}
-	return colorizeDiff(ctx, diff, options)
+	return colorizeDiff(diff, options)
 }
 
 // GitLocalFileDiff 计算本地单个文件的 diff：暂存区相对 HEAD、工作区相对暂存区，
 // 未跟踪文件则与 /dev/null 对比，生成可直接展示的新增 diff。
 // 已跟踪文件按 options.IgnoreWhitespace 决定是否用 -w 忽略纯空白改动；
 // 未跟踪文件与 /dev/null 对比，无需该参数。
-func GitLocalFileDiff(ctx context.Context, repo string, change FileChange, options DiffOptions) (string, error) {
+func GitLocalFileDiff(ctx context.Context, repo string, change FileChange, options DiffOptions) (Diff, error) {
 	var diff string
 	var err error
 
@@ -1629,19 +1637,19 @@ func GitLocalFileDiff(ctx context.Context, repo string, change FileChange, optio
 	case ScopeUntracked:
 		diff, err = gitDiffNoIndex(ctx, repo, change.Path)
 	default:
-		return "", fmt.Errorf("unknown change scope: %d", change.Scope)
+		return Diff{}, fmt.Errorf("unknown change scope: %d", change.Scope)
 	}
 	if err != nil {
-		return "", fmt.Errorf("git local diff error: %w", err)
+		return Diff{}, fmt.Errorf("git local diff error: %w", err)
 	}
 	if ctx.Err() != nil {
-		return "", ctx.Err()
+		return Diff{}, ctx.Err()
 	}
 	if isBinaryDiff(diff) {
 		oldSide, newSide := localBinarySides(change)
-		return binaryDiffSummary(ctx, repo, change, oldSide, newSide), nil
+		return Diff{Text: binaryDiffSummary(ctx, repo, change, oldSide, newSide)}, nil
 	}
-	return colorizeDiff(ctx, diff, options)
+	return colorizeDiff(diff, options)
 }
 
 // diffArgs 生成 git diff 参数：按 options 插入 -w 和 --unified=<n>，其余参数保持调用方顺序。
@@ -1690,6 +1698,38 @@ func gitDiffNoIndex(ctx context.Context, repo, path string) (string, error) {
 // 只用于 diff 命令，不影响其它 git 操作的本地化输出。
 func gitDiffEnv() []string {
 	return append(os.Environ(), "LC_ALL=C")
+}
+
+// GitApplyLines 把 lines 对应的改动暂存；change 已暂存时反向应用，把这些行移回工作区。
+// lines 可以来自 -w 的 diff：这里会重新取一份不忽略空白的单栏 diff 生成补丁，
+// 否则只改了空白的行在补丁里是工作区文本，和索引对不上。
+// 选中的行在新 diff 里找不到时说明文件已经变化，直接报错，不改索引。
+// 补丁通过 stdin 交给 git apply，失败时索引保持不变。
+func GitApplyLines(ctx context.Context, repo string, change FileChange, lines []LineRef) error {
+	diff, err := GitLocalFileDiff(ctx, repo, change, DiffOptions{})
+	if err != nil {
+		return err
+	}
+	reverse := change.Scope == ScopeStaged
+	patch, ok := diff.PatchForLines(lines, change.Path, reverse)
+	if !ok {
+		return errors.New("diff changed, reload and retry")
+	}
+
+	args := []string{"apply", "--cached", "--recount", "--whitespace=nowarn"}
+	if reverse {
+		args = append(args, "--reverse")
+	}
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = repo
+	cmd.Stdin = strings.NewReader(patch)
+	if _, err := cmd.Output(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("git apply patch error: %w", gitStderr(err))
+	}
+	return nil
 }
 
 // GitStage 把 changes 对应的改动加入暂存区；删除和重命名也会一并在索引中更新。

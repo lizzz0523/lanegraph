@@ -35,7 +35,7 @@ test-short:
 	$(GO) test -short ./...
 
 bench:
-	$(GO) test ./internal/core -run '^$$' -bench 'BenchmarkColorizer' -benchmem
+	$(GO) test ./internal/diff -run '^$$' -bench 'BenchmarkRenderDiff' -benchmem
 
 cover:
 	$(GO) test ./... -coverprofile=coverage.out

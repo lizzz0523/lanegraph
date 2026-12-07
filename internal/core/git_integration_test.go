@@ -123,6 +123,41 @@ func changeFor(t *testing.T, changes []FileChange, scope ChangeScope, path strin
 	return FileChange{}
 }
 
+// diffRowWithNew 返回新侧内容为 text 的渲染行号。
+func diffRowWithNew(t *testing.T, doc Diff, text string) int {
+	t.Helper()
+	for i, row := range doc.Rows {
+		if row.HasNew && row.New == text {
+			return i
+		}
+	}
+	t.Fatalf("no row with new content %q", text)
+	return -1
+}
+
+// selectedLines 在 change 的本地 diff 里选中新侧内容从 lines 首项到末项的连续行；
+// lines 为空时选中整份 diff。diff 和界面默认一样忽略空白。
+func selectedLines(t *testing.T, repo *testRepo, change FileChange, lines ...string) []LineRef {
+	t.Helper()
+	options := DiffOptions{IgnoreWhitespace: true, Width: 80}
+	diff, err := GitLocalFileDiff(context.Background(), repo.dir, change, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, end := 0, len(diff.Rows)-1
+	if len(lines) > 0 {
+		start = diffRowWithNew(t, diff, lines[0])
+		end = diffRowWithNew(t, diff, lines[len(lines)-1])
+	}
+	return diff.LinesForRows(start, end)
+}
+
+// applyLocalLines 选中 lines 对应的行并暂存；change 已暂存时取消暂存，与 diff 面板按空格一致。
+func applyLocalLines(t *testing.T, repo *testRepo, change FileChange, lines ...string) error {
+	t.Helper()
+	return GitApplyLines(context.Background(), repo.dir, change, selectedLines(t, repo, change, lines...))
+}
+
 // conflictingRepo 构造两个分支修改同一文件的仓库，返回 main 和 feature 的最新提交。
 func conflictingRepo(t *testing.T) (*testRepo, string, string) {
 	t.Helper()
@@ -1578,13 +1613,16 @@ func TestGitFileDiff(t *testing.T) {
 	}
 	change := FileChange{Path: "a.txt"}
 
-	// 没有可用着色器时返回原始 diff 和错误，方便断言 diff 内容。
 	diff, err := GitFileDiff(ctx, repo.dir, commits[0], nil, change, DiffOptions{})
-	if err == nil || !strings.Contains(err.Error(), "no diff colorizer available") {
-		t.Fatalf("err = %v, want no colorizer error", err)
+	if err != nil {
+		t.Fatalf("diff error = %v, want nil", err)
 	}
-	if !strings.Contains(diff, "-two") || !strings.Contains(diff, "+two changed") {
-		t.Errorf("diff = %q, want removed and added lines", diff)
+	plain := stripANSI(diff.Text)
+	if !strings.Contains(plain, "- two") || !strings.Contains(plain, "+ two changed") {
+		t.Errorf("diff = %q, want removed and added lines", plain)
+	}
+	if len(diff.Rows) == 0 || len(diff.Blocks) == 0 {
+		t.Errorf("diff rows = %d, blocks = %d, want non-empty structure", len(diff.Rows), len(diff.Blocks))
 	}
 
 	// 纯空白改动：忽略空白时 diff 为空。
@@ -1596,17 +1634,19 @@ func TestGitFileDiff(t *testing.T) {
 	}
 	ws := commits[0]
 
-	// 空 diff 不需要着色器，也不应该返回错误。
 	diff, err = GitFileDiff(ctx, repo.dir, ws, nil, change, DiffOptions{IgnoreWhitespace: true})
 	if err != nil {
 		t.Fatalf("ignored whitespace diff error = %v, want nil", err)
 	}
-	if strings.TrimSpace(diff) != "" {
-		t.Errorf("ignored whitespace diff = %q, want empty", diff)
+	if strings.TrimSpace(diff.Text) != "" {
+		t.Errorf("ignored whitespace diff = %q, want empty", diff.Text)
 	}
-	diff, _ = GitFileDiff(ctx, repo.dir, ws, nil, change, DiffOptions{})
-	if !strings.Contains(diff, "+one ") {
-		t.Errorf("diff = %q, want whitespace change", diff)
+	diff, err = GitFileDiff(ctx, repo.dir, ws, nil, change, DiffOptions{})
+	if err != nil {
+		t.Fatalf("whitespace diff error = %v, want nil", err)
+	}
+	if !strings.Contains(stripANSI(diff.Text), "+ one ") {
+		t.Errorf("diff = %q, want whitespace change", stripANSI(diff.Text))
 	}
 }
 
@@ -1633,18 +1673,20 @@ func TestGitFileDiffContextSize(t *testing.T) {
 
 	// 默认上下文只保留改动附近的几行。
 	diff, _ := GitFileDiff(ctx, repo.dir, commits[0], nil, change, DiffOptions{})
-	if !strings.Contains(diff, "line-11 changed") {
-		t.Fatalf("default diff = %q, want changed line", diff)
+	plain := stripANSI(diff.Text)
+	if !strings.Contains(plain, "line-11 changed") {
+		t.Fatalf("default diff = %q, want changed line", plain)
 	}
-	if strings.Contains(diff, "line-01") || strings.Contains(diff, "line-20") {
-		t.Errorf("default diff = %q, want distant lines omitted", diff)
+	if strings.Contains(plain, "line-01") || strings.Contains(plain, "line-20") {
+		t.Errorf("default diff = %q, want distant lines omitted", plain)
 	}
 
 	// 完整上下文把整个文件都带出来。
 	diff, _ = GitFileDiff(ctx, repo.dir, commits[0], nil, change, DiffOptions{ContextSize: FullDiffContextSize})
+	plain = stripANSI(diff.Text)
 	for _, want := range []string{"line-01", "line-11 changed", "line-20"} {
-		if !strings.Contains(diff, want) {
-			t.Errorf("full diff = %q, want %q", diff, want)
+		if !strings.Contains(plain, want) {
+			t.Errorf("full diff = %q, want %q", plain, want)
 		}
 	}
 }
@@ -1663,11 +1705,11 @@ func TestGitLocalFileDiff(t *testing.T) {
 	}
 	unstaged := changeFor(t, changes, ScopeUnstaged, "a.txt")
 	diff, err := GitLocalFileDiff(ctx, repo.dir, unstaged, DiffOptions{})
-	if err == nil || !strings.Contains(err.Error(), "no diff colorizer available") {
-		t.Fatalf("err = %v, want no colorizer error", err)
+	if err != nil {
+		t.Fatalf("unstaged diff error = %v, want nil", err)
 	}
-	if !strings.Contains(diff, "+2") {
-		t.Errorf("unstaged diff = %q, want added line", diff)
+	if !strings.Contains(stripANSI(diff.Text), "+ 2") {
+		t.Errorf("unstaged diff = %q, want added line", stripANSI(diff.Text))
 	}
 
 	repo.write("new.txt", "hello\n")
@@ -1676,9 +1718,12 @@ func TestGitLocalFileDiff(t *testing.T) {
 		t.Fatal(err)
 	}
 	untracked := changeFor(t, changes, ScopeUntracked, "new.txt")
-	diff, _ = GitLocalFileDiff(ctx, repo.dir, untracked, DiffOptions{})
-	if !strings.Contains(diff, "+hello") {
-		t.Errorf("untracked diff = %q, want added line", diff)
+	diff, err = GitLocalFileDiff(ctx, repo.dir, untracked, DiffOptions{})
+	if err != nil {
+		t.Fatalf("untracked diff error = %v, want nil", err)
+	}
+	if !strings.Contains(stripANSI(diff.Text), "+ hello") {
+		t.Errorf("untracked diff = %q, want added line", stripANSI(diff.Text))
 	}
 
 	repo.git("add", "a.txt")
@@ -1687,14 +1732,196 @@ func TestGitLocalFileDiff(t *testing.T) {
 		t.Fatal(err)
 	}
 	staged := changeFor(t, changes, ScopeStaged, "a.txt")
-	diff, _ = GitLocalFileDiff(ctx, repo.dir, staged, DiffOptions{})
-	if !strings.Contains(diff, "+2") {
-		t.Errorf("staged diff = %q, want added line", diff)
+	diff, err = GitLocalFileDiff(ctx, repo.dir, staged, DiffOptions{})
+	if err != nil {
+		t.Fatalf("staged diff error = %v, want nil", err)
+	}
+	if !strings.Contains(stripANSI(diff.Text), "+ 2") {
+		t.Errorf("staged diff = %q, want added line", stripANSI(diff.Text))
 	}
 
 	if _, err := GitLocalFileDiff(ctx, repo.dir, FileChange{Path: "a.txt"}, DiffOptions{}); err == nil {
 		t.Error("want error for unknown change scope")
 	}
+}
+
+func TestGitApplyLines(t *testing.T) {
+	t.Run("stage and unstage selected lines", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.txt", "a\nb\nc\n")
+		repo.commit("base")
+		repo.write("a.txt", "a\nx\nb\ny\nc\n")
+
+		// 只暂存 x：未选中的 y 不进入索引，工作区保持不变。
+		change := FileChange{Status: "M", Path: "a.txt", Scope: ScopeUnstaged}
+		if err := applyLocalLines(t, repo, change, "x"); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("show", ":a.txt"); got != "a\nx\nb\nc\n" {
+			t.Errorf("index after stage = %q, want %q", got, "a\nx\nb\nc\n")
+		}
+		if got := repo.read("a.txt"); got != "a\nx\nb\ny\nc\n" {
+			t.Errorf("worktree after stage = %q, want untouched", got)
+		}
+
+		// 整个文件暂存后，再从已暂存 diff 里只取消 x；未选中的 y 留在索引里。
+		repo.git("add", "a.txt")
+		change.Scope = ScopeStaged
+		if err := applyLocalLines(t, repo, change, "x"); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("show", ":a.txt"); got != "a\nb\ny\nc\n" {
+			t.Errorf("index after unstage = %q, want %q", got, "a\nb\ny\nc\n")
+		}
+	})
+
+	t.Run("ignore whitespace", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.txt", "a\n  b\nc\n")
+		repo.commit("base")
+		repo.write("a.txt", "a\nb\nc\nd\n")
+
+		// -w 的 diff 里 b 只是上下文；暂存 d 时补丁要用索引里的 "  b"，空白改动不跟着暂存。
+		change := FileChange{Status: "M", Path: "a.txt", Scope: ScopeUnstaged}
+		if err := applyLocalLines(t, repo, change, "d"); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("show", ":a.txt"); got != "a\n  b\nc\nd\n" {
+			t.Errorf("index after stage = %q, want %q", got, "a\n  b\nc\nd\n")
+		}
+
+		// 整个文件暂存后只取消 d，空白改动留在索引里。
+		repo.git("add", "a.txt")
+		change.Scope = ScopeStaged
+		if err := applyLocalLines(t, repo, change, "d"); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("show", ":a.txt"); got != "a\nb\nc\n" {
+			t.Errorf("index after unstage = %q, want %q", got, "a\nb\nc\n")
+		}
+	})
+
+	t.Run("changed since display", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.txt", "a\nb\nc\n")
+		repo.commit("base")
+		repo.write("a.txt", "a\nx\nb\nc\n")
+
+		// 选中 x 之后文件又被改过，x 换了行号：不能按旧选区猜测，要报错且不改索引。
+		change := FileChange{Status: "M", Path: "a.txt", Scope: ScopeUnstaged}
+		lines := selectedLines(t, repo, change, "x")
+		repo.write("a.txt", "a\nb\nc\nx\n")
+		if err := GitApplyLines(context.Background(), repo.dir, change, lines); err == nil {
+			t.Fatal("GitApplyLines should fail after the diff changed")
+		}
+		if got := repo.git("show", ":a.txt"); got != "a\nb\nc\n" {
+			t.Errorf("index after failed apply = %q, want unchanged", got)
+		}
+	})
+
+	t.Run("no newline at end of file", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("n.txt", "a\nb")
+		repo.commit("base")
+		repo.write("n.txt", "a\nB")
+
+		// 补丁要带上 "No newline" 标记才能应用。
+		if err := applyLocalLines(t, repo, FileChange{Status: "M", Path: "n.txt", Scope: ScopeUnstaged}); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("show", ":n.txt"); got != "a\nB" {
+			t.Errorf("index = %q, want %q", got, "a\nB")
+		}
+	})
+
+	t.Run("tabs", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.go", "package a\n\nfunc f() {\n\tprintln(\"a\")\n}\n")
+		repo.commit("base")
+		want := "package a\n\nfunc f() {\n\tprintln(\"a\")\n\tprintln(\"b\")\n}\n"
+		repo.write("a.go", want)
+
+		// Go 源码用 tab 缩进，补丁里的上下文必须保留原始 tab。
+		if err := applyLocalLines(t, repo, FileChange{Status: "M", Path: "a.go", Scope: ScopeUnstaged}, "\tprintln(\"b\")"); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("show", ":a.go"); got != want {
+			t.Errorf("index = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("new file", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("keep.txt", "k\n")
+		repo.commit("base")
+		repo.write("u.sh", "L1\nL2\nL3\n")
+		if err := os.Chmod(filepath.Join(repo.dir, "u.sh"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		// 未跟踪文件只暂存前两行，索引里的权限要和工作区一致。
+		if err := applyLocalLines(t, repo, FileChange{Status: "?", Path: "u.sh", Scope: ScopeUntracked}, "L1", "L2"); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("show", ":u.sh"); got != "L1\nL2\n" {
+			t.Errorf("index after stage = %q, want %q", got, "L1\nL2\n")
+		}
+		if got := repo.git("ls-files", "--stage", "u.sh"); !strings.HasPrefix(got, "100755 ") {
+			t.Errorf("index mode = %q, want 100755", got)
+		}
+
+		// 已暂存的新文件取消一行后，其余内容留在索引里。
+		staged := FileChange{Status: "A", Path: "u.sh", Scope: ScopeStaged}
+		if err := applyLocalLines(t, repo, staged, "L2"); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("show", ":u.sh"); got != "L1\n" {
+			t.Errorf("index after unstage = %q, want %q", got, "L1\n")
+		}
+
+		// 取消剩余全部行后，文件回到未跟踪状态。
+		if err := applyLocalLines(t, repo, staged); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("status", "--short", "u.sh"); got != "?? u.sh\n" {
+			t.Errorf("status after unstaging all = %q, want %q", got, "?? u.sh\n")
+		}
+	})
+
+	t.Run("empty file", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("emptied.txt", "a\nb\n")
+		repo.write("filled.txt", "")
+		repo.commit("base")
+
+		// 清空已跟踪文件后暂存全部行：索引里应是空文件，而不是删除文件。
+		repo.write("emptied.txt", "")
+		emptied := FileChange{Status: "M", Path: "emptied.txt", Scope: ScopeUnstaged}
+		if err := applyLocalLines(t, repo, emptied); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("status", "--short", "emptied.txt"); got != "M  emptied.txt\n" {
+			t.Errorf("status after staging emptied file = %q, want %q", got, "M  emptied.txt\n")
+		}
+
+		// 再从已暂存 diff 取消全部行：索引恢复原内容，文件仍被跟踪。
+		emptied.Scope = ScopeStaged
+		if err := applyLocalLines(t, repo, emptied); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("show", ":emptied.txt"); got != "a\nb\n" {
+			t.Errorf("index after unstaging emptied file = %q, want %q", got, "a\nb\n")
+		}
+
+		// 原本为空的已跟踪文件加内容后暂存全部行：不能当成新建文件。
+		repo.write("filled.txt", "x\ny\n")
+		if err := applyLocalLines(t, repo, FileChange{Status: "M", Path: "filled.txt", Scope: ScopeUnstaged}); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("show", ":filled.txt"); got != "x\ny\n" {
+			t.Errorf("index after staging filled file = %q, want %q", got, "x\ny\n")
+		}
+	})
 }
 
 func TestGitStageUnstageDiscard(t *testing.T) {

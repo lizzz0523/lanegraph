@@ -51,8 +51,6 @@ type State struct {
 	SideBySide bool
 	// ContextSize 是 diff 的 hunk 上下文行数。
 	ContextSize int
-	// Colorizers 是启动时解析出的 diff 着色器，按优先顺序排列。
-	Colorizers []DiffColorizer
 
 	// Debug 表示启动时是否通过 --debug / -D 开启了调试模式。
 	Debug bool
@@ -66,7 +64,6 @@ func NewState(ctx context.Context, args Args) (State, error) {
 	s := State{
 		IgnoreWhitespace: true,
 		ContextSize:      DefaultDiffContextSize,
-		Colorizers:       detectDiffColorizers(args.Colorizer),
 		Debug:            args.Debug,
 	}
 	if args.Debug {
@@ -131,7 +128,6 @@ func (s *State) WithRepo(repo string) *State {
 		IgnoreWhitespace: s.IgnoreWhitespace,
 		SideBySide:       s.SideBySide,
 		ContextSize:      s.ContextSize,
-		Colorizers:       s.Colorizers,
 		Debug:            s.Debug,
 		DebugLog:         s.DebugLog,
 		Repaint:          s.Repaint,
@@ -421,10 +417,9 @@ func (s *State) Files(ctx context.Context, commit Commit, compare *Commit) ([]Fi
 	return GitCommitFiles(ctx, s.Repo, commit, compare)
 }
 
-// Diff 返回单个文件的 diff，通常是着色后的 ANSI 输出。
+// Diff 返回单个文件的 diff。
 // compare 为 nil 时相对第一个 parent；options 控制空白忽略、布局和宽度。
-// 着色器都不可用时返回原始 diff 和错误，由调用方决定如何展示。
-func (s *State) Diff(ctx context.Context, commit Commit, compare *Commit, change FileChange, options DiffOptions) (string, error) {
+func (s *State) Diff(ctx context.Context, commit Commit, compare *Commit, change FileChange, options DiffOptions) (Diff, error) {
 	return GitFileDiff(ctx, s.Repo, commit, compare, change, options)
 }
 
@@ -433,10 +428,15 @@ func (s *State) LocalFiles(ctx context.Context) ([]FileChange, error) {
 	return GitLocalChanges(ctx, s.Repo)
 }
 
-// LocalDiff 返回本地单个文件的 diff，通常是着色后的 ANSI 输出。
+// LocalDiff 返回本地单个文件的 diff。
 // options 控制空白忽略、布局和宽度。
-func (s *State) LocalDiff(ctx context.Context, change FileChange, options DiffOptions) (string, error) {
+func (s *State) LocalDiff(ctx context.Context, change FileChange, options DiffOptions) (Diff, error) {
 	return GitLocalFileDiff(ctx, s.Repo, change, options)
+}
+
+// ApplyLines 暂存 change 中选中的行；change 已暂存时把这些行移回工作区。
+func (s *State) ApplyLines(ctx context.Context, change FileChange, lines []LineRef) error {
+	return GitApplyLines(ctx, s.Repo, change, lines)
 }
 
 // Stage 把变更加入暂存区。

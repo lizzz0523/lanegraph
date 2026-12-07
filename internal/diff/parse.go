@@ -21,6 +21,10 @@ type diffLine struct {
 	oldNo int
 	newNo int
 	emph  []runeRange
+
+	// oldNoEOL、newNoEOL 记录 "\ No newline at end of file"：该侧末尾没有换行符。
+	oldNoEOL bool
+	newNoEOL bool
 }
 
 type diffHunk struct {
@@ -37,6 +41,12 @@ type fileDiff struct {
 	oldPath string
 	newPath string
 	hunks   []diffHunk
+
+	// newFile、deletedFile 表示文件头的旧/新侧是 /dev/null。
+	newFile     bool
+	deletedFile bool
+	// newFileMode 是 "new file mode" 记录的新文件权限，如 100755。
+	newFileMode string
 }
 
 var hunkPattern = regexp.MustCompile(`^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@(.*)$`)
@@ -58,18 +68,29 @@ func parseDiff(input string) []fileDiff {
 	for _, raw := range strings.Split(input, "\n") {
 		line := strings.TrimSuffix(raw, "\r")
 
-		if current != nil && (current.oldLeft > 0 || current.newLeft > 0) {
-			parseHunkLine(current, line, &oldNo, &newNo)
-			continue
+		if current != nil {
+			// hunk 行数已经读完时，"No newline" 标记仍属于当前 hunk 的最后一行。
+			if strings.HasPrefix(line, `\`) {
+				parseHunkLine(current, line, &oldNo, &newNo)
+				continue
+			}
+			if current.oldLeft > 0 || current.newLeft > 0 {
+				parseHunkLine(current, line, &oldNo, &newNo)
+				continue
+			}
 		}
 
 		switch {
 		case strings.HasPrefix(line, "diff --git "):
 			flushFile()
+		case strings.HasPrefix(line, "new file mode "):
+			file.newFileMode = strings.TrimPrefix(line, "new file mode ")
 		case strings.HasPrefix(line, "--- "):
 			file.oldPath = cleanPath(strings.TrimPrefix(line, "--- "))
+			file.newFile = file.oldPath == ""
 		case strings.HasPrefix(line, "+++ "):
 			file.newPath = cleanPath(strings.TrimPrefix(line, "+++ "))
+			file.deletedFile = file.newPath == ""
 		case strings.HasPrefix(line, "@@ "):
 			match := hunkPattern.FindStringSubmatch(line)
 			if match == nil {
@@ -98,6 +119,18 @@ func parseDiff(input string) []fileDiff {
 
 func parseHunkLine(hunk *diffHunk, line string, oldNo, newNo *int) {
 	if strings.HasPrefix(line, `\`) {
+		if len(hunk.lines) == 0 {
+			return
+		}
+		last := &hunk.lines[len(hunk.lines)-1]
+		switch last.kind {
+		case contextLine:
+			last.oldNoEOL, last.newNoEOL = true, true
+		case deletedLine:
+			last.oldNoEOL = true
+		case addedLine:
+			last.newNoEOL = true
+		}
 		return
 	}
 
@@ -129,7 +162,7 @@ func parseHunkLine(hunk *diffHunk, line string, oldNo, newNo *int) {
 		return
 	}
 
-	item := diffLine{kind: kind, text: strings.ReplaceAll(text, "\t", "    ")}
+	item := diffLine{kind: kind, text: text}
 	switch kind {
 	case contextLine:
 		item.oldNo, item.newNo = *oldNo, *newNo
