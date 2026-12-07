@@ -11,6 +11,7 @@ import (
 var keymap = struct {
 	quit rune
 	help rune
+	copy rune
 
 	globalPull           rune
 	globalPush           rune
@@ -73,6 +74,7 @@ var keymap = struct {
 }{
 	quit: 'q',
 	help: '?',
+	copy: 'y',
 
 	globalPull:           'p',
 	globalPush:           'P',
@@ -175,11 +177,13 @@ var keyBindings = []struct {
 		{keyLabel(keymap.refInclude), "Show only commits of branch"},
 		{keyLabel(keymap.refExclude), "Hide commits of branch"},
 		{keyLabel(keymap.refWorktree), "Create worktree from branch"},
+		{keyLabel(keymap.copy), "Copy ref name"},
 	}},
 	{"Worktrees", []keyBinding{
 		{keyLabel(keymap.worktreeSwitch), "Switch to worktree"},
 		{keyLabel(keymap.worktreeDelete), "Delete worktree"},
 		{keyLabel(keymap.worktreeLock), "Lock or unlock worktree"},
+		{keyLabel(keymap.copy), "Copy worktree path"},
 	}},
 	{"All Commits", []keyBinding{
 		{keyLabel(keymap.commitReset), "Reset current branch to selected commit"},
@@ -193,6 +197,7 @@ var keyBindings = []struct {
 		{keyLabel(keymap.commitTag), "Create tag from selected commit"},
 		{keyLabel(keymap.commitParent), "Jump to first parent of selected commit"},
 		{keyLabel(keymap.commitChild), "Jump to first child of selected commit"},
+		{keyLabel(keymap.copy), "Copy short hash and subject"},
 	}},
 	{"Interative Rebase", []keyBinding{
 		{"← / " + keyLabel(keymap.rebasePrev), "Previous rebase action"},
@@ -205,18 +210,21 @@ var keyBindings = []struct {
 	{"Commit Files", []keyBinding{
 		{keyLabel(keymap.fileOpen), "Open file in default app"},
 		{keyLabel(keymap.fileHistory), "Show file history"},
+		{keyLabel(keymap.copy), "Copy file or folder path"},
 	}},
 	{"Local Changes", []keyBinding{
 		{keyLabel(keymap.changeStage), "Stage or unstage file or folder"},
 		{keyLabel(keymap.changeDiscard), "Discard changes"},
 		{keyLabel(keymap.fileOpen), "Open file in default app"},
 		{keyLabel(keymap.fileHistory), "Show file history"},
+		{keyLabel(keymap.copy), "Copy file or folder path"},
 	}},
 	{"File Diff", []keyBinding{
 		{keyLabel(keymap.diffWhitespace), "Toggle whitespace"},
 		{keyLabel(keymap.diffSideBySide), "Toggle side-by-side view"},
 		{keyLabel(keymap.diffFullContext), "Toggle full file diff"},
 		{keyLabel(keymap.diffContextDown) + " / " + keyLabel(keymap.diffContextUp), "Decrease or increase diff context"},
+		{keyLabel(keymap.copy), "Copy selected lines"},
 	}},
 	{"Navigation", []keyBinding{
 		{"↑ / ↓ or " + keyLabel(keymap.listDown) + " / " + keyLabel(keymap.listUp), "Move cursor"},

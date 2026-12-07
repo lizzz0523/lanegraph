@@ -139,8 +139,9 @@ type TUI struct {
 	quitting   bool   // 退出流程已启动，忽略重复退出
 	quitReason string // quitReason 是自动退出的原因；非空时在终端恢复后输出。
 
-	tasks  tasks
-	notify *notify
+	tasks     tasks
+	notify    *notify
+	clipboard *clipboard
 }
 
 func New(st *core.State) *TUI {
@@ -396,6 +397,7 @@ func (t *TUI) Run() error {
 	defer t.tasks.close()
 	t.setupNotify(screen)
 	defer t.notify.stop()
+	t.setupClipboard(screen)
 
 	t.refreshTabStyles()
 	t.refreshRefs(t.HeadRef)
@@ -595,6 +597,9 @@ func (t *TUI) setupUI() tview.Primitive {
 			case keymap.commitTag:
 				t.createRefFromCommit(opCreateTag)
 				return nil
+			case keymap.copy:
+				t.copyCommit()
+				return nil
 			}
 		}
 		return event
@@ -647,7 +652,7 @@ func (t *TUI) setupUI() tview.Primitive {
 	// 本次事件开始前的当前节点：只有已经是选中项的目录再次被选中时才展开/收起。
 	var filePrevCurrent *tview.TreeNode
 
-	// o 用系统默认应用打开选中的文件，h 查看文件历史。
+	// o 用系统默认应用打开选中的文件，h 查看文件历史，y 复制文件或目录路径。
 	fileList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		filePrevCurrent = fileList.GetCurrentNode()
 		if event.Key() != tcell.KeyRune {
@@ -659,6 +664,9 @@ func (t *TUI) setupUI() tview.Primitive {
 			return nil
 		case keymap.fileHistory:
 			t.openHistory(fileList.GetCurrentNode())
+			return nil
+		case keymap.copy:
+			t.copyFilePath(fileList.GetCurrentNode())
 			return nil
 		}
 		return event
@@ -709,6 +717,9 @@ func (t *TUI) setupUI() tview.Primitive {
 		case keymap.diffFullContext:
 			t.toggleFullContext()
 			return nil
+		case keymap.copy:
+			t.copyDiff(fileDiff)
+			return nil
 		}
 		return event
 	})
@@ -742,8 +753,8 @@ func (t *TUI) setupUI() tview.Primitive {
 	// 本次事件开始前的当前节点：只有已经是选中项的目录再次被选中时才展开/收起。
 	var changePrevCurrent *tview.TreeNode
 
-	// 空格 stage/unstage 当前文件或目录内的全部变更，d 丢弃文件改动，o 打开文件，h 查看文件历史；
-	// 目录的展开/收起用 Enter。
+	// 空格 stage/unstage 当前文件或目录内的全部变更，d 丢弃文件改动，o 打开文件，h 查看文件历史，
+	// y 复制文件或目录路径；目录的展开/收起用 Enter。
 	changeList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		changePrevCurrent = changeList.GetCurrentNode()
 		if event.Key() != tcell.KeyRune {
@@ -761,6 +772,9 @@ func (t *TUI) setupUI() tview.Primitive {
 			return nil
 		case keymap.fileHistory:
 			t.openHistory(changeList.GetCurrentNode())
+			return nil
+		case keymap.copy:
+			t.copyChangePath(changeList.GetCurrentNode())
 			return nil
 		}
 		return event
@@ -810,6 +824,9 @@ func (t *TUI) setupUI() tview.Primitive {
 			return nil
 		case keymap.diffFullContext:
 			t.toggleFullContext()
+			return nil
+		case keymap.copy:
+			t.copyDiff(changeDiff)
 			return nil
 		}
 		return event
@@ -953,6 +970,9 @@ func (t *TUI) setupUI() tview.Primitive {
 		case keymap.refWorktree:
 			t.createWorktreeFromBranch(node)
 			return nil
+		case keymap.copy:
+			t.copyRef(node)
+			return nil
 		}
 		return event
 	})
@@ -999,6 +1019,9 @@ func (t *TUI) setupUI() tview.Primitive {
 			return nil
 		case keymap.worktreeLock:
 			t.toggleWorktreeLock(node)
+			return nil
+		case keymap.copy:
+			t.copyWorktree(node)
 			return nil
 		}
 		return event
@@ -1554,6 +1577,11 @@ func (t *TUI) setupTasks() {
 		NoCache:   true,
 		Exclusive: true,
 	})
+}
+
+// setupClipboard 绑定终端 screen，后续按键复制时通过它写入系统剪贴板。
+func (t *TUI) setupClipboard(screen tcell.Screen) {
+	t.clipboard = &clipboard{screen: screen}
 }
 
 // setupNotify 在 app 就绪后启动外部变化监听，终端焦点事件由 screen 转给 notify。
@@ -5083,6 +5111,109 @@ func (t *TUI) promptForceDeleteWorktree(worktree core.Worktree) {
 		})
 
 	t.setupPrompt(page, prompt)
+}
+
+/** COPY */
+
+// copyWorktree 复制选中 worktree 的完整路径。
+func (t *TUI) copyWorktree(node *tview.TreeNode) {
+	if node == nil {
+		return
+	}
+	worktree, ok := node.GetReference().(core.Worktree)
+	if !ok || !t.clipboard.copy(worktree.Path) {
+		t.statusDone("copy", "nothing to copy")
+		return
+	}
+	t.statusDone("copy", "copied "+worktree.Path)
+}
+
+// copyRef 复制选中引用的完整名字。
+func (t *TUI) copyRef(node *tview.TreeNode) {
+	if node == nil {
+		return
+	}
+	name := refName(node)
+	if !t.clipboard.copy(name) {
+		t.statusDone("copy", "nothing to copy")
+		return
+	}
+	t.statusDone("copy", "copied "+name)
+}
+
+// copyCommit 复制选中 commit 的短 hash 和提交信息。
+func (t *TUI) copyCommit() {
+	row := t.commitList.CurrentItem()
+	if row < 0 || row >= len(t.Commits) {
+		t.statusDone("copy", "nothing to copy")
+		return
+	}
+	commit := t.Commits[row]
+	if !t.clipboard.copy(commit.ShortHash() + " " + commit.Subject) {
+		t.statusDone("copy", "nothing to copy")
+		return
+	}
+	t.statusDone("copy", "copied "+commit.ShortHash())
+}
+
+// copyFilePath 复制 commit 文件列表中选中的文件或目录路径。
+func (t *TUI) copyFilePath(node *tview.TreeNode) {
+	if t.fileList == nil || node == nil {
+		return
+	}
+	var path string
+	switch ref := node.GetReference().(type) {
+	case core.FileChange:
+		path = ref.Path
+	case folder:
+		path = folderPath(t.fileList.GetPath(node))
+	}
+	if !t.clipboard.copy(path) {
+		t.statusDone("copy", "nothing to copy")
+		return
+	}
+	t.statusDone("copy", "copied "+path)
+}
+
+// copyChangePath 复制本地变更列表中选中的文件或目录路径。
+func (t *TUI) copyChangePath(node *tview.TreeNode) {
+	if t.changeList == nil || node == nil {
+		return
+	}
+	var path string
+	switch ref := node.GetReference().(type) {
+	case core.FileChange:
+		path = ref.Path
+	case folder:
+		path = folderPath(t.changeList.GetPath(node))
+	}
+	if !t.clipboard.copy(path) {
+		t.statusDone("copy", "nothing to copy")
+		return
+	}
+	t.statusDone("copy", "copied "+path)
+}
+
+// copyDiff 复制 diff 面板中鼠标选中的连续行。
+func (t *TUI) copyDiff(view *diffView) {
+	if view == nil {
+		return
+	}
+	text := view.SelectedText()
+	if text == "" {
+		t.statusDone("copy", "no lines selected")
+		return
+	}
+	if !t.clipboard.copy(text) {
+		t.statusDone("copy", "nothing to copy")
+		return
+	}
+	lines := strings.Count(text, "\n") + 1
+	if lines == 1 {
+		t.statusDone("copy", "copied 1 line")
+		return
+	}
+	t.statusDone("copy", fmt.Sprintf("copied %d lines", lines))
 }
 
 /** STATUS */

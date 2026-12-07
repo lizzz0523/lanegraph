@@ -609,6 +609,18 @@ func (v *diffView) SetText(text string) *diffView {
 	return v
 }
 
+// SelectedText 返回选中行的纯文本；没有选择时返回空串。
+func (v *diffView) SelectedText() string {
+	start, end := v.selectionRange()
+	if start < 0 {
+		return ""
+	}
+	lines := strings.Split(v.TextView.GetText(true), "\n")
+	start = min(max(start, 0), len(lines)-1)
+	end = min(max(end, 0), len(lines)-1)
+	return strings.Join(lines[start:end+1], "\n")
+}
+
 // buildHunks 根据逻辑行标记每个 hunk 的标题块和内容范围。
 func (v *diffView) buildHunks() {
 	lines := strings.Split(v.TextView.GetText(true), "\n")
