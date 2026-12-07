@@ -208,10 +208,10 @@ type changeOpRequest struct {
 }
 
 // repoSwitchRequest 是一次 worktree 切换：用 state 在后台读取新仓库的数据。
-// deleteWorktree 是切换成功后要继续删除的 worktree 路径；空表示普通切换。
+// deleteWorktree.Path 非空时表示数据就绪后先删除该 worktree，再一次性上屏。
 type repoSwitchRequest struct {
 	state          *core.State
-	deleteWorktree string
+	deleteWorktree core.Worktree
 }
 
 // repoSwitchResult 是切换仓库时要一次性应用到界面的数据。
@@ -221,6 +221,8 @@ type repoSwitchResult struct {
 	commitsErr error
 	changes    []core.FileChange
 	changesErr error
+	// deleteErr 是删除 worktree 的结果；ErrWorktreeDirty 由调用方弹窗确认强制删除。
+	deleteErr error
 }
 
 // tasks 汇总 TUI 使用的全部异步任务。

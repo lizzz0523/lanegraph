@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -1527,13 +1528,25 @@ func (t *TUI) setupTasks() {
 			// commits / changes 加载失败不影响切换本身，各自在对应面板提示。
 			commits, commitsErr := req.state.History(ctx)
 			changes, changesErr := req.state.LocalFiles(ctx)
-			return repoSwitchResult{
+			res := repoSwitchResult{
 				refs:       refs,
 				commits:    commits,
 				commitsErr: commitsErr,
 				changes:    changes,
 				changesErr: changesErr,
-			}, nil
+			}
+			// 删除放在上屏之前：删除只影响 worktree 列表，不重新读 refs/commits，
+			// 这样 showRepoSwitch 只需要重绘一次，不会先画出“主工作区 + 待删 worktree”。
+			if req.deleteWorktree.Path != "" {
+				if err := req.state.DeleteWorktree(ctx, req.deleteWorktree, false); err != nil {
+					res.deleteErr = err
+				} else {
+					res.refs.Worktrees = slices.DeleteFunc(res.refs.Worktrees, func(worktree core.Worktree) bool {
+						return worktree.Path == req.deleteWorktree.Path
+					})
+				}
+			}
+			return res, nil
 		},
 		Post:      post,
 		OnRunning: t.showRepoSwitchRunning,
@@ -1907,11 +1920,11 @@ func (t *TUI) switchWorktree(node *tview.TreeNode) {
 		t.statusDone("worktree", "cannot switch to "+worktree.Path)
 		return
 	}
-	t.executeRepoSwitch(worktree.Path, "")
+	t.executeRepoSwitch(worktree.Path, core.Worktree{})
 }
 
 // deleteWorktree 先弹窗确认，再删除 linked worktree。
-// 主工作区不能删除；删除当前工作区前先切回主工作区。
+// 主工作区不能删除；删除当前工作区时由切换任务先删再一次性切到主工作区。
 func (t *TUI) deleteWorktree(node *tview.TreeNode) {
 	if t.tasks.delete == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
 		return
@@ -1937,7 +1950,7 @@ func (t *TUI) deleteWorktree(node *tview.TreeNode) {
 	message := fmt.Sprintf("Delete worktree %s?\n\n%s", tview.Escape(worktree.Path),
 		colorDanger.markup("This cannot be undone."))
 	if worktree.Current {
-		message += "\n\n" + colorMuted.markup("The current worktree will switch to the main worktree before deletion.")
+		message += "\n\n" + colorMuted.markup("Deleting the current worktree will open the main worktree.")
 	}
 
 	const page = "delete-worktree"
@@ -1952,7 +1965,7 @@ func (t *TUI) deleteWorktree(node *tview.TreeNode) {
 				return
 			}
 			if worktree.Current {
-				t.executeRepoSwitch(mainPath, worktree.Path)
+				t.executeRepoSwitch(mainPath, worktree)
 			} else {
 				t.executeDelete(node, false)
 			}
@@ -4328,7 +4341,7 @@ func (t *TUI) showCreate(req createRequest, ref string, err error) {
 
 	// worktree 创建成功后直接切到新工作区；切换过程由 repoSwitch 接管状态栏。
 	if req.op == opCreateWorktree {
-		t.executeRepoSwitch(req.path, "")
+		t.executeRepoSwitch(req.path, core.Worktree{})
 		return
 	}
 
@@ -4976,8 +4989,8 @@ func (t *TUI) changeOpLabel(req changeOpRequest, done bool) string {
 /** REPO SWITCH */
 
 // executeRepoSwitch 预加载 path 对应的新仓库；完成前保留旧界面，成功后再一次性替换。
-// deleteWorktree 非空时表示切换成功后继续删除该 worktree。
-func (t *TUI) executeRepoSwitch(path, deleteWorktree string) {
+// deleteWorktree.Path 非空时在后台先删除该 worktree，删除和切换一起上屏。
+func (t *TUI) executeRepoSwitch(path string, deleteWorktree core.Worktree) {
 	next := t.State.WithRepo(path)
 	// 取消旧仓库的在途请求并清掉对应状态，避免它们继续回写旧界面。
 	t.tasks.reset()
@@ -4988,7 +5001,11 @@ func (t *TUI) executeRepoSwitch(path, deleteWorktree string) {
 
 func (t *TUI) showRepoSwitchRunning(req repoSwitchRequest) {
 	t.switching = true
-	t.statusStart("worktree", "switching to "+req.state.RepoName)
+	message := "switching to " + req.state.RepoName
+	if req.deleteWorktree.Path != "" {
+		message += " and deleting " + filepath.Base(req.deleteWorktree.Path)
+	}
+	t.statusStart("worktree", message)
 }
 
 // showRepoSwitch 在新仓库数据就绪后一次性切换 State 和界面。
@@ -5048,19 +5065,23 @@ func (t *TUI) showRepoSwitch(req repoSwitchRequest, res repoSwitchResult, err er
 	if res.commitsErr != nil {
 		message += "; commits: " + strings.Join(strings.Fields(res.commitsErr.Error()), " ")
 	}
+	switch {
+	case errors.Is(res.deleteErr, core.ErrWorktreeDirty):
+		message += "; worktree " + filepath.Base(req.deleteWorktree.Path) + " has local changes"
+	case res.deleteErr != nil:
+		message += "; delete worktree failed: " + strings.Join(strings.Fields(res.deleteErr.Error()), " ")
+	case req.deleteWorktree.Path != "":
+		message += "; deleted worktree " + filepath.Base(req.deleteWorktree.Path)
+	}
 	t.statusDone("worktree", message)
 
 	if t.notify != nil {
 		t.notify.setState(t.State)
 	}
 
-	// 删除当前 worktree 时先切到这里，切换成功后继续删除。
-	if path := req.deleteWorktree; path != "" {
-		if t.worktreeList != nil {
-			if node := findWorktreeNode(t.worktreeList.GetRoot(), path); node != nil {
-				t.executeDelete(node, false)
-			}
-		}
+	// 删除因本地改动没有执行时，切换已经完成，继续在主工作区上确认强制删除。
+	if errors.Is(res.deleteErr, core.ErrWorktreeDirty) {
+		t.promptForceDeleteWorktree(req.deleteWorktree)
 	}
 }
 
