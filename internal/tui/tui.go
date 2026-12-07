@@ -5194,7 +5194,7 @@ func (t *TUI) copyChangePath(node *tview.TreeNode) {
 	t.statusDone("copy", "copied "+path)
 }
 
-// copyDiff 复制 diff 面板中鼠标选中的连续行。
+// copyDiff 复制 diff 面板中鼠标选中的连续行，整理成新旧两个版本。
 func (t *TUI) copyDiff(view *diffView) {
 	if view == nil {
 		return
@@ -5204,16 +5204,11 @@ func (t *TUI) copyDiff(view *diffView) {
 		t.statusDone("copy", "no lines selected")
 		return
 	}
-	if !t.clipboard.copy(text) {
+	if !t.clipboard.copyDiff(text) {
 		t.statusDone("copy", "nothing to copy")
 		return
 	}
-	lines := strings.Count(text, "\n") + 1
-	if lines == 1 {
-		t.statusDone("copy", "copied 1 line")
-		return
-	}
-	t.statusDone("copy", fmt.Sprintf("copied %d lines", lines))
+	t.statusDone("copy", "copied diff")
 }
 
 /** STATUS */
