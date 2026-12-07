@@ -1304,20 +1304,6 @@ func (t *TUI) setupTasks() {
 		OnResult:  t.showHistoryDiff,
 	})
 
-	t.tasks.worktreeLock = async.New(async.Config[string, worktreeLockRequest]{
-		Key: func(req worktreeLockRequest) string {
-			return fmt.Sprintf("%t\x00%s", req.locked, req.worktree.Path)
-		},
-		Run: func(ctx context.Context, req worktreeLockRequest) (string, error) {
-			return req.name(), req.state.SetWorktreeLock(ctx, req.worktree, req.locked)
-		},
-		Post:      post,
-		OnRunning: t.showWorktreeLockRunning,
-		OnResult:  t.showWorktreeLock,
-		NoCache:   true,
-		Exclusive: true,
-	})
-
 	t.tasks.checkout = async.New(async.Config[string, checkoutRequest]{
 		Key: func(req checkoutRequest) string { return req.name() },
 		Run: func(ctx context.Context, req checkoutRequest) (string, error) {
@@ -1516,19 +1502,33 @@ func (t *TUI) setupTasks() {
 		Exclusive: true,
 	})
 
+	t.tasks.worktreeLock = async.New(async.Config[string, worktreeLockRequest]{
+		Key: func(req worktreeLockRequest) string {
+			return fmt.Sprintf("%t\x00%s", req.locked, req.worktree.Path)
+		},
+		Run: func(ctx context.Context, req worktreeLockRequest) (string, error) {
+			return req.name(), req.state.SetWorktreeLock(ctx, req.worktree, req.locked)
+		},
+		Post:      post,
+		OnRunning: t.showWorktreeLockRunning,
+		OnResult:  t.showWorktreeLock,
+		NoCache:   true,
+		Exclusive: true,
+	})
+
 	// 切换 worktree 时先把新仓库的数据全部读出来，成功后再一次性替换界面，
 	// 避免"清空旧数据 -> 分几次加载"造成闪烁。
-	t.tasks.repoSwitch = async.New(async.Config[repoSwitchResult, repoSwitchRequest]{
-		Key: func(repoSwitchRequest) string { return "repo-switch" },
-		Run: func(ctx context.Context, req repoSwitchRequest) (repoSwitchResult, error) {
+	t.tasks.worktreeSwitch = async.New(async.Config[worktreeSwitchResult, worktreeSwitchRequest]{
+		Key: func(worktreeSwitchRequest) string { return "worktree-switch" },
+		Run: func(ctx context.Context, req worktreeSwitchRequest) (worktreeSwitchResult, error) {
 			refs, err := req.state.Refs(ctx)
 			if err != nil {
-				return repoSwitchResult{}, err
+				return worktreeSwitchResult{}, err
 			}
 			// commits / changes 加载失败不影响切换本身，各自在对应面板提示。
 			commits, commitsErr := req.state.History(ctx)
 			changes, changesErr := req.state.LocalFiles(ctx)
-			res := repoSwitchResult{
+			res := worktreeSwitchResult{
 				refs:       refs,
 				commits:    commits,
 				commitsErr: commitsErr,
@@ -1536,7 +1536,7 @@ func (t *TUI) setupTasks() {
 				changesErr: changesErr,
 			}
 			// 删除放在上屏之前：删除只影响 worktree 列表，不重新读 refs/commits，
-			// 这样 showRepoSwitch 只需要重绘一次，不会先画出“主工作区 + 待删 worktree”。
+			// 这样 showWorktreeSwitch 只需要重绘一次，不会先画出“主工作区 + 待删 worktree”。
 			if req.deleteWorktree.Path != "" {
 				if err := req.state.DeleteWorktree(ctx, req.deleteWorktree, false); err != nil {
 					res.deleteErr = err
@@ -1549,8 +1549,8 @@ func (t *TUI) setupTasks() {
 			return res, nil
 		},
 		Post:      post,
-		OnRunning: t.showRepoSwitchRunning,
-		OnResult:  t.showRepoSwitch,
+		OnRunning: t.showWorktreeSwitchRunning,
+		OnResult:  t.showWorktreeSwitch,
 		NoCache:   true,
 		Exclusive: true,
 	})
@@ -1920,7 +1920,7 @@ func (t *TUI) switchWorktree(node *tview.TreeNode) {
 		t.statusDone("worktree", "cannot switch to "+worktree.Path)
 		return
 	}
-	t.executeRepoSwitch(worktree.Path, core.Worktree{})
+	t.executeWorktreeSwitch(worktree.Path, core.Worktree{})
 }
 
 // deleteWorktree 先弹窗确认，再删除 linked worktree。
@@ -1965,7 +1965,7 @@ func (t *TUI) deleteWorktree(node *tview.TreeNode) {
 				return
 			}
 			if worktree.Current {
-				t.executeRepoSwitch(mainPath, worktree)
+				t.executeWorktreeSwitch(mainPath, worktree)
 			} else {
 				t.executeDelete(node, false)
 			}
@@ -4215,51 +4215,6 @@ func (t *TUI) syncDiffViewWidth(view *diffView) {
 	t.refreshActiveDiff()
 }
 
-/** WORKTREE LOCK */
-
-// executeWorktreeLock 通过 Execute 强制执行锁定/解锁，保证每次操作都真正执行 git 命令。
-func (t *TUI) executeWorktreeLock(worktree core.Worktree, locked bool) {
-	t.tasks.worktreeLock.Execute(worktreeLockRequest{state: t.State, worktree: worktree, locked: locked})
-}
-
-func (t *TUI) showWorktreeLockRunning(req worktreeLockRequest) {
-	t.statusStart("worktree", t.worktreeLockLabel(req, false))
-}
-
-func (t *TUI) showWorktreeLock(req worktreeLockRequest, _ string, err error) {
-	if err != nil {
-		// git 的错误可能是多行，压成一行避免撑坏单行 statusBar。
-		message := strings.Join(strings.Fields(err.Error()), " ")
-		t.statusDone("worktree", "worktree lock failed: "+message)
-		return
-	}
-	t.statusDone("worktree", t.worktreeLockLabel(req, true))
-
-	// 先更新模型并重建面板，避免 refs 刷新回来之前再次 toggle 用旧状态判断方向。
-	for i := range t.Worktrees {
-		if t.Worktrees[i].Path == req.worktree.Path {
-			t.Worktrees[i].Locked = req.locked
-			break
-		}
-	}
-	t.refreshWorktrees("")
-
-	// 再用 git 的真实数据覆盖，确保状态最终一致。
-	t.reloadRefs()
-}
-
-// worktreeLockLabel 返回锁定/解锁操作的进行中/完成文案。
-func (t *TUI) worktreeLockLabel(req worktreeLockRequest, done bool) string {
-	verb, past := "locking", "locked"
-	if !req.locked {
-		verb, past = "unlocking", "unlocked"
-	}
-	if done {
-		return past + " worktree " + req.name()
-	}
-	return verb + " worktree " + req.name()
-}
-
 /** CHECKOUT */
 
 // executeCheckout 通过节点引用取分支或标签并强制执行，保证每次按空格都真正执行 git checkout。
@@ -4339,9 +4294,9 @@ func (t *TUI) showCreate(req createRequest, ref string, err error) {
 		return
 	}
 
-	// worktree 创建成功后直接切到新工作区；切换过程由 repoSwitch 接管状态栏。
+	// worktree 创建成功后直接切到新工作区；切换过程由 worktreeSwitch 接管状态栏。
 	if req.op == opCreateWorktree {
-		t.executeRepoSwitch(req.path, core.Worktree{})
+		t.executeWorktreeSwitch(req.path, core.Worktree{})
 		return
 	}
 
@@ -4420,35 +4375,6 @@ func (t *TUI) showDelete(req deleteRequest, _ string, err error) {
 	// 删除引用后分支/标签列表和 commit 图都可能变化。
 	t.reloadRefs()
 	t.reloadCommits()
-}
-
-// promptForceDeleteWorktree 在 worktree 有本地改动时弹窗确认强制删除。
-func (t *TUI) promptForceDeleteWorktree(worktree core.Worktree) {
-	// 已有弹窗时只保留 statusBar 的提示，避免叠出多个弹窗。
-	if t.root == nil || t.popupVisible() {
-		return
-	}
-
-	message := fmt.Sprintf("Worktree %s contains modified or untracked files.\n\n%s",
-		tview.Escape(worktree.Path), colorDanger.markup("Force deleting it will lose those changes."))
-
-	const page = "force-delete-worktree"
-
-	prompt := tview.NewModal().
-		SetText(message).
-		AddButtons([]string{"Cancel", "Force Delete"}).
-		SetDoneFunc(func(buttonIndex int, _ string) {
-			t.promptVisible = false
-			t.closePopup(page)
-			if buttonIndex != 1 || t.worktreeList == nil {
-				return
-			}
-			if node := findWorktreeNode(t.worktreeList.GetRoot(), worktree.Path); node != nil {
-				t.executeDelete(node, true)
-			}
-		})
-
-	t.setupPrompt(page, prompt)
 }
 
 // deleteOpLabel 返回删除操作的进行中/完成文案。
@@ -4986,20 +4912,65 @@ func (t *TUI) changeOpLabel(req changeOpRequest, done bool) string {
 	}
 }
 
-/** REPO SWITCH */
+/** WORKTREE LOCK */
 
-// executeRepoSwitch 预加载 path 对应的新仓库；完成前保留旧界面，成功后再一次性替换。
+// executeWorktreeLock 通过 Execute 强制执行锁定/解锁，保证每次操作都真正执行 git 命令。
+func (t *TUI) executeWorktreeLock(worktree core.Worktree, locked bool) {
+	t.tasks.worktreeLock.Execute(worktreeLockRequest{state: t.State, worktree: worktree, locked: locked})
+}
+
+func (t *TUI) showWorktreeLockRunning(req worktreeLockRequest) {
+	t.statusStart("worktree", t.worktreeLockLabel(req, false))
+}
+
+func (t *TUI) showWorktreeLock(req worktreeLockRequest, _ string, err error) {
+	if err != nil {
+		// git 的错误可能是多行，压成一行避免撑坏单行 statusBar。
+		message := strings.Join(strings.Fields(err.Error()), " ")
+		t.statusDone("worktree", "worktree lock failed: "+message)
+		return
+	}
+	t.statusDone("worktree", t.worktreeLockLabel(req, true))
+
+	// 先更新模型并重建面板，避免 refs 刷新回来之前再次 toggle 用旧状态判断方向。
+	for i := range t.Worktrees {
+		if t.Worktrees[i].Path == req.worktree.Path {
+			t.Worktrees[i].Locked = req.locked
+			break
+		}
+	}
+	t.refreshWorktrees("")
+
+	// 再用 git 的真实数据覆盖，确保状态最终一致。
+	t.reloadRefs()
+}
+
+// worktreeLockLabel 返回锁定/解锁操作的进行中/完成文案。
+func (t *TUI) worktreeLockLabel(req worktreeLockRequest, done bool) string {
+	verb, past := "locking", "locked"
+	if !req.locked {
+		verb, past = "unlocking", "unlocked"
+	}
+	if done {
+		return past + " worktree " + req.name()
+	}
+	return verb + " worktree " + req.name()
+}
+
+/** WORKTREE SWITCH */
+
+// executeWorktreeSwitch 预加载 path 对应的新仓库；完成前保留旧界面，成功后再一次性替换。
 // deleteWorktree.Path 非空时在后台先删除该 worktree，删除和切换一起上屏。
-func (t *TUI) executeRepoSwitch(path string, deleteWorktree core.Worktree) {
+func (t *TUI) executeWorktreeSwitch(path string, deleteWorktree core.Worktree) {
 	next := t.State.WithRepo(path)
 	// 取消旧仓库的在途请求并清掉对应状态，避免它们继续回写旧界面。
 	t.tasks.reset()
 	t.statusBusy = make(map[string]string)
 	t.statusMsg = ""
-	t.tasks.repoSwitch.Execute(repoSwitchRequest{state: next, deleteWorktree: deleteWorktree})
+	t.tasks.worktreeSwitch.Execute(worktreeSwitchRequest{state: next, deleteWorktree: deleteWorktree})
 }
 
-func (t *TUI) showRepoSwitchRunning(req repoSwitchRequest) {
+func (t *TUI) showWorktreeSwitchRunning(req worktreeSwitchRequest) {
 	t.switching = true
 	message := "switching to " + req.state.RepoName
 	if req.deleteWorktree.Path != "" {
@@ -5008,13 +4979,13 @@ func (t *TUI) showRepoSwitchRunning(req repoSwitchRequest) {
 	t.statusStart("worktree", message)
 }
 
-// showRepoSwitch 在新仓库数据就绪后一次性切换 State 和界面。
-func (t *TUI) showRepoSwitch(req repoSwitchRequest, res repoSwitchResult, err error) {
+// showWorktreeSwitch 在新仓库数据就绪后一次性切换 State 和界面。
+func (t *TUI) showWorktreeSwitch(req worktreeSwitchRequest, res worktreeSwitchResult, err error) {
 	t.switching = false
 	if err != nil {
 		message := strings.Join(strings.Fields(err.Error()), " ")
 		t.statusDone("worktree", "cannot switch to "+req.state.RepoName+": "+message)
-		// executeRepoSwitch 取消了旧仓库的在途请求，重新加载当前仓库。
+		// executeWorktreeSwitch 取消了旧仓库的在途请求，重新加载当前仓库。
 		t.refreshTab(t.activeTab)
 		return
 	}
@@ -5083,6 +5054,35 @@ func (t *TUI) showRepoSwitch(req repoSwitchRequest, res repoSwitchResult, err er
 	if errors.Is(res.deleteErr, core.ErrWorktreeDirty) {
 		t.promptForceDeleteWorktree(req.deleteWorktree)
 	}
+}
+
+// promptForceDeleteWorktree 在 worktree 有本地改动时弹窗确认强制删除。
+func (t *TUI) promptForceDeleteWorktree(worktree core.Worktree) {
+	// 已有弹窗时只保留 statusBar 的提示，避免叠出多个弹窗。
+	if t.root == nil || t.popupVisible() {
+		return
+	}
+
+	message := fmt.Sprintf("Worktree %s contains modified or untracked files.\n\n%s",
+		tview.Escape(worktree.Path), colorDanger.markup("Force deleting it will lose those changes."))
+
+	const page = "force-delete-worktree"
+
+	prompt := tview.NewModal().
+		SetText(message).
+		AddButtons([]string{"Cancel", "Force Delete"}).
+		SetDoneFunc(func(buttonIndex int, _ string) {
+			t.promptVisible = false
+			t.closePopup(page)
+			if buttonIndex != 1 || t.worktreeList == nil {
+				return
+			}
+			if node := findWorktreeNode(t.worktreeList.GetRoot(), worktree.Path); node != nil {
+				t.executeDelete(node, true)
+			}
+		})
+
+	t.setupPrompt(page, prompt)
 }
 
 /** STATUS */

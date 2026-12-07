@@ -47,18 +47,6 @@ type historyDiffRequest struct {
 	options core.DiffOptions
 }
 
-// worktreeLockRequest 是一次锁定/解锁 worktree 操作。
-type worktreeLockRequest struct {
-	state    *core.State
-	worktree core.Worktree
-	locked   bool
-}
-
-// name 返回 task key 和状态栏文案使用的名字。
-func (r worktreeLockRequest) name() string {
-	return filepath.Base(r.worktree.Path)
-}
-
 type checkoutRequest struct {
 	state  *core.State
 	branch core.Branch
@@ -207,15 +195,27 @@ type changeOpRequest struct {
 	path    string // 状态栏文案：单文件为文件路径，目录为目录路径
 }
 
-// repoSwitchRequest 是一次 worktree 切换：用 state 在后台读取新仓库的数据。
+// worktreeLockRequest 是一次锁定/解锁 worktree 操作。
+type worktreeLockRequest struct {
+	state    *core.State
+	worktree core.Worktree
+	locked   bool
+}
+
+// name 返回 task key 和状态栏文案使用的名字。
+func (r worktreeLockRequest) name() string {
+	return filepath.Base(r.worktree.Path)
+}
+
+// worktreeSwitchRequest 是一次 worktree 切换：用 state 在后台读取新仓库的数据。
 // deleteWorktree.Path 非空时表示数据就绪后先删除该 worktree，再一次性上屏。
-type repoSwitchRequest struct {
+type worktreeSwitchRequest struct {
 	state          *core.State
 	deleteWorktree core.Worktree
 }
 
-// repoSwitchResult 是切换仓库时要一次性应用到界面的数据。
-type repoSwitchResult struct {
+// worktreeSwitchResult 是切换仓库时要一次性应用到界面的数据。
+type worktreeSwitchResult struct {
 	refs       core.Refs
 	commits    []core.Commit
 	commitsErr error
@@ -241,18 +241,19 @@ type tasks struct {
 
 	// 操作任务不缓存，每次 Execute 都会真正执行；它们都标记为 Exclusive，
 	// 由 busy 统一判断，避免多个 git 写命令并发。
-	worktreeLock *async.Task[string, worktreeLockRequest]
-	checkout     *async.Task[string, checkoutRequest]
-	create       *async.Task[string, createRequest]
-	delete       *async.Task[string, deleteRequest]
-	stash        *async.Task[string, stashRequest]
-	apply        *async.Task[string, applyRequest]
-	sync         *async.Task[string, syncOpRequest]
-	commit       *async.Task[string, commitOpRequest]
-	change       *async.Task[string, changeOpRequest]
+	checkout *async.Task[string, checkoutRequest]
+	create   *async.Task[string, createRequest]
+	delete   *async.Task[string, deleteRequest]
+	stash    *async.Task[string, stashRequest]
+	apply    *async.Task[string, applyRequest]
+	sync     *async.Task[string, syncOpRequest]
+	commit   *async.Task[string, commitOpRequest]
+	change   *async.Task[string, changeOpRequest]
 
-	// repoSwitch 预加载新仓库的数据，成功后再一次性切换 State 和界面。
-	repoSwitch *async.Task[repoSwitchResult, repoSwitchRequest]
+	// worktreeLock 和 worktreeSwitch 都围绕 worktree：前者锁定/解锁，
+	// 后者预加载新仓库的数据，成功后再一次性切换 State 和界面。
+	worktreeLock   *async.Task[string, worktreeLockRequest]
+	worktreeSwitch *async.Task[worktreeSwitchResult, worktreeSwitchRequest]
 }
 
 func (ts *tasks) all() []async.TaskHandle {
@@ -265,7 +266,6 @@ func (ts *tasks) all() []async.TaskHandle {
 		ts.localFiles,
 		ts.fileHistory,
 		ts.fileHistoryDiff,
-		ts.worktreeLock,
 		ts.checkout,
 		ts.create,
 		ts.delete,
@@ -274,7 +274,8 @@ func (ts *tasks) all() []async.TaskHandle {
 		ts.sync,
 		ts.commit,
 		ts.change,
-		ts.repoSwitch,
+		ts.worktreeLock,
+		ts.worktreeSwitch,
 	}
 }
 
