@@ -434,6 +434,11 @@ func (s *State) LocalDiff(ctx context.Context, change FileChange, options DiffOp
 	return GitLocalFileDiff(ctx, s.Repo, change, options)
 }
 
+// ApplyPatch 把选中行的补丁应用到暂存区；reverse 为 true 时从暂存区反向移除。
+func (s *State) ApplyPatch(ctx context.Context, patch string, reverse bool) error {
+	return GitApplyPatch(ctx, s.Repo, patch, reverse)
+}
+
 // Stage 把变更加入暂存区。
 func (s *State) Stage(ctx context.Context, changes []FileChange) error {
 	return GitStage(ctx, s.Repo, changes)

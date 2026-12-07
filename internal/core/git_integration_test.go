@@ -1710,6 +1710,67 @@ func TestGitLocalFileDiff(t *testing.T) {
 	}
 }
 
+func TestGitApplyPatch(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "a\nb\nc\n")
+	repo.commit("base")
+	repo.write("a.txt", "a\nx\nb\ny\nc\n")
+
+	// 只把 x 暂存，未选中的 y 不能被带进索引。
+	patch := "--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,3 @@\n a\n+x\n b\n"
+	if err := GitApplyPatch(ctx, repo.dir, patch, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := repo.git("show", ":a.txt"); got != "a\nx\nb\nc\n" {
+		t.Errorf("index after stage = %q, want %q", got, "a\nx\nb\nc\n")
+	}
+	if got := repo.read("a.txt"); got != "a\nx\nb\ny\nc\n" {
+		t.Errorf("worktree after stage = %q, want untouched", got)
+	}
+
+	// 反向应用把 x 从暂存区移回工作区。
+	if err := GitApplyPatch(ctx, repo.dir, patch, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := repo.git("show", ":a.txt"); got != "a\nb\nc\n" {
+		t.Errorf("index after unstage = %q, want %q", got, "a\nb\nc\n")
+	}
+
+	// 上下文不匹配的过期补丁要失败，且不改索引。
+	stale := "--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,3 @@\n a\n+z\n+b\n"
+	if err := GitApplyPatch(ctx, repo.dir, stale, false); err == nil {
+		t.Fatal("stale patch should fail")
+	}
+	if got := repo.git("show", ":a.txt"); got != "a\nb\nc\n" {
+		t.Errorf("index after failed patch = %q, want unchanged", got)
+	}
+
+	// 没有末尾换行的文件要带上 "No newline" 标记才能应用。
+	repo.write("n.txt", "a\nb")
+	repo.commit("no newline")
+	repo.write("n.txt", "a\nB")
+	noEOL := "--- a/n.txt\n+++ b/n.txt\n@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+B\n\\ No newline at end of file\n"
+	if err := GitApplyPatch(ctx, repo.dir, noEOL, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := repo.git("show", ":n.txt"); got != "a\nB" {
+		t.Errorf("index for n.txt = %q, want %q", got, "a\nB")
+	}
+
+	// 已暂存的新文件反向应用部分行后，索引里保留其余内容。
+	repo.write("new.txt", "x\ny\nz\n")
+	repo.git("add", "new.txt")
+	newFile := "--- a/new.txt\n+++ b/new.txt\n@@ -1,3 +1,3 @@\n x\n+y\n z\n"
+	if err := GitApplyPatch(ctx, repo.dir, newFile, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := repo.git("show", ":new.txt"); got != "x\nz\n" {
+		t.Errorf("index for new.txt = %q, want %q", got, "x\nz\n")
+	}
+}
+
 func TestGitStageUnstageDiscard(t *testing.T) {
 	repo := newTestRepo(t)
 	ctx := context.Background()

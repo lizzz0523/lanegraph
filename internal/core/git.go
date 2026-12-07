@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/lizzz0523/lanegraph/internal/diff"
 )
 
 // GitRoot 返回仓库根目录；repo 不在 git 仓库内时返回原路径。
@@ -1558,6 +1560,12 @@ func parseNameStatus(output string, scope ChangeScope) []FileChange {
 	return changes
 }
 
+// Diff 是渲染后的 diff：Text 用于展示，Rows 和 Blocks 保存行级结构。
+type Diff = diff.Document
+
+// Block 是一个 hunk 在渲染文本中的行范围。
+type Block = diff.Block
+
 // DiffOptions 是渲染单个文件 diff 时的展示选项。
 // 它只作为方法参数使用，由调用方按当前状态动态组装，不保存在 State 中。
 type DiffOptions struct {
@@ -1687,6 +1695,25 @@ func gitDiffNoIndex(ctx context.Context, repo, path string) (string, error) {
 // 只用于 diff 命令，不影响其它 git 操作的本地化输出。
 func gitDiffEnv() []string {
 	return append(os.Environ(), "LC_ALL=C")
+}
+
+// GitApplyPatch 把 unified patch 应用到暂存区；reverse 为 true 时反向应用，
+// 用于把选中的行从暂存区移回工作区。补丁通过 stdin 传入，失败时索引保持不变。
+func GitApplyPatch(ctx context.Context, repo, patch string, reverse bool) error {
+	args := []string{"apply", "--cached", "--recount", "--whitespace=nowarn"}
+	if reverse {
+		args = append(args, "--reverse")
+	}
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = repo
+	cmd.Stdin = strings.NewReader(patch)
+	if _, err := cmd.Output(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("git apply patch error: %w", gitStderr(err))
+	}
+	return nil
 }
 
 // GitStage 把 changes 对应的改动加入暂存区；删除和重命名也会一并在索引中更新。
