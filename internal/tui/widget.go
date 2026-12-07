@@ -453,14 +453,26 @@ func (v *textView) MouseHandler() func(action tview.MouseAction, event *tcell.Ev
 	}
 }
 
-// diffView 在 TextView 之上增加鼠标悬停时的整行高亮。
-// hover 是逻辑行号，-1 表示当前没有高亮。
+// diffHunk 描述一个 hunk 的标题块和内容行范围，两个范围都是左闭右开。
+type diffHunk struct {
+	headerStart, headerEnd   int // 标题块：上分隔线 + 标题（含折行）+ 下分隔线
+	contentStart, contentEnd int // diff 内容行
+}
+
+// diffView 在 TextView 之上增加鼠标悬停和拖拽选择时的整行高亮。
+// hover 是逻辑行号，-1 表示当前没有高亮；anchor 为 -1 表示没有选择。
 type diffView struct {
 	*textView
 
 	hover        int
 	hoverEnabled bool
-	hunkLines    []bool // 按逻辑行记录是否跳过悬停（hunk 标题及分隔线）
+
+	anchor   int  // 选择起点
+	cursor   int  // 选择终点
+	dragging bool // 是否正在按住左键拖拽
+
+	hunks  []diffHunk
+	hunkAt []int // 行号 -> hunks 下标，-1 表示不属于任何 hunk
 
 	cache cellCache[diffCacheKey] // 内容区缓存，SetText 时清空
 }
@@ -480,12 +492,14 @@ func newDiffView() *diffView {
 		textView:     text,
 		hover:        -1,
 		hoverEnabled: true,
+		anchor:       -1,
+		cursor:       -1,
 	}
 }
 
-// Draw 在 TextView 画完文本后叠加悬停行背景，保留每行原有的前景色和属性。
+// Draw 在 TextView 画完文本后叠加悬停和选中行的背景，保留每行原有的前景色和属性。
 // 命中缓存时 TextView 只画边框和标题，内容区从缓存画回。
-// 悬停必须在 cache.draw 之后叠加：缓存只存 TextView 的原始输出，key 里因此不含 hover。
+// 高亮必须在 cache.draw 之后叠加：缓存只存 TextView 的原始输出，key 里因此不含 hover 和 selection。
 func (v *diffView) Draw(screen tcell.Screen) {
 	v.TextView.DrawForSubclass(screen, v.TextView)
 
@@ -500,27 +514,67 @@ func (v *diffView) Draw(screen tcell.Screen) {
 		return key
 	})
 
-	if v.hover < 0 {
+	selectionStart, selectionEnd := v.selectionRange()
+	if selectionStart < 0 && v.hover < 0 {
 		return
 	}
-	row := y + v.hover - key.top
-	if row < y || row >= y+height {
-		return
-	}
-	for column := x; column < x+width; column++ {
-		mainc, combc, style, _ := screen.GetContent(column, row)
-		screen.SetContent(column, row, mainc, combc, style.Background(colorSelection.cell))
+	for row := y; row < y+height; row++ {
+		line := key.top + row - y
+		selected := selectionStart >= 0 && line >= selectionStart && line <= selectionEnd
+		if !selected && line != v.hover {
+			continue
+		}
+		for column := x; column < x+width; column++ {
+			mainc, combc, style, _ := screen.GetContent(column, row)
+			screen.SetContent(column, row, mainc, combc, style.Background(colorSelection.cell))
+		}
 	}
 }
 
-// MouseHandler 跟踪悬停行；只有行号变化时消费事件，让 tview 重绘一次。
+// MouseHandler 处理悬停、按下选中、拖拽扩展和抬起结束。
+// 只有行号或选择范围变化时消费事件，让 tview 重绘一次。
 func (v *diffView) MouseHandler() func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(p tview.Primitive)) (consumed bool, capture tview.Primitive) {
 	next := v.textView.MouseHandler()
 	return func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(p tview.Primitive)) (consumed bool, capture tview.Primitive) {
 		switch action {
-		case tview.MouseMove:
-			if v.hoverEnabled && v.hoverAt(event.Position()) {
+		case tview.MouseLeftDown:
+			posX, posY := event.Position()
+			if v.InInnerRect(posX, posY) {
+				setFocus(v)
+				if v.selectAt(posX, posY) {
+					return true, v
+				}
 				return true, nil
+			}
+		case tview.MouseMove:
+			posX, posY := event.Position()
+			if v.dragging {
+				if event.Buttons()&tcell.ButtonPrimary == 0 {
+					v.dragging = false
+				} else {
+					changed := false
+					if line := v.dragLineAt(posY); line >= 0 && line != v.cursor {
+						v.cursor = line
+						changed = true
+					}
+					if v.hoverEnabled && v.hoverAt(posX, posY) {
+						changed = true
+					}
+					// 拖拽期间持续捕获鼠标，指针移出面板后仍能扩展选择和收到抬起事件。
+					return changed, v
+				}
+			}
+			if v.hoverEnabled && v.hoverAt(posX, posY) {
+				return true, nil
+			}
+		case tview.MouseLeftUp:
+			if v.dragging {
+				v.dragging = false
+				_, posY := event.Position()
+				if line := v.dragLineAt(posY); line >= 0 && line != v.cursor {
+					v.cursor = line
+					return true, nil
+				}
 			}
 		case tview.MouseScrollUp, tview.MouseScrollDown, tview.MouseScrollLeft, tview.MouseScrollRight:
 			v.hover = -1
@@ -537,37 +591,206 @@ func (v *diffView) SetHoverEnabled(enabled bool) {
 	}
 }
 
-// diffHunkLinePattern 匹配悬停时需要跳过的行：hunk 标题、横线分隔，以及 delta 的 box 标题。
-var diffHunkLinePattern = regexp.MustCompile(`^(?:@@|─|-\d+(?:,\d+)?\s+\+\d+(?:,\d+)?|\d+:.*│$)`)
+var (
+	// diffHunkHeaderPattern 匹配 hunk 标题：原始 @@、各着色器改写后的“-旧范围 +新范围”，
+	// 以及带行号的 box 标题。
+	diffHunkHeaderPattern = regexp.MustCompile(`^(?:@@|-\d+(?:,\d+)?\s+\+\d+(?:,\d+)?(?:\s|$)|\d+:.*│$)`)
+	// diffHunkDividerPattern 匹配 hunk 标题上下的横线分隔。
+	diffHunkDividerPattern = regexp.MustCompile(`^─+$`)
+)
 
-// SetText 更新 diff 文本，并重新标记 hunk 标题；旧的高亮行不能沿用到新内容。
+// SetText 更新 diff 文本，并重新计算 hunk 范围；旧的高亮和选择不能沿用到新内容。
 func (v *diffView) SetText(text string) *diffView {
 	v.TextView.SetText(text)
 	v.cache.reset()
 	v.hover = -1
-	lines := strings.Split(v.TextView.GetText(true), "\n")
-	v.hunkLines = make([]bool, len(lines))
-	for i, line := range lines {
-		v.hunkLines[i] = diffHunkLinePattern.MatchString(strings.TrimSpace(line))
-	}
+	v.clearSelection()
+	v.buildHunks()
 	return v
 }
 
-// hoverAt 按鼠标位置更新悬停行；返回是否发生变化。
-func (v *diffView) hoverAt(posX, posY int) bool {
-	line := -1
-	if v.InInnerRect(posX, posY) {
-		_, innerY, _, _ := v.GetInnerRect()
-		offset, _ := v.GetScrollOffset()
-		if candidate := offset + posY - innerY; candidate >= 0 && candidate < len(v.hunkLines) && !v.hunkLines[candidate] {
-			line = candidate
+// buildHunks 根据逻辑行标记每个 hunk 的标题块和内容范围。
+func (v *diffView) buildHunks() {
+	lines := strings.Split(v.TextView.GetText(true), "\n")
+
+	v.hunkAt = make([]int, len(lines))
+	for line := range v.hunkAt {
+		v.hunkAt[line] = -1
+	}
+	v.hunks = v.hunks[:0]
+
+	isDivider := func(line int) bool {
+		return line >= 0 && line < len(lines) && diffHunkDividerPattern.MatchString(strings.TrimSpace(lines[line]))
+	}
+	hasDivider := false
+	var headerLines []int
+	for line, text := range lines {
+		trimmed := strings.TrimSpace(text)
+		switch {
+		case diffHunkDividerPattern.MatchString(trimmed):
+			hasDivider = true
+		case diffHunkHeaderPattern.MatchString(trimmed):
+			headerLines = append(headerLines, line)
 		}
+	}
+
+	for headerIndex, headerLine := range headerLines {
+		headerStart, headerEnd := headerLine, headerLine+1
+		if isDivider(headerStart - 1) {
+			headerStart--
+		}
+		if hasDivider {
+			nextHeader := len(lines)
+			if headerIndex+1 < len(headerLines) {
+				nextHeader = headerLines[headerIndex+1]
+			}
+			// 标题和紧随其后的分隔线之间可能有窄面板下的折行，统一算进标题块。
+			for line := headerLine + 1; line < nextHeader; line++ {
+				if isDivider(line) {
+					headerEnd = line + 1
+					break
+				}
+			}
+		}
+		v.hunks = append(v.hunks, diffHunk{
+			headerStart:  headerStart,
+			headerEnd:    headerEnd,
+			contentStart: headerEnd,
+			contentEnd:   len(lines),
+		})
+	}
+
+	for hunkIndex := range v.hunks {
+		hunk := &v.hunks[hunkIndex]
+		if hunkIndex+1 < len(v.hunks) {
+			hunk.contentEnd = v.hunks[hunkIndex+1].headerStart
+		}
+		if hunk.contentStart > hunk.contentEnd {
+			hunk.contentStart = hunk.contentEnd
+		}
+	}
+
+	for hunkIndex := range v.hunks {
+		hunk := &v.hunks[hunkIndex]
+		for line := hunk.headerStart; line < hunk.headerEnd; line++ {
+			v.hunkAt[line] = hunkIndex
+		}
+		for line := hunk.contentStart; line < hunk.contentEnd; line++ {
+			v.hunkAt[line] = hunkIndex
+		}
+	}
+}
+
+// selectAt 处理左键按下：内容行开始拖拽，标题块切换整块选中，其它区域清除选择。
+// 返回 true 表示开始拖拽，需要捕获后续鼠标事件。
+func (v *diffView) selectAt(posX, posY int) bool {
+	line := v.lineAt(posX, posY)
+	if line < 0 {
+		v.clearSelection()
+		return false
+	}
+	hunk := v.hunkAtLine(line)
+	switch {
+	case hunk == nil:
+		v.clearSelection()
+		return false
+	case line >= hunk.headerStart && line < hunk.headerEnd:
+		v.toggleHunk(hunk)
+		return false
+	case line >= hunk.contentStart && line < hunk.contentEnd:
+		v.anchor = line
+		v.cursor = line
+		v.dragging = true
+		v.hover = line
+		return true
+	default:
+		v.clearSelection()
+		return false
+	}
+}
+
+// hoverAt 按鼠标位置更新悬停行；hunk 标题块和分隔线不参与悬停。返回是否发生变化。
+func (v *diffView) hoverAt(posX, posY int) bool {
+	line := v.lineAt(posX, posY)
+	if hunk := v.hunkAtLine(line); hunk != nil && line >= hunk.headerStart && line < hunk.headerEnd {
+		line = -1
 	}
 	if line == v.hover {
 		return false
 	}
 	v.hover = line
 	return true
+}
+
+// lineAt 返回鼠标位置对应的逻辑行号；不在内容区或行号越界时返回 -1。
+func (v *diffView) lineAt(posX, posY int) int {
+	if !v.InInnerRect(posX, posY) {
+		return -1
+	}
+	_, innerY, _, _ := v.GetInnerRect()
+	offset, _ := v.GetScrollOffset()
+	line := offset + posY - innerY
+	if line < 0 || line >= len(v.hunkAt) {
+		return -1
+	}
+	return line
+}
+
+// dragLineAt 返回拖拽时鼠标位置对应的逻辑行号，拖出内容区时截断到首行或末行。
+func (v *diffView) dragLineAt(posY int) int {
+	if len(v.hunkAt) == 0 {
+		return -1
+	}
+	_, innerY, _, _ := v.GetInnerRect()
+	offset, _ := v.GetScrollOffset()
+	line := offset + posY - innerY
+	return min(max(line, 0), len(v.hunkAt)-1)
+}
+
+// hunkAtLine 返回行号所属的 hunk；不属于任何 hunk 时返回 nil。
+func (v *diffView) hunkAtLine(line int) *diffHunk {
+	if line < 0 || line >= len(v.hunkAt) {
+		return nil
+	}
+	hunkIndex := v.hunkAt[line]
+	if hunkIndex < 0 {
+		return nil
+	}
+	return &v.hunks[hunkIndex]
+}
+
+// toggleHunk 点击标题块时整块选中 hunk：已经正好选中该 hunk 时清除，否则改为选中全部内容行。
+func (v *diffView) toggleHunk(hunk *diffHunk) {
+	if hunk.contentStart >= hunk.contentEnd {
+		v.clearSelection()
+		return
+	}
+	selectionStart, selectionEnd := v.selectionRange()
+	if selectionStart == hunk.contentStart && selectionEnd == hunk.contentEnd-1 {
+		v.clearSelection()
+		return
+	}
+	v.anchor = hunk.contentStart
+	v.cursor = hunk.contentEnd - 1
+	v.dragging = false
+}
+
+// selectionRange 返回当前选择的逻辑行范围，两端都包含；没有选择时返回 -1, -1。
+func (v *diffView) selectionRange() (int, int) {
+	if v.anchor < 0 || v.cursor < 0 {
+		return -1, -1
+	}
+	if v.anchor <= v.cursor {
+		return v.anchor, v.cursor
+	}
+	return v.cursor, v.anchor
+}
+
+// clearSelection 清除当前选择。
+func (v *diffView) clearSelection() {
+	v.anchor = -1
+	v.cursor = -1
+	v.dragging = false
 }
 
 // treeView 在 tview.TreeView 选中行上补整行底色。
