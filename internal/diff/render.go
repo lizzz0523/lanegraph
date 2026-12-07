@@ -8,41 +8,6 @@ import (
 	"github.com/rivo/uniseg"
 )
 
-// Document 是渲染后的 diff。
-type Document struct {
-	// Text 是带 ANSI 的展示文本，不含末尾换行。
-	Text string
-	// Rows 与 Text 的逻辑行一一对应。
-	Rows []Row
-	// Blocks 记录每个 hunk 在渲染文本中的标题块和内容范围。
-	Blocks []Block
-}
-
-// Row 描述一行渲染文本的来源。
-type Row struct {
-	// OldNo、NewNo 是旧/新版本行号；0 表示该侧不存在。
-	OldNo int
-	NewNo int
-	// Old、New 是这一行对应的完整旧/新内容；折行续行留空。
-	Old string
-	New string
-	// HasOld、HasNew 表示该侧是否存在内容。
-	HasOld bool
-	HasNew bool
-	// WrapOf 是折行续行指向的首个物理行；不是续行时为 -1。
-	WrapOf int
-}
-
-// Block 是一个 hunk 在渲染文本中的行范围，范围为左闭右开。
-type Block struct {
-	// HeaderStart、HeaderEnd 是标题块：上分隔线 + 标题（含折行）+ 下分隔线。
-	HeaderStart int
-	HeaderEnd   int
-	// ContentStart、ContentEnd 是 diff 内容行。
-	ContentStart int
-	ContentEnd   int
-}
-
 // Render 把原始 unified diff 渲染成带 ANSI 颜色的文本。
 func Render(input string, options Options) string {
 	document := RenderDiff(input, options)

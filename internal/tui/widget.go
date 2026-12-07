@@ -607,12 +607,16 @@ func (v *diffView) SetDiff(diff core.Diff) *diffView {
 	return v
 }
 
-// SelectedText 返回选中行的纯文本；没有选择时返回空串。
+// SelectedText 返回选中行整理后的文本；没有结构化 diff 时退回原始选中文本。
 func (v *diffView) SelectedText() string {
 	start, end := v.selectionRange()
 	if start < 0 {
 		return ""
 	}
+	if text, ok := v.diff.FormatRows(start, end); ok {
+		return text
+	}
+
 	lines := strings.Split(v.TextView.GetText(true), "\n")
 	start = min(max(start, 0), len(lines)-1)
 	end = min(max(end, 0), len(lines)-1)

@@ -5221,7 +5221,7 @@ func (t *TUI) copyDiff(view *diffView) {
 		t.statusDone("copy", "no lines selected")
 		return
 	}
-	if !t.clipboard.copyDiff(text) {
+	if !t.clipboard.copy(text) {
 		t.statusDone("copy", "nothing to copy")
 		return
 	}
