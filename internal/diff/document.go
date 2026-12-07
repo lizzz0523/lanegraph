@@ -13,6 +13,12 @@ type Document struct {
 	Rows []Row
 	// Blocks 记录每个 hunk 在渲染文本中的标题块和内容范围。
 	Blocks []Block
+	// NewFile、DeletedFile 表示原始 diff 的旧/新侧是 /dev/null，即新建或删除文件。
+	// 已跟踪文件被清空或原本为空时，某一侧没有内容行，但文件仍然存在。
+	NewFile     bool
+	DeletedFile bool
+	// NewFileMode 是新建文件的权限（如 100755）；补丁里缺少它时 git 会按 100644 建文件。
+	NewFileMode string
 }
 
 // Row 描述一行渲染文本的来源。
@@ -142,13 +148,19 @@ func (d Document) PatchForRows(start, end int, path string, reverse bool) (strin
 	}
 
 	oldLabel, newLabel := "a/"+path, "b/"+path
-	if oldTotal == 0 {
+	// 只有文件本身不存在时才写 /dev/null；否则 git 会把空文件当成新建或删除。
+	if oldTotal == 0 && d.NewFile {
 		oldLabel = "/dev/null"
 	}
-	if newTotal == 0 {
+	if newTotal == 0 && d.DeletedFile {
 		newLabel = "/dev/null"
 	}
-	return "--- " + oldLabel + "\n+++ " + newLabel + "\n" + strings.Join(hunks, ""), true
+	// 新建文件的权限只能写在 git 扩展头里，需要带上 diff --git 行。
+	var header string
+	if oldLabel == "/dev/null" && d.NewFileMode != "" {
+		header = "diff --git a/" + path + " b/" + path + "\nnew file mode " + d.NewFileMode + "\n"
+	}
+	return header + "--- " + oldLabel + "\n+++ " + newLabel + "\n" + strings.Join(hunks, ""), true
 }
 
 // logicalRows 返回 [start,end] 覆盖的逻辑行，折行续行归到首行，按出现顺序排列。

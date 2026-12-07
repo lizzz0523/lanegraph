@@ -275,7 +275,9 @@ func TestDocumentPatchForRowsMultipleHunks(t *testing.T) {
 }
 
 func TestDocumentPatchForRowsNewFile(t *testing.T) {
-	doc := RenderDiff("@@ -0,0 +1,2 @@\n"+
+	doc := RenderDiff("--- /dev/null\n"+
+		"+++ b/f.txt\n"+
+		"@@ -0,0 +1,2 @@\n"+
 		"+a\n"+
 		"+b\n", Options{Width: 80})
 	added := rowWithNew(t, doc, "a")
@@ -294,7 +296,9 @@ func TestDocumentPatchForRowsNewFile(t *testing.T) {
 }
 
 func TestDocumentPatchForRowsDeletedFile(t *testing.T) {
-	doc := RenderDiff("@@ -1,2 +0,0 @@\n"+
+	doc := RenderDiff("--- a/f.txt\n"+
+		"+++ /dev/null\n"+
+		"@@ -1,2 +0,0 @@\n"+
 		"-a\n"+
 		"-b\n", Options{Width: 80})
 	first := rowWithOld(t, doc, "a")

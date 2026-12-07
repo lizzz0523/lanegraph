@@ -135,6 +135,28 @@ func diffRowWithNew(t *testing.T, doc Diff, text string) int {
 	return -1
 }
 
+// applyLocalLines 在 change 的本地 diff 里选中新侧内容从 lines 首项到末项的连续行，
+// 生成补丁并应用到暂存区；lines 为空时选中整份 diff。已暂存的改动反向应用，与 diff 面板一致。
+func applyLocalLines(t *testing.T, repo *testRepo, change FileChange, lines ...string) error {
+	t.Helper()
+	ctx := context.Background()
+	doc, err := GitLocalFileDiff(ctx, repo.dir, change, DiffOptions{Width: 80})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, end := 0, len(doc.Rows)-1
+	if len(lines) > 0 {
+		start = diffRowWithNew(t, doc, lines[0])
+		end = diffRowWithNew(t, doc, lines[len(lines)-1])
+	}
+	reverse := change.Scope == ScopeStaged
+	patch, ok := doc.PatchForRows(start, end, change.Path, reverse)
+	if !ok {
+		t.Fatal("PatchForRows returned ok = false")
+	}
+	return GitApplyPatch(ctx, repo.dir, patch, reverse)
+}
+
 // conflictingRepo 构造两个分支修改同一文件的仓库，返回 main 和 feature 的最新提交。
 func conflictingRepo(t *testing.T) (*testRepo, string, string) {
 	t.Helper()
@@ -1723,151 +1745,153 @@ func TestGitLocalFileDiff(t *testing.T) {
 }
 
 func TestGitApplyPatch(t *testing.T) {
-	repo := newTestRepo(t)
-	ctx := context.Background()
+	t.Run("stage and unstage selected lines", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.txt", "a\nb\nc\n")
+		repo.commit("base")
+		repo.write("a.txt", "a\nx\nb\ny\nc\n")
 
-	repo.write("a.txt", "a\nb\nc\n")
-	repo.commit("base")
-	repo.write("a.txt", "a\nx\nb\ny\nc\n")
+		// 只暂存 x：未选中的 y 不进入索引，工作区保持不变。
+		change := FileChange{Status: "M", Path: "a.txt", Scope: ScopeUnstaged}
+		if err := applyLocalLines(t, repo, change, "x"); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("show", ":a.txt"); got != "a\nx\nb\nc\n" {
+			t.Errorf("index after stage = %q, want %q", got, "a\nx\nb\nc\n")
+		}
+		if got := repo.read("a.txt"); got != "a\nx\nb\ny\nc\n" {
+			t.Errorf("worktree after stage = %q, want untouched", got)
+		}
 
-	// 只把 x 暂存，未选中的 y 不能被带进索引。
-	patch := "--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,3 @@\n a\n+x\n b\n"
-	if err := GitApplyPatch(ctx, repo.dir, patch, false); err != nil {
-		t.Fatal(err)
-	}
-	if got := repo.git("show", ":a.txt"); got != "a\nx\nb\nc\n" {
-		t.Errorf("index after stage = %q, want %q", got, "a\nx\nb\nc\n")
-	}
-	if got := repo.read("a.txt"); got != "a\nx\nb\ny\nc\n" {
-		t.Errorf("worktree after stage = %q, want untouched", got)
-	}
+		// 整个文件暂存后，再从已暂存 diff 里只取消 x；未选中的 y 留在索引里。
+		repo.git("add", "a.txt")
+		change.Scope = ScopeStaged
+		if err := applyLocalLines(t, repo, change, "x"); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("show", ":a.txt"); got != "a\nb\ny\nc\n" {
+			t.Errorf("index after unstage = %q, want %q", got, "a\nb\ny\nc\n")
+		}
+	})
 
-	// 反向应用把 x 从暂存区移回工作区。
-	if err := GitApplyPatch(ctx, repo.dir, patch, true); err != nil {
-		t.Fatal(err)
-	}
-	if got := repo.git("show", ":a.txt"); got != "a\nb\nc\n" {
-		t.Errorf("index after unstage = %q, want %q", got, "a\nb\nc\n")
-	}
+	t.Run("stale patch fails", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.txt", "a\nb\nc\n")
+		repo.commit("base")
 
-	// 上下文不匹配的过期补丁要失败，且不改索引。
-	stale := "--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,3 @@\n a\n+z\n+b\n"
-	if err := GitApplyPatch(ctx, repo.dir, stale, false); err == nil {
-		t.Fatal("stale patch should fail")
-	}
-	if got := repo.git("show", ":a.txt"); got != "a\nb\nc\n" {
-		t.Errorf("index after failed patch = %q, want unchanged", got)
-	}
+		// 上下文不匹配的过期补丁要失败，且不改索引。
+		stale := "--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,3 @@\n a\n+z\n+b\n"
+		if err := GitApplyPatch(context.Background(), repo.dir, stale, false); err == nil {
+			t.Fatal("stale patch should fail")
+		}
+		if got := repo.git("show", ":a.txt"); got != "a\nb\nc\n" {
+			t.Errorf("index after failed patch = %q, want unchanged", got)
+		}
+	})
 
-	// 没有末尾换行的文件要带上 "No newline" 标记才能应用。
-	repo.write("n.txt", "a\nb")
-	repo.commit("no newline")
-	repo.write("n.txt", "a\nB")
-	noEOL := "--- a/n.txt\n+++ b/n.txt\n@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+B\n\\ No newline at end of file\n"
-	if err := GitApplyPatch(ctx, repo.dir, noEOL, false); err != nil {
-		t.Fatal(err)
-	}
-	if got := repo.git("show", ":n.txt"); got != "a\nB" {
-		t.Errorf("index for n.txt = %q, want %q", got, "a\nB")
-	}
+	t.Run("no newline at end of file", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("n.txt", "a\nb")
+		repo.commit("base")
+		repo.write("n.txt", "a\nB")
 
-	// 已暂存的新文件反向应用部分行后，索引里保留其余内容。
-	repo.write("new.txt", "x\ny\nz\n")
-	repo.git("add", "new.txt")
-	newFile := "--- a/new.txt\n+++ b/new.txt\n@@ -1,3 +1,3 @@\n x\n+y\n z\n"
-	if err := GitApplyPatch(ctx, repo.dir, newFile, true); err != nil {
-		t.Fatal(err)
-	}
-	if got := repo.git("show", ":new.txt"); got != "x\nz\n" {
-		t.Errorf("index for new.txt = %q, want %q", got, "x\nz\n")
-	}
+		// 补丁要带上 "No newline" 标记才能应用。
+		if err := applyLocalLines(t, repo, FileChange{Status: "M", Path: "n.txt", Scope: ScopeUnstaged}); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("show", ":n.txt"); got != "a\nB" {
+			t.Errorf("index = %q, want %q", got, "a\nB")
+		}
+	})
 
-	// 未跟踪文件（索引里还没有）也能只把选中的行加入暂存区。
-	repo.write("u.txt", "L1\nL2\nL3\n")
-	newFile = "--- /dev/null\n+++ b/u.txt\n@@ -0,0 +1,2 @@\n+L1\n+L2\n"
-	if err := GitApplyPatch(ctx, repo.dir, newFile, false); err != nil {
-		t.Fatal(err)
-	}
-	if got := repo.git("show", ":u.txt"); got != "L1\nL2\n" {
-		t.Errorf("index for u.txt = %q, want %q", got, "L1\nL2\n")
-	}
-}
+	t.Run("tabs", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.go", "package a\n\nfunc f() {\n\tprintln(\"a\")\n}\n")
+		repo.commit("base")
+		want := "package a\n\nfunc f() {\n\tprintln(\"a\")\n\tprintln(\"b\")\n}\n"
+		repo.write("a.go", want)
 
-func TestGitApplyPatchFromLocalDiff(t *testing.T) {
-	repo := newTestRepo(t)
-	ctx := context.Background()
+		// Go 源码用 tab 缩进，补丁里的上下文必须保留原始 tab。
+		if err := applyLocalLines(t, repo, FileChange{Status: "M", Path: "a.go", Scope: ScopeUnstaged}, "\tprintln(\"b\")"); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("show", ":a.go"); got != want {
+			t.Errorf("index = %q, want %q", got, want)
+		}
+	})
 
-	repo.write("a.txt", "a\nb\nc\n")
-	repo.commit("base")
-	repo.write("a.txt", "a\nx\nb\ny\nc\n")
+	t.Run("new file", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("keep.txt", "k\n")
+		repo.commit("base")
+		repo.write("u.sh", "L1\nL2\nL3\n")
+		if err := os.Chmod(filepath.Join(repo.dir, "u.sh"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 
-	// 用真实的未暂存 diff 生成补丁：只暂存 x，未选中的 y 不进入索引。
-	options := DiffOptions{Width: 80}
-	change := FileChange{Status: "M", Path: "a.txt", Scope: ScopeUnstaged}
-	doc, err := GitLocalFileDiff(ctx, repo.dir, change, options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	row := diffRowWithNew(t, doc, "x")
-	patch, ok := doc.PatchForRows(row, row, change.Path, false)
-	if !ok {
-		t.Fatal("PatchForRows returned ok = false")
-	}
-	if err := GitApplyPatch(ctx, repo.dir, patch, false); err != nil {
-		t.Fatal(err)
-	}
-	if got := repo.git("show", ":a.txt"); got != "a\nx\nb\nc\n" {
-		t.Errorf("index after stage = %q, want %q", got, "a\nx\nb\nc\n")
-	}
+		// 未跟踪文件只暂存前两行，索引里的权限要和工作区一致。
+		if err := applyLocalLines(t, repo, FileChange{Status: "?", Path: "u.sh", Scope: ScopeUntracked}, "L1", "L2"); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("show", ":u.sh"); got != "L1\nL2\n" {
+			t.Errorf("index after stage = %q, want %q", got, "L1\nL2\n")
+		}
+		if got := repo.git("ls-files", "--stage", "u.sh"); !strings.HasPrefix(got, "100755 ") {
+			t.Errorf("index mode = %q, want 100755", got)
+		}
 
-	// 整个文件暂存后，再从已暂存 diff 里只取消 x；未选中的 y 要留在索引里。
-	if err := GitStage(ctx, repo.dir, []FileChange{change}); err != nil {
-		t.Fatal(err)
-	}
-	change.Scope = ScopeStaged
-	doc, err = GitLocalFileDiff(ctx, repo.dir, change, options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	row = diffRowWithNew(t, doc, "x")
-	patch, ok = doc.PatchForRows(row, row, change.Path, true)
-	if !ok {
-		t.Fatal("PatchForRows reverse returned ok = false")
-	}
-	if err := GitApplyPatch(ctx, repo.dir, patch, true); err != nil {
-		t.Fatal(err)
-	}
-	if got := repo.git("show", ":a.txt"); got != "a\nb\ny\nc\n" {
-		t.Errorf("index after unstage = %q, want %q", got, "a\nb\ny\nc\n")
-	}
-}
+		// 已暂存的新文件取消一行后，其余内容留在索引里。
+		staged := FileChange{Status: "A", Path: "u.sh", Scope: ScopeStaged}
+		if err := applyLocalLines(t, repo, staged, "L2"); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("show", ":u.sh"); got != "L1\n" {
+			t.Errorf("index after unstage = %q, want %q", got, "L1\n")
+		}
 
-func TestGitApplyPatchTabs(t *testing.T) {
-	repo := newTestRepo(t)
-	ctx := context.Background()
+		// 取消剩余全部行后，文件回到未跟踪状态。
+		if err := applyLocalLines(t, repo, staged); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("status", "--short", "u.sh"); got != "?? u.sh\n" {
+			t.Errorf("status after unstaging all = %q, want %q", got, "?? u.sh\n")
+		}
+	})
 
-	// Go 源码用 tab 缩进，补丁里的上下文必须保留原始 tab。
-	repo.write("a.go", "package a\n\nfunc f() {\n\tprintln(\"a\")\n}\n")
-	repo.commit("base")
-	repo.write("a.go", "package a\n\nfunc f() {\n\tprintln(\"a\")\n\tprintln(\"b\")\n}\n")
+	t.Run("empty file", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("emptied.txt", "a\nb\n")
+		repo.write("filled.txt", "")
+		repo.commit("base")
 
-	change := FileChange{Status: "M", Path: "a.go", Scope: ScopeUnstaged}
-	doc, err := GitLocalFileDiff(ctx, repo.dir, change, DiffOptions{Width: 80})
-	if err != nil {
-		t.Fatal(err)
-	}
-	row := diffRowWithNew(t, doc, "\tprintln(\"b\")")
-	patch, ok := doc.PatchForRows(row, row, change.Path, false)
-	if !ok {
-		t.Fatal("PatchForRows returned ok = false")
-	}
-	if err := GitApplyPatch(ctx, repo.dir, patch, false); err != nil {
-		t.Fatal(err)
-	}
-	want := "package a\n\nfunc f() {\n\tprintln(\"a\")\n\tprintln(\"b\")\n}\n"
-	if got := repo.git("show", ":a.go"); got != want {
-		t.Errorf("index after stage = %q, want %q", got, want)
-	}
+		// 清空已跟踪文件后暂存全部行：索引里应是空文件，而不是删除文件。
+		repo.write("emptied.txt", "")
+		emptied := FileChange{Status: "M", Path: "emptied.txt", Scope: ScopeUnstaged}
+		if err := applyLocalLines(t, repo, emptied); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("status", "--short", "emptied.txt"); got != "M  emptied.txt\n" {
+			t.Errorf("status after staging emptied file = %q, want %q", got, "M  emptied.txt\n")
+		}
+
+		// 再从已暂存 diff 取消全部行：索引恢复原内容，文件仍被跟踪。
+		emptied.Scope = ScopeStaged
+		if err := applyLocalLines(t, repo, emptied); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("show", ":emptied.txt"); got != "a\nb\n" {
+			t.Errorf("index after unstaging emptied file = %q, want %q", got, "a\nb\n")
+		}
+
+		// 原本为空的已跟踪文件加内容后暂存全部行：不能当成新建文件。
+		repo.write("filled.txt", "x\ny\n")
+		if err := applyLocalLines(t, repo, FileChange{Status: "M", Path: "filled.txt", Scope: ScopeUnstaged}); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("show", ":filled.txt"); got != "x\ny\n" {
+			t.Errorf("index after staging filled file = %q, want %q", got, "x\ny\n")
+		}
+	})
 }
 
 func TestGitStageUnstageDiscard(t *testing.T) {

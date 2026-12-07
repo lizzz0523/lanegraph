@@ -41,6 +41,12 @@ type fileDiff struct {
 	oldPath string
 	newPath string
 	hunks   []diffHunk
+
+	// newFile、deletedFile 表示文件头的旧/新侧是 /dev/null。
+	newFile     bool
+	deletedFile bool
+	// newFileMode 是 "new file mode" 记录的新文件权限，如 100755。
+	newFileMode string
 }
 
 var hunkPattern = regexp.MustCompile(`^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@(.*)$`)
@@ -77,10 +83,14 @@ func parseDiff(input string) []fileDiff {
 		switch {
 		case strings.HasPrefix(line, "diff --git "):
 			flushFile()
+		case strings.HasPrefix(line, "new file mode "):
+			file.newFileMode = strings.TrimPrefix(line, "new file mode ")
 		case strings.HasPrefix(line, "--- "):
 			file.oldPath = cleanPath(strings.TrimPrefix(line, "--- "))
+			file.newFile = file.oldPath == ""
 		case strings.HasPrefix(line, "+++ "):
 			file.newPath = cleanPath(strings.TrimPrefix(line, "+++ "))
+			file.deletedFile = file.newPath == ""
 		case strings.HasPrefix(line, "@@ "):
 			match := hunkPattern.FindStringSubmatch(line)
 			if match == nil {

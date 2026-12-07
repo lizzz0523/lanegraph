@@ -37,7 +37,15 @@ func RenderDiff(input string, options Options) Document {
 			renderHunk(&b, diffHunk, highlighter, options)
 		}
 	}
-	return Document{Text: b.String(), Rows: b.rows, Blocks: b.blocks}
+	// 补丁只针对单个文件生成，新建/删除状态取第一个文件。
+	return Document{
+		Text:        b.String(),
+		Rows:        b.rows,
+		Blocks:      b.blocks,
+		NewFile:     files[0].newFile,
+		DeletedFile: files[0].deletedFile,
+		NewFileMode: files[0].newFileMode,
+	}
 }
 
 func renderHunk(b *builder, hunk diffHunk, highlighter *highlighter, options Options) {
