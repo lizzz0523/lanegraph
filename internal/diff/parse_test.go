@@ -377,7 +377,7 @@ func TestParseDiffNoNewlineMarker(t *testing.T) {
 			" ctx\n")
 
 		checkLines(t, hunk.lines, []diffLine{
-			{kind: deletedLine, text: "old", oldNo: 1},
+			{kind: deletedLine, text: "old", oldNo: 1, oldNoEOL: true},
 			{kind: addedLine, text: "new", newNo: 1},
 			{kind: contextLine, text: "ctx", oldNo: 2, newNo: 2},
 		})
@@ -391,7 +391,7 @@ func TestParseDiffNoNewlineMarker(t *testing.T) {
 
 		checkLines(t, hunk.lines, []diffLine{
 			{kind: deletedLine, text: "old", oldNo: 1},
-			{kind: addedLine, text: "new", newNo: 1},
+			{kind: addedLine, text: "new", newNo: 1, newNoEOL: true},
 		})
 	})
 }

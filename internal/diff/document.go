@@ -1,6 +1,9 @@
 package diff
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // Document 是渲染后的 diff。
 type Document struct {
@@ -23,6 +26,10 @@ type Row struct {
 	// HasOld、HasNew 表示该侧是否存在内容。
 	HasOld bool
 	HasNew bool
+	// OldNoEOL、NewNoEOL 表示该侧内容末尾没有换行符，对应 diff 里的
+	// "\ No newline at end of file"；生成补丁时缺少它会 apply 失败。
+	OldNoEOL bool
+	NewNoEOL bool
 	// WrapOf 是折行续行指向的首个物理行；不是续行时为 -1。
 	WrapOf int
 }
@@ -37,32 +44,12 @@ type Block struct {
 	ContentEnd   int
 }
 
-// FormatRows 把渲染行 [start,end] 整理成 "+++ 新版本 / --- 旧版本" 两段。
+// TextForRows 把渲染行 [start,end] 整理成 "+++ 新版本 / --- 旧版本" 两段。
 // 两个端点都包含；ok 为 false 表示范围内没有 diff 内容。
-func (d Document) FormatRows(start, end int) (string, bool) {
-	if len(d.Rows) == 0 {
-		return "", false
-	}
-	start = min(max(start, 0), len(d.Rows)-1)
-	end = min(max(end, 0), len(d.Rows)-1)
-	if start > end {
-		start, end = end, start
-	}
-
+func (d Document) TextForRows(start, end int) (string, bool) {
 	var oldLines, newLines []string
-	seen := make(map[int]struct{})
-	for line := start; line <= end; line++ {
-		// 折行续行归到首行，保证同一逻辑行只输出一次。
-		first := line
-		if wrap := d.Rows[line].WrapOf; wrap >= 0 {
-			first = wrap
-		}
-		if _, ok := seen[first]; ok {
-			continue
-		}
-		seen[first] = struct{}{}
-
-		row := d.Rows[first]
+	for _, line := range d.logicalRows(start, end) {
+		row := d.Rows[line]
 		if row.HasOld {
 			oldLines = append(oldLines, row.Old)
 		}
@@ -80,4 +67,149 @@ func (d Document) FormatRows(start, end int) (string, bool) {
 	out = append(out, "---")
 	out = append(out, oldLines...)
 	return strings.Join(out, "\n"), true
+}
+
+// PatchForRows 把渲染行 [start,end] 中选中的改动整理成 unified patch 文本。
+// reverse 为 true 时新侧是索引内容（取消暂存），否则旧侧是索引内容（暂存）。
+// 未选中的改动保持在索引侧：索引里有的行输出为上下文，没有的行直接略去。
+// ok 为 false 表示选区里没有可应用的改动。
+func (d Document) PatchForRows(start, end int, path string, reverse bool) (string, bool) {
+	if len(d.Rows) == 0 || path == "" {
+		return "", false
+	}
+	selected := make(map[int]struct{})
+	for _, line := range d.logicalRows(start, end) {
+		selected[line] = struct{}{}
+	}
+
+	var hunks []string
+	oldTotal, newTotal := 0, 0
+	for _, block := range d.Blocks {
+		if block.ContentEnd <= block.ContentStart {
+			continue
+		}
+
+		var body []string
+		oldStart, newStart := 0, 0
+		oldCount, newCount := 0, 0
+		changed := false
+		for _, line := range d.logicalRows(block.ContentStart, block.ContentEnd-1) {
+			row := d.Rows[line]
+			_, picked := selected[line]
+			if picked && !(row.HasOld && row.HasNew && row.Old == row.New) {
+				changed = true
+			}
+			// 起始行取该侧第一条内容行；删除行不消耗新侧行号，
+			// 所以第一条新侧行的 NewNo 就是 hunk 的 newStart，反之亦然。
+			if oldStart == 0 && row.HasOld {
+				oldStart = row.OldNo
+			}
+			if newStart == 0 && row.HasNew {
+				newStart = row.NewNo
+			}
+			for _, out := range patchLines(row, picked, reverse) {
+				body = append(body, out)
+				switch out[0] {
+				case ' ':
+					oldCount++
+					newCount++
+				case '-':
+					oldCount++
+				case '+':
+					newCount++
+				}
+			}
+		}
+		if !changed {
+			continue
+		}
+
+		// 该侧原本没有内容行时 start 为 0；保留未选中的改动后生成了这一侧的
+		// 上下文行（例如只暂存删除文件的一部分），行号要落在第 1 行。
+		if oldStart == 0 && oldCount > 0 {
+			oldStart = 1
+		}
+		if newStart == 0 && newCount > 0 {
+			newStart = 1
+		}
+		oldTotal += oldCount
+		newTotal += newCount
+		hunks = append(hunks, fmt.Sprintf("@@ -%d,%d +%d,%d @@\n%s\n",
+			oldStart, oldCount, newStart, newCount, strings.Join(body, "\n")))
+	}
+	if len(hunks) == 0 {
+		return "", false
+	}
+
+	oldLabel, newLabel := "a/"+path, "b/"+path
+	if oldTotal == 0 {
+		oldLabel = "/dev/null"
+	}
+	if newTotal == 0 {
+		newLabel = "/dev/null"
+	}
+	return "--- " + oldLabel + "\n+++ " + newLabel + "\n" + strings.Join(hunks, ""), true
+}
+
+// logicalRows 返回 [start,end] 覆盖的逻辑行，折行续行归到首行，按出现顺序排列。
+func (d Document) logicalRows(start, end int) []int {
+	if len(d.Rows) == 0 {
+		return nil
+	}
+	start = min(max(start, 0), len(d.Rows)-1)
+	end = min(max(end, 0), len(d.Rows)-1)
+	if start > end {
+		start, end = end, start
+	}
+
+	var rows []int
+	last := -1
+	for line := start; line <= end; line++ {
+		first := line
+		if wrap := d.Rows[line].WrapOf; wrap >= 0 {
+			first = wrap
+		}
+		if first == last {
+			continue
+		}
+		last = first
+		rows = append(rows, first)
+	}
+	return rows
+}
+
+// patchLines 把一行渲染文本转换成补丁行；picked 表示该行在选区里。
+// 未选中的改动要保持在索引侧，索引里不存在的行直接略去。
+func patchLines(row Row, picked, reverse bool) []string {
+	switch {
+	case row.HasOld && row.HasNew && row.Old == row.New:
+		return withNoEOL([]string{" " + row.Old}, row.OldNoEOL || row.NewNoEOL)
+	case row.HasOld && row.HasNew:
+		// 左右对照里配对显示的修改行，新旧内容同时存在。
+		if picked {
+			lines := withNoEOL([]string{"-" + row.Old}, row.OldNoEOL)
+			return withNoEOL(append(lines, "+"+row.New), row.NewNoEOL)
+		}
+		if reverse {
+			return withNoEOL([]string{" " + row.New}, row.NewNoEOL)
+		}
+		return withNoEOL([]string{" " + row.Old}, row.OldNoEOL)
+	case picked && row.HasOld:
+		return withNoEOL([]string{"-" + row.Old}, row.OldNoEOL)
+	case picked && row.HasNew:
+		return withNoEOL([]string{"+" + row.New}, row.NewNoEOL)
+	case row.HasOld && !reverse:
+		return withNoEOL([]string{" " + row.Old}, row.OldNoEOL)
+	case row.HasNew && reverse:
+		return withNoEOL([]string{" " + row.New}, row.NewNoEOL)
+	}
+	return nil
+}
+
+// withNoEOL 在缺少末尾换行的行后追加 diff 标记；少了这一行补丁会 apply 失败。
+func withNoEOL(lines []string, noEOL bool) []string {
+	if !noEOL {
+		return lines
+	}
+	return append(lines, `\ No newline at end of file`)
 }

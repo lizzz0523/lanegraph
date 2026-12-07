@@ -1,8 +1,47 @@
 package diff
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
-func TestDocumentFormatRowsUnified(t *testing.T) {
+// rowWithOld 返回旧侧内容为 text 的渲染行下标。
+func rowWithOld(t *testing.T, doc Document, text string) int {
+	t.Helper()
+	for i, row := range doc.Rows {
+		if row.HasOld && row.Old == text {
+			return i
+		}
+	}
+	t.Fatalf("no row with old content %q", text)
+	return -1
+}
+
+// rowWithNew 返回新侧内容为 text 的渲染行下标。
+func rowWithNew(t *testing.T, doc Document, text string) int {
+	t.Helper()
+	for i, row := range doc.Rows {
+		if row.HasNew && row.New == text {
+			return i
+		}
+	}
+	t.Fatalf("no row with new content %q", text)
+	return -1
+}
+
+// contextRow 返回内容为 text 的上下文行下标。
+func contextRow(t *testing.T, doc Document, text string) int {
+	t.Helper()
+	for i, row := range doc.Rows {
+		if row.HasOld && row.HasNew && row.Old == text && row.New == text {
+			return i
+		}
+	}
+	t.Fatalf("no context row %q", text)
+	return -1
+}
+
+func TestDocumentTextForRowsUnified(t *testing.T) {
 	input := "@@ -1,3 +1,3 @@\n" +
 		" a\n" +
 		"-b\n" +
@@ -12,42 +51,42 @@ func TestDocumentFormatRowsUnified(t *testing.T) {
 	doc := RenderDiff(input, Options{Width: 40})
 	block := doc.Blocks[0]
 
-	text, ok := doc.FormatRows(block.ContentStart, block.ContentEnd-1)
+	text, ok := doc.TextForRows(block.ContentStart, block.ContentEnd-1)
 	if !ok {
-		t.Fatal("FormatRows returned ok = false")
+		t.Fatal("TextForRows returned ok = false")
 	}
 	if want := "+++\na\nB\nc\n---\na\nb\nc"; text != want {
-		t.Errorf("FormatRows = %q, want %q", text, want)
+		t.Errorf("TextForRows = %q, want %q", text, want)
 	}
 
-	text, ok = doc.FormatRows(block.ContentEnd-1, block.ContentStart)
+	text, ok = doc.TextForRows(block.ContentEnd-1, block.ContentStart)
 	if !ok {
-		t.Fatal("FormatRows reversed returned ok = false")
+		t.Fatal("TextForRows reversed returned ok = false")
 	}
 	if want := "+++\na\nB\nc\n---\na\nb\nc"; text != want {
-		t.Errorf("FormatRows reversed = %q, want %q", text, want)
+		t.Errorf("TextForRows reversed = %q, want %q", text, want)
 	}
 
 	deleted := block.ContentStart + 1
-	text, ok = doc.FormatRows(deleted, deleted)
+	text, ok = doc.TextForRows(deleted, deleted)
 	if !ok {
-		t.Fatal("FormatRows deleted-only returned ok = false")
+		t.Fatal("TextForRows deleted-only returned ok = false")
 	}
 	if want := "+++\n---\nb"; text != want {
-		t.Errorf("FormatRows deleted-only = %q, want %q", text, want)
+		t.Errorf("TextForRows deleted-only = %q, want %q", text, want)
 	}
 
 	added := block.ContentStart + 2
-	text, ok = doc.FormatRows(added, added)
+	text, ok = doc.TextForRows(added, added)
 	if !ok {
-		t.Fatal("FormatRows added-only returned ok = false")
+		t.Fatal("TextForRows added-only returned ok = false")
 	}
 	if want := "+++\nB\n---"; text != want {
-		t.Errorf("FormatRows added-only = %q, want %q", text, want)
+		t.Errorf("TextForRows added-only = %q, want %q", text, want)
 	}
 }
 
-func TestDocumentFormatRowsSideBySide(t *testing.T) {
+func TestDocumentTextForRowsSideBySide(t *testing.T) {
 	input := "@@ -1,2 +1,2 @@\n" +
 		" a\n" +
 		"-b\n" +
@@ -56,16 +95,16 @@ func TestDocumentFormatRowsSideBySide(t *testing.T) {
 	doc := RenderDiff(input, Options{Width: 60, SideBySide: true})
 	block := doc.Blocks[0]
 
-	text, ok := doc.FormatRows(block.ContentStart, block.ContentEnd-1)
+	text, ok := doc.TextForRows(block.ContentStart, block.ContentEnd-1)
 	if !ok {
-		t.Fatal("FormatRows returned ok = false")
+		t.Fatal("TextForRows returned ok = false")
 	}
 	if want := "+++\na\nB\n---\na\nb"; text != want {
-		t.Errorf("FormatRows = %q, want %q", text, want)
+		t.Errorf("TextForRows = %q, want %q", text, want)
 	}
 }
 
-func TestDocumentFormatRowsWrapped(t *testing.T) {
+func TestDocumentTextForRowsWrapped(t *testing.T) {
 	input := "@@ -0,0 +1 @@\n" +
 		"+abcdefghijklmnopqrstuvwxyz\n"
 
@@ -76,24 +115,24 @@ func TestDocumentFormatRowsWrapped(t *testing.T) {
 	}
 
 	first := block.ContentStart
-	text, ok := doc.FormatRows(first+1, first+1)
+	text, ok := doc.TextForRows(first+1, first+1)
 	if !ok {
-		t.Fatal("FormatRows continuation returned ok = false")
+		t.Fatal("TextForRows continuation returned ok = false")
 	}
 	if want := "+++\nabcdefghijklmnopqrstuvwxyz\n---"; text != want {
-		t.Errorf("FormatRows continuation = %q, want %q", text, want)
+		t.Errorf("TextForRows continuation = %q, want %q", text, want)
 	}
 
-	text, ok = doc.FormatRows(first, block.ContentEnd-1)
+	text, ok = doc.TextForRows(first, block.ContentEnd-1)
 	if !ok {
-		t.Fatal("FormatRows wrapped rows returned ok = false")
+		t.Fatal("TextForRows wrapped rows returned ok = false")
 	}
 	if want := "+++\nabcdefghijklmnopqrstuvwxyz\n---"; text != want {
-		t.Errorf("FormatRows wrapped rows = %q, want %q", text, want)
+		t.Errorf("TextForRows wrapped rows = %q, want %q", text, want)
 	}
 }
 
-func TestDocumentFormatRowsEmptySelection(t *testing.T) {
+func TestDocumentTextForRowsEmptySelection(t *testing.T) {
 	input := "@@ -1 +1 @@\n" +
 		"-a\n" +
 		"+b\n"
@@ -101,10 +140,253 @@ func TestDocumentFormatRowsEmptySelection(t *testing.T) {
 	doc := RenderDiff(input, Options{Width: 40})
 	block := doc.Blocks[0]
 
-	if _, ok := doc.FormatRows(block.HeaderStart, block.HeaderEnd-1); ok {
-		t.Error("FormatRows header-only returned ok = true")
+	if _, ok := doc.TextForRows(block.HeaderStart, block.HeaderEnd-1); ok {
+		t.Error("TextForRows header-only returned ok = true")
 	}
-	if _, ok := (Document{}).FormatRows(0, 0); ok {
-		t.Error("FormatRows empty document returned ok = true")
+	if _, ok := (Document{}).TextForRows(0, 0); ok {
+		t.Error("TextForRows empty document returned ok = true")
+	}
+}
+
+func TestDocumentPatchForRowsStageInsertion(t *testing.T) {
+	doc := RenderDiff("@@ -1,2 +1,4 @@\n"+
+		" a\n"+
+		"+x\n"+
+		"+y\n"+
+		" b\n", Options{Width: 80})
+	added := rowWithNew(t, doc, "x")
+
+	patch, ok := doc.PatchForRows(added, added, "f.txt", false)
+	if !ok {
+		t.Fatal("PatchForRows returned ok = false")
+	}
+	// 未选中的 y 不能进入暂存区。
+	want := "--- a/f.txt\n" +
+		"+++ b/f.txt\n" +
+		"@@ -1,2 +1,3 @@\n" +
+		" a\n" +
+		"+x\n" +
+		" b\n"
+	if patch != want {
+		t.Errorf("patch = %q, want %q", patch, want)
+	}
+}
+
+func TestDocumentPatchForRowsUnstageInsertion(t *testing.T) {
+	doc := RenderDiff("@@ -1,2 +1,4 @@\n"+
+		" a\n"+
+		"+x\n"+
+		"+y\n"+
+		" b\n", Options{Width: 80})
+	added := rowWithNew(t, doc, "x")
+
+	patch, ok := doc.PatchForRows(added, added, "f.txt", true)
+	if !ok {
+		t.Fatal("PatchForRows returned ok = false")
+	}
+	// 取消暂存时未选中的新增行属于索引侧，要作为上下文保留。
+	want := "--- a/f.txt\n" +
+		"+++ b/f.txt\n" +
+		"@@ -1,3 +1,4 @@\n" +
+		" a\n" +
+		"+x\n" +
+		" y\n" +
+		" b\n"
+	if patch != want {
+		t.Errorf("patch = %q, want %q", patch, want)
+	}
+}
+
+func TestDocumentPatchForRowsUnstageDeletion(t *testing.T) {
+	doc := RenderDiff("@@ -1,4 +1,2 @@\n"+
+		" a\n"+
+		"-b\n"+
+		"-c\n"+
+		" d\n", Options{Width: 80})
+	deleted := rowWithOld(t, doc, "b")
+
+	patch, ok := doc.PatchForRows(deleted, deleted, "f.txt", true)
+	if !ok {
+		t.Fatal("PatchForRows returned ok = false")
+	}
+	// 未选中的删除行不在索引里，直接略去。
+	want := "--- a/f.txt\n" +
+		"+++ b/f.txt\n" +
+		"@@ -1,3 +1,2 @@\n" +
+		" a\n" +
+		"-b\n" +
+		" d\n"
+	if patch != want {
+		t.Errorf("patch = %q, want %q", patch, want)
+	}
+}
+
+func TestDocumentPatchForRowsSideBySideReplace(t *testing.T) {
+	doc := RenderDiff("@@ -1,2 +1,2 @@\n"+
+		" a\n"+
+		"-b\n"+
+		"+B\n", Options{Width: 80, SideBySide: true})
+	replaced := rowWithOld(t, doc, "b")
+
+	patch, ok := doc.PatchForRows(replaced, replaced, "f.txt", false)
+	if !ok {
+		t.Fatal("PatchForRows returned ok = false")
+	}
+	want := "--- a/f.txt\n" +
+		"+++ b/f.txt\n" +
+		"@@ -1,2 +1,2 @@\n" +
+		" a\n" +
+		"-b\n" +
+		"+B\n"
+	if patch != want {
+		t.Errorf("patch = %q, want %q", patch, want)
+	}
+}
+
+func TestDocumentPatchForRowsMultipleHunks(t *testing.T) {
+	doc := RenderDiff("@@ -1,2 +1,3 @@\n"+
+		" a\n"+
+		"+x\n"+
+		" b\n"+
+		"@@ -10,2 +11,3 @@\n"+
+		" j\n"+
+		"+y\n"+
+		" k\n", Options{Width: 80})
+	first := rowWithNew(t, doc, "x")
+	second := rowWithNew(t, doc, "y")
+
+	patch, ok := doc.PatchForRows(first, second, "f.txt", false)
+	if !ok {
+		t.Fatal("PatchForRows returned ok = false")
+	}
+	want := "--- a/f.txt\n" +
+		"+++ b/f.txt\n" +
+		"@@ -1,2 +1,3 @@\n" +
+		" a\n" +
+		"+x\n" +
+		" b\n" +
+		"@@ -10,2 +11,3 @@\n" +
+		" j\n" +
+		"+y\n" +
+		" k\n"
+	if patch != want {
+		t.Errorf("patch = %q, want %q", patch, want)
+	}
+}
+
+func TestDocumentPatchForRowsNewFile(t *testing.T) {
+	doc := RenderDiff("@@ -0,0 +1,2 @@\n"+
+		"+a\n"+
+		"+b\n", Options{Width: 80})
+	added := rowWithNew(t, doc, "a")
+
+	patch, ok := doc.PatchForRows(added, added, "f.txt", false)
+	if !ok {
+		t.Fatal("PatchForRows returned ok = false")
+	}
+	want := "--- /dev/null\n" +
+		"+++ b/f.txt\n" +
+		"@@ -0,0 +1,1 @@\n" +
+		"+a\n"
+	if patch != want {
+		t.Errorf("patch = %q, want %q", patch, want)
+	}
+}
+
+func TestDocumentPatchForRowsDeletedFile(t *testing.T) {
+	doc := RenderDiff("@@ -1,2 +0,0 @@\n"+
+		"-a\n"+
+		"-b\n", Options{Width: 80})
+	first := rowWithOld(t, doc, "a")
+	last := rowWithOld(t, doc, "b")
+
+	// 整份文件都选中时补丁删除索引里的文件。
+	patch, ok := doc.PatchForRows(first, last, "f.txt", false)
+	if !ok {
+		t.Fatal("PatchForRows returned ok = false")
+	}
+	want := "--- a/f.txt\n" +
+		"+++ /dev/null\n" +
+		"@@ -1,2 +0,0 @@\n" +
+		"-a\n" +
+		"-b\n"
+	if patch != want {
+		t.Errorf("patch = %q, want %q", patch, want)
+	}
+
+	// 只选中一部分时其余删除行留在索引里，目标仍是普通文件。
+	patch, ok = doc.PatchForRows(first, first, "f.txt", false)
+	if !ok {
+		t.Fatal("PatchForRows partial returned ok = false")
+	}
+	want = "--- a/f.txt\n" +
+		"+++ b/f.txt\n" +
+		"@@ -1,2 +1,1 @@\n" +
+		"-a\n" +
+		" b\n"
+	if patch != want {
+		t.Errorf("partial patch = %q, want %q", patch, want)
+	}
+}
+
+func TestDocumentPatchForRowsNoNewline(t *testing.T) {
+	doc := RenderDiff("@@ -1,2 +1,2 @@\n"+
+		" a\n"+
+		"-b\n"+
+		"\\ No newline at end of file\n"+
+		"+B\n"+
+		"\\ No newline at end of file\n", Options{Width: 80})
+	deleted := rowWithOld(t, doc, "b")
+	inserted := rowWithNew(t, doc, "B")
+
+	patch, ok := doc.PatchForRows(deleted, inserted, "f.txt", false)
+	if !ok {
+		t.Fatal("PatchForRows returned ok = false")
+	}
+	want := "--- a/f.txt\n" +
+		"+++ b/f.txt\n" +
+		"@@ -1,2 +1,2 @@\n" +
+		" a\n" +
+		"-b\n" +
+		"\\ No newline at end of file\n" +
+		"+B\n" +
+		"\\ No newline at end of file\n"
+	if patch != want {
+		t.Errorf("patch = %q, want %q", patch, want)
+	}
+}
+
+func TestDocumentPatchForRowsWrapped(t *testing.T) {
+	doc := RenderDiff("@@ -0,0 +1 @@\n+abcdefghijklmnopqrstuvwxyz\n", Options{Width: 20})
+	block := doc.Blocks[0]
+	if block.ContentEnd-block.ContentStart < 2 {
+		t.Fatalf("content rows = %d, want wrapped rows", block.ContentEnd-block.ContentStart)
+	}
+
+	// 选中续行也应该按整条逻辑行生成补丁。
+	patch, ok := doc.PatchForRows(block.ContentStart+1, block.ContentStart+1, "f.txt", false)
+	if !ok {
+		t.Fatal("PatchForRows returned ok = false")
+	}
+	if !strings.Contains(patch, "+abcdefghijklmnopqrstuvwxyz\n") {
+		t.Errorf("patch = %q, want the full added line", patch)
+	}
+}
+
+func TestDocumentPatchForRowsNoChanges(t *testing.T) {
+	doc := RenderDiff("@@ -1,2 +1,2 @@\n"+
+		" a\n"+
+		"-b\n"+
+		"+B\n", Options{Width: 80})
+	context := contextRow(t, doc, "a")
+
+	if _, ok := doc.PatchForRows(context, context, "f.txt", false); ok {
+		t.Error("PatchForRows on context rows returned ok = true")
+	}
+	if _, ok := (Document{}).PatchForRows(0, 0, "f.txt", false); ok {
+		t.Error("PatchForRows on empty document returned ok = true")
+	}
+	if _, ok := doc.PatchForRows(0, 0, "", false); ok {
+		t.Error("PatchForRows without path returned ok = true")
 	}
 }

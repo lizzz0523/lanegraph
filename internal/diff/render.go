@@ -121,12 +121,15 @@ func renderUnified(b *builder, hunk diffHunk, highlighter *highlighter, width in
 					row.OldNo, row.NewNo = line.oldNo, line.newNo
 					row.Old, row.New = line.text, line.text
 					row.HasOld, row.HasNew = true, true
+					row.OldNoEOL, row.NewNoEOL = line.oldNoEOL, line.newNoEOL
 				case deletedLine:
 					row.OldNo = line.oldNo
 					row.Old, row.HasOld = line.text, true
+					row.OldNoEOL = line.oldNoEOL
 				case addedLine:
 					row.NewNo = line.newNo
 					row.New, row.HasNew = line.text, true
+					row.NewNoEOL = line.newNoEOL
 				}
 			} else {
 				row.WrapOf = first
@@ -196,10 +199,12 @@ func renderSideBySide(b *builder, hunk diffHunk, highlighter *highlighter, width
 				if row.old != nil {
 					meta.OldNo = row.old.oldNo
 					meta.Old, meta.HasOld = row.old.text, true
+					meta.OldNoEOL = row.old.oldNoEOL
 				}
 				if row.new != nil {
 					meta.NewNo = row.new.newNo
 					meta.New, meta.HasNew = row.new.text, true
+					meta.NewNoEOL = row.new.newNoEOL
 				}
 			} else {
 				meta.WrapOf = first

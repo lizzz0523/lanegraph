@@ -613,7 +613,7 @@ func (v *diffView) SelectedText() string {
 	if start < 0 {
 		return ""
 	}
-	if text, ok := v.diff.FormatRows(start, end); ok {
+	if text, ok := v.diff.TextForRows(start, end); ok {
 		return text
 	}
 
