@@ -390,3 +390,24 @@ func TestDocumentPatchForRowsNoChanges(t *testing.T) {
 		t.Error("PatchForRows without path returned ok = true")
 	}
 }
+
+func TestDocumentRowsKeepTabs(t *testing.T) {
+	doc := RenderDiff("@@ -1,1 +1,1 @@\n-\tfoo\n+\tbar\n", Options{Width: 40})
+	deleted := rowWithOld(t, doc, "\tfoo")
+
+	text, ok := doc.TextForRows(deleted, deleted)
+	if !ok {
+		t.Fatal("TextForRows returned ok = false")
+	}
+	if want := "+++\n---\n\tfoo"; text != want {
+		t.Errorf("TextForRows = %q, want %q", text, want)
+	}
+
+	patch, ok := doc.PatchForRows(deleted, deleted, "f.go", false)
+	if !ok {
+		t.Fatal("PatchForRows returned ok = false")
+	}
+	if !strings.Contains(patch, "-\tfoo\n") {
+		t.Errorf("patch = %q, want the raw tab preserved", patch)
+	}
+}

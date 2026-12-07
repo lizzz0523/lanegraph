@@ -172,3 +172,15 @@ func TestRenderDiffPassthrough(t *testing.T) {
 		t.Errorf("rows = %d, blocks = %d, want empty structure", len(doc.Rows), len(doc.Blocks))
 	}
 }
+
+func TestRenderDiffTabs(t *testing.T) {
+	// 解析保留原始 tab，显示时展开成 4 个空格。
+	doc := RenderDiff("@@ -1,1 +1,1 @@\n-\tfoo\n+\tbar\n", Options{Width: 40})
+	out := stripANSI(doc.Text)
+	if strings.Contains(out, "\t") {
+		t.Errorf("rendered text still contains a tab: %q", out)
+	}
+	if !strings.Contains(out, "    bar") {
+		t.Errorf("rendered text = %q, want tab expanded to 4 spaces", out)
+	}
+}

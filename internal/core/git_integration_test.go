@@ -1842,6 +1842,34 @@ func TestGitApplyPatchFromLocalDiff(t *testing.T) {
 	}
 }
 
+func TestGitApplyPatchTabs(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	// Go 源码用 tab 缩进，补丁里的上下文必须保留原始 tab。
+	repo.write("a.go", "package a\n\nfunc f() {\n\tprintln(\"a\")\n}\n")
+	repo.commit("base")
+	repo.write("a.go", "package a\n\nfunc f() {\n\tprintln(\"a\")\n\tprintln(\"b\")\n}\n")
+
+	change := FileChange{Status: "M", Path: "a.go", Scope: ScopeUnstaged}
+	doc, err := GitLocalFileDiff(ctx, repo.dir, change, DiffOptions{Width: 80})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := diffRowWithNew(t, doc, "\tprintln(\"b\")")
+	patch, ok := doc.PatchForRows(row, row, change.Path, false)
+	if !ok {
+		t.Fatal("PatchForRows returned ok = false")
+	}
+	if err := GitApplyPatch(ctx, repo.dir, patch, false); err != nil {
+		t.Fatal(err)
+	}
+	want := "package a\n\nfunc f() {\n\tprintln(\"a\")\n\tprintln(\"b\")\n}\n"
+	if got := repo.git("show", ":a.go"); got != want {
+		t.Errorf("index after stage = %q, want %q", got, want)
+	}
+}
+
 func TestGitStageUnstageDiscard(t *testing.T) {
 	repo := newTestRepo(t)
 	ctx := context.Background()

@@ -152,7 +152,7 @@ func parseHunkLine(hunk *diffHunk, line string, oldNo, newNo *int) {
 		return
 	}
 
-	item := diffLine{kind: kind, text: strings.ReplaceAll(text, "\t", "    ")}
+	item := diffLine{kind: kind, text: text}
 	switch kind {
 	case contextLine:
 		item.oldNo, item.newNo = *oldNo, *newNo

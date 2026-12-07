@@ -396,14 +396,14 @@ func TestParseDiffNoNewlineMarker(t *testing.T) {
 	})
 }
 
-func TestParseDiffTabExpansion(t *testing.T) {
+func TestParseDiffKeepsTabs(t *testing.T) {
 	hunk := parseSingleHunk(t, "@@ -1,1 +1,1 @@\n"+
 		"-foo\tbar\n"+
 		"+foo\tbaz\n")
 
 	checkLines(t, hunk.lines, []diffLine{
-		{kind: deletedLine, text: "foo    bar", oldNo: 1},
-		{kind: addedLine, text: "foo    baz", newNo: 1},
+		{kind: deletedLine, text: "foo\tbar", oldNo: 1},
+		{kind: addedLine, text: "foo\tbaz", newNo: 1},
 	})
 }
 

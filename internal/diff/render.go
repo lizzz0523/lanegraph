@@ -279,6 +279,13 @@ func wrapSpans(spans []span, width int) [][]span {
 	var cells []cell
 	for _, item := range spans {
 		for _, r := range item.text {
+			// 制表符在终端里的宽度不可控，显示时统一展开成 4 个空格。
+			if r == '\t' {
+				for range 4 {
+					cells = append(cells, cell{r: ' ', fg: item.fg, bg: item.bg})
+				}
+				continue
+			}
 			cells = append(cells, cell{r: r, fg: item.fg, bg: item.bg})
 		}
 	}
