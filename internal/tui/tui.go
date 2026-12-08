@@ -962,7 +962,7 @@ func (t *TUI) setupUI() tview.Primitive {
 			}
 			return nil
 		case keymap.refFastForward:
-			t.fastForwardRef(node)
+			t.fastForwardBranch(node)
 			return nil
 		case keymap.refDelete:
 			t.deleteRef(node)
@@ -2176,8 +2176,8 @@ func (t *TUI) syncBranch(op syncOp) {
 	t.executeSync(op, false)
 }
 
-// fastForwardRef 把选中的本地分支快进到它的 upstream；远端分支和标签不处理。
-func (t *TUI) fastForwardRef(node *tview.TreeNode) {
+// fastForwardBranch 把选中的本地分支快进到它的 upstream；远端分支和标签不处理。
+func (t *TUI) fastForwardBranch(node *tview.TreeNode) {
 	if t.tasks.sync == nil || t.tasks.busy() {
 		return
 	}
@@ -2185,7 +2185,7 @@ func (t *TUI) fastForwardRef(node *tview.TreeNode) {
 	if !ok || branch.Remote {
 		return
 	}
-	t.tasks.sync.Execute(syncOpRequest{state: t.State, op: opFastForward, branch: branch})
+	t.executeFastForward(branch)
 }
 
 // createRefFromCommit 从选中的 commit 创建引用。
@@ -4583,6 +4583,11 @@ func (t *TUI) showStash(req stashRequest, name string, err error) {
 // track 仅对 push 生效，表示同时把远端分支设为 upstream。
 func (t *TUI) executeSync(op syncOp, track bool) {
 	t.tasks.sync.Execute(syncOpRequest{state: t.State, op: op, track: track})
+}
+
+// executeFastForward 把指定本地分支快进到它的 upstream。
+func (t *TUI) executeFastForward(branch core.Branch) {
+	t.tasks.sync.Execute(syncOpRequest{state: t.State, op: opFastForward, branch: branch})
 }
 
 func (t *TUI) showSyncRunning(req syncOpRequest) {
