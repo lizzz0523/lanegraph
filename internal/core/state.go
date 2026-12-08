@@ -439,6 +439,11 @@ func (s *State) ApplyLines(ctx context.Context, change FileChange, lines []LineR
 	return GitApplyLines(ctx, s.Repo, change, lines)
 }
 
+// DiscardLines 丢弃 change 中选中的行；已暂存的改动会同时从索引和工作区重置回 HEAD。
+func (s *State) DiscardLines(ctx context.Context, change FileChange, lines []LineRef) error {
+	return GitDiscardLines(ctx, s.Repo, change, lines)
+}
+
 // Stage 把变更加入暂存区。
 func (s *State) Stage(ctx context.Context, changes []FileChange) error {
 	return GitStage(ctx, s.Repo, changes)

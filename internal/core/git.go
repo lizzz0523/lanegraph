@@ -1715,10 +1715,52 @@ func GitApplyLines(ctx context.Context, repo string, change FileChange, lines []
 	if !ok {
 		return errors.New("diff changed, reload and retry")
 	}
+	return gitApplyPatch(ctx, repo, patch, true, reverse, false)
+}
 
-	args := []string{"apply", "--cached", "--recount", "--whitespace=nowarn"}
+// GitDiscardLines 丢弃 change 中选中的行：未暂存和未跟踪文件只恢复工作区，
+// 已暂存的文件把选中行从索引和工作区一起重置回 HEAD。
+// 与 GitApplyLines 一样重新生成不带 -w 的补丁；选中的行找不到时报错，不改动任何内容。
+func GitDiscardLines(ctx context.Context, repo string, change FileChange, lines []LineRef) error {
+	diff, err := GitLocalFileDiff(ctx, repo, change, DiffOptions{})
+	if err != nil {
+		return err
+	}
+	patch, ok := diff.PatchForLines(lines, change.Path, true)
+	if !ok {
+		return errors.New("diff changed, reload and retry")
+	}
+
+	if change.Scope != ScopeStaged {
+		return gitApplyPatch(ctx, repo, patch, false, true, false)
+	}
+
+	// 已暂存的文件要同时恢复索引和工作区。先检查两边都能应用，
+	// 避免只改了一边就失败；工作区和其他未暂存改动冲突时整体放弃。
+	if err := gitApplyPatch(ctx, repo, patch, true, true, true); err != nil {
+		return err
+	}
+	if err := gitApplyPatch(ctx, repo, patch, false, true, true); err != nil {
+		return err
+	}
+	if err := gitApplyPatch(ctx, repo, patch, false, true, false); err != nil {
+		return err
+	}
+	return gitApplyPatch(ctx, repo, patch, true, true, false)
+}
+
+// gitApplyPatch 把 patch 通过 stdin 交给 git apply；cached 作用于索引，
+// reverse 反向应用，check 只检查不落盘。
+func gitApplyPatch(ctx context.Context, repo, patch string, cached, reverse, check bool) error {
+	args := []string{"apply", "--recount", "--whitespace=nowarn"}
+	if cached {
+		args = append(args, "--cached")
+	}
 	if reverse {
 		args = append(args, "--reverse")
+	}
+	if check {
+		args = append(args, "--check")
 	}
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = repo

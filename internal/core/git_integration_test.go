@@ -158,6 +158,12 @@ func applyLocalLines(t *testing.T, repo *testRepo, change FileChange, lines ...s
 	return GitApplyLines(context.Background(), repo.dir, change, selectedLines(t, repo, change, lines...))
 }
 
+// discardLocalLines 选中 lines 对应的行并丢弃，与 diff 面板按 d 一致。
+func discardLocalLines(t *testing.T, repo *testRepo, change FileChange, lines ...string) error {
+	t.Helper()
+	return GitDiscardLines(context.Background(), repo.dir, change, selectedLines(t, repo, change, lines...))
+}
+
 // conflictingRepo 构造两个分支修改同一文件的仓库，返回 main 和 feature 的最新提交。
 func conflictingRepo(t *testing.T) (*testRepo, string, string) {
 	t.Helper()
@@ -1920,6 +1926,225 @@ func TestGitApplyLines(t *testing.T) {
 		}
 		if got := repo.git("show", ":filled.txt"); got != "x\ny\n" {
 			t.Errorf("index after staging filled file = %q, want %q", got, "x\ny\n")
+		}
+	})
+}
+
+func TestGitDiscardLines(t *testing.T) {
+	t.Run("unstaged insertion", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.txt", "a\nb\nc\n")
+		repo.commit("base")
+		repo.write("a.txt", "a\nx\nb\ny\nc\n")
+
+		change := FileChange{Status: "M", Path: "a.txt", Scope: ScopeUnstaged}
+		if err := discardLocalLines(t, repo, change, "x"); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.read("a.txt"); got != "a\nb\ny\nc\n" {
+			t.Errorf("worktree after discard = %q, want %q", got, "a\nb\ny\nc\n")
+		}
+		if got := repo.git("show", ":a.txt"); got != "a\nb\nc\n" {
+			t.Errorf("index after discard = %q, want unchanged", got)
+		}
+	})
+
+	t.Run("unstaged deletion", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.txt", "a\nb\nc\n")
+		repo.commit("base")
+		repo.write("a.txt", "a\nc\n")
+
+		change := FileChange{Status: "M", Path: "a.txt", Scope: ScopeUnstaged}
+		if err := discardLocalLines(t, repo, change); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.read("a.txt"); got != "a\nb\nc\n" {
+			t.Errorf("worktree after discard = %q, want %q", got, "a\nb\nc\n")
+		}
+	})
+
+	t.Run("staged", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.txt", "a\nb\nc\n")
+		repo.commit("base")
+		repo.write("a.txt", "a\nx\nb\ny\nc\n")
+		repo.git("add", "a.txt")
+
+		change := FileChange{Status: "M", Path: "a.txt", Scope: ScopeStaged}
+		if err := discardLocalLines(t, repo, change, "x"); err != nil {
+			t.Fatal(err)
+		}
+		want := "a\nb\ny\nc\n"
+		if got := repo.git("show", ":a.txt"); got != want {
+			t.Errorf("index after discard = %q, want %q", got, want)
+		}
+		if got := repo.read("a.txt"); got != want {
+			t.Errorf("worktree after discard = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("staged with other unstaged changes", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.txt", "a\nb\nc\nd\ne\nf\ng\nh\n")
+		repo.commit("base")
+		repo.write("a.txt", "a\nX\nc\nd\ne\nf\ng\nh\n")
+		repo.git("add", "a.txt")
+		repo.write("a.txt", "a\nX\nc\nd\ne\nf\ng\nH\n")
+
+		change := FileChange{Status: "M", Path: "a.txt", Scope: ScopeStaged}
+		if err := discardLocalLines(t, repo, change); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("show", ":a.txt"); got != "a\nb\nc\nd\ne\nf\ng\nh\n" {
+			t.Errorf("index after discard = %q, want HEAD content", got)
+		}
+		if got := repo.read("a.txt"); got != "a\nb\nc\nd\ne\nf\ng\nH\n" {
+			t.Errorf("worktree after discard = %q, want other unstaged change kept", got)
+		}
+	})
+
+	t.Run("staged conflicts with unstaged changes", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.txt", "a\nb\nc\n")
+		repo.commit("base")
+		repo.write("a.txt", "a\nX\nc\n")
+		repo.git("add", "a.txt")
+		repo.write("a.txt", "a\nY\nc\n")
+
+		change := FileChange{Status: "M", Path: "a.txt", Scope: ScopeStaged}
+		if err := discardLocalLines(t, repo, change, "X"); err == nil {
+			t.Fatal("discard should fail when the worktree does not match the index")
+		}
+		if got := repo.git("show", ":a.txt"); got != "a\nX\nc\n" {
+			t.Errorf("index after failed discard = %q, want unchanged", got)
+		}
+		if got := repo.read("a.txt"); got != "a\nY\nc\n" {
+			t.Errorf("worktree after failed discard = %q, want unchanged", got)
+		}
+	})
+
+	t.Run("untracked", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("keep.txt", "k\n")
+		repo.commit("base")
+		repo.write("u.txt", "L1\nL2\nL3\n")
+
+		change := FileChange{Status: "?", Path: "u.txt", Scope: ScopeUntracked}
+		if err := discardLocalLines(t, repo, change, "L2"); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.read("u.txt"); got != "L1\nL3\n" {
+			t.Errorf("file after partial discard = %q, want %q", got, "L1\nL3\n")
+		}
+		if got := repo.git("status", "--short", "u.txt"); got != "?? u.txt\n" {
+			t.Errorf("status after partial discard = %q, want untracked", got)
+		}
+
+		// 选中剩余全部行后，未跟踪文件本身也会被删除。
+		if err := discardLocalLines(t, repo, change); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(repo.dir, "u.txt")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("u.txt still exists, err = %v", err)
+		}
+	})
+
+	t.Run("ignore whitespace", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.txt", "a\n  b\nc\n")
+		repo.commit("base")
+		repo.write("a.txt", "a\nb\nc\nd\n")
+
+		// 界面忽略空白，b 不在 diff 里；丢弃 d 时补丁要用索引里的 "  b" 作上下文，
+		// 空白改动本身保持不动。
+		change := FileChange{Status: "M", Path: "a.txt", Scope: ScopeUnstaged}
+		if err := discardLocalLines(t, repo, change, "d"); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.read("a.txt"); got != "a\nb\nc\n" {
+			t.Errorf("worktree after discard = %q, want %q", got, "a\nb\nc\n")
+		}
+	})
+
+	t.Run("staged new file", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("keep.txt", "k\n")
+		repo.commit("base")
+		repo.write("u.txt", "L1\nL2\nL3\n")
+		repo.git("add", "u.txt")
+
+		change := FileChange{Status: "A", Path: "u.txt", Scope: ScopeStaged}
+		if err := discardLocalLines(t, repo, change, "L2"); err != nil {
+			t.Fatal(err)
+		}
+		want := "L1\nL3\n"
+		if got := repo.git("show", ":u.txt"); got != want {
+			t.Errorf("index after partial discard = %q, want %q", got, want)
+		}
+		if got := repo.read("u.txt"); got != want {
+			t.Errorf("worktree after partial discard = %q, want %q", got, want)
+		}
+
+		// 剩余内容也丢弃后，已暂存的新文件从索引和工作区一起删掉。
+		if err := discardLocalLines(t, repo, change); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(repo.dir, "u.txt")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("u.txt still exists, err = %v", err)
+		}
+		if got := repo.git("status", "--short", "u.txt"); got != "" {
+			t.Errorf("status after full discard = %q, want none", got)
+		}
+	})
+
+	t.Run("staged deletion", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.txt", "a\nb\n")
+		repo.commit("base")
+		repo.git("rm", "-q", "a.txt")
+
+		change := FileChange{Status: "D", Path: "a.txt", Scope: ScopeStaged}
+		if err := discardLocalLines(t, repo, change); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.git("show", ":a.txt"); got != "a\nb\n" {
+			t.Errorf("index after discard = %q, want restored", got)
+		}
+		if got := repo.read("a.txt"); got != "a\nb\n" {
+			t.Errorf("worktree after discard = %q, want restored", got)
+		}
+	})
+
+	t.Run("no newline at end of file", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("n.txt", "a\nb")
+		repo.commit("base")
+		repo.write("n.txt", "a\nB")
+
+		change := FileChange{Status: "M", Path: "n.txt", Scope: ScopeUnstaged}
+		if err := discardLocalLines(t, repo, change); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.read("n.txt"); got != "a\nb" {
+			t.Errorf("worktree after discard = %q, want %q", got, "a\nb")
+		}
+	})
+
+	t.Run("changed since display", func(t *testing.T) {
+		repo := newTestRepo(t)
+		repo.write("a.txt", "a\nb\nc\n")
+		repo.commit("base")
+		repo.write("a.txt", "a\nx\nb\nc\n")
+
+		change := FileChange{Status: "M", Path: "a.txt", Scope: ScopeUnstaged}
+		lines := selectedLines(t, repo, change, "x")
+		repo.write("a.txt", "a\nb\nc\nx\n")
+		if err := GitDiscardLines(context.Background(), repo.dir, change, lines); err == nil {
+			t.Fatal("GitDiscardLines should fail after the diff changed")
+		}
+		if got := repo.read("a.txt"); got != "a\nb\nc\nx\n" {
+			t.Errorf("worktree after failed discard = %q, want unchanged", got)
 		}
 	})
 }

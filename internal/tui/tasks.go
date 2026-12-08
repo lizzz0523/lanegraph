@@ -186,10 +186,11 @@ const (
 	opStageLines
 	opUnstageLines
 	opDiscard
+	opDiscardLines
 )
 
 // changeOpRequest 是一次本地变更操作；stage/unstage 可针对目录下的多个文件，
-// stageLines/unstageLines 只处理单个文件，lines 是选中的改动行，
+// stageLines/unstageLines/discardLines 只处理单个文件，lines 是选中的改动行，
 // discard 只对单个文件生效（changes 长度为 1）。
 type changeOpRequest struct {
 	state   *core.State
