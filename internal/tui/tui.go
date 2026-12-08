@@ -828,6 +828,9 @@ func (t *TUI) setupUI() tview.Primitive {
 		case keymap.diffStage:
 			t.toggleLocalLines()
 			return nil
+		case keymap.diffDiscard:
+			t.discardLocalLines()
+			return nil
 		case keymap.copy:
 			t.copyDiff(changeDiff)
 			return nil
@@ -1515,7 +1518,15 @@ func (t *TUI) setupTasks() {
 			case opUnstage:
 				return req.path, state.Unstage(ctx, req.changes)
 			case opStageLines, opUnstageLines:
+				if len(req.changes) == 0 {
+					return req.path, nil
+				}
 				return req.path, state.ApplyLines(ctx, req.changes[0], req.lines)
+			case opDiscardLines:
+				if len(req.changes) == 0 {
+					return req.path, nil
+				}
+				return req.path, state.DiscardLines(ctx, req.changes[0], req.lines)
 			default:
 				if len(req.changes) == 0 {
 					return req.path, nil
@@ -3201,40 +3212,6 @@ func (t *TUI) toggleLocalChange() {
 	t.executeChangeOp(op, changes, folderPath(t.changeList.GetPath(node)), nil)
 }
 
-// toggleLocalLines 把本地变更 diff 中鼠标选中的连续行暂存或取消暂存。
-// 未跟踪、已删除的文件也能按行处理；rename 无法用单文件补丁表达，退回整文件操作。
-func (t *TUI) toggleLocalLines() {
-	if t.tasks.change == nil || t.tasks.localDiff.Running() ||
-		t.tasks.localFiles.Running() || t.tasks.busy() {
-		return
-	}
-	view := t.changeDiff
-	change, isChange := view.GetReference().(core.FileChange)
-	current := t.localChange()
-	switch {
-	case current.Path == "":
-		t.statusDone("change", "select a file")
-		return
-	case !isChange || change.Path != current.Path || change.Scope != current.Scope:
-		t.statusDone("change", "diff is still loading")
-		return
-	case change.OldPath != "":
-		t.statusDone("change", "renames are staged as a whole")
-		return
-	}
-
-	op := opStageLines
-	if change.Scope == core.ScopeStaged {
-		op = opUnstageLines
-	}
-	lines := view.SelectedLines()
-	if len(lines) == 0 {
-		t.statusDone("change", "no changed lines selected")
-		return
-	}
-	t.executeChangeOp(op, []core.FileChange{change}, change.Path, lines)
-}
-
 // discardLocalChange 先弹窗确认，再丢弃当前文件的改动。
 func (t *TUI) discardLocalChange() {
 	if t.tasks.change == nil || t.root == nil || t.promptVisible || t.tasks.localFiles.Running() || t.tasks.busy() {
@@ -3273,6 +3250,89 @@ func (t *TUI) discardLocalChange() {
 		})
 
 	t.setupPrompt(page, prompt)
+}
+
+// toggleLocalLines 把本地变更 diff 中鼠标选中的连续行暂存或取消暂存。
+// 未跟踪、已删除的文件也能按行处理；rename 无法用单文件补丁表达，退回整文件操作。
+func (t *TUI) toggleLocalLines() {
+	if t.tasks.change == nil || t.tasks.localDiff.Running() ||
+		t.tasks.localFiles.Running() || t.tasks.busy() {
+		return
+	}
+	change, lines, ok := t.selectedLocalLines("staged")
+	if !ok {
+		return
+	}
+
+	op := opStageLines
+	if change.Scope == core.ScopeStaged {
+		op = opUnstageLines
+	}
+	t.executeChangeOp(op, []core.FileChange{change}, change.Path, lines)
+}
+
+// discardLocalLines 先弹窗确认，再丢弃本地 diff 中选中的改动行。
+func (t *TUI) discardLocalLines() {
+	if t.tasks.change == nil || t.root == nil || t.promptVisible ||
+		t.tasks.localDiff.Running() || t.tasks.localFiles.Running() || t.tasks.busy() {
+		return
+	}
+	change, lines, ok := t.selectedLocalLines("discarded")
+	if !ok {
+		return
+	}
+
+	var message string
+	switch change.Scope {
+	case core.ScopeStaged:
+		message = fmt.Sprintf("Discard selected changes to %s?\n\nThe selected lines will be reset to HEAD. This cannot be undone.", tview.Escape(change.Path))
+	case core.ScopeUntracked:
+		message = fmt.Sprintf("Discard selected lines of untracked file %s?\n\nThis cannot be undone.", tview.Escape(change.Path))
+	default:
+		message = fmt.Sprintf("Discard selected changes to %s?\n\nThis cannot be undone.", tview.Escape(change.Path))
+	}
+
+	const page = "discard"
+
+	prompt := tview.NewModal().
+		SetText(message).
+		AddButtons([]string{"Cancel", "Discard"}).
+		SetDoneFunc(func(buttonIndex int, _ string) {
+			t.promptVisible = false
+			t.closePopup(page)
+			if buttonIndex == 1 {
+				t.executeChangeOp(opDiscardLines, []core.FileChange{change}, change.Path, lines)
+			}
+		})
+
+	t.setupPrompt(page, prompt)
+}
+
+// selectedLocalLines 返回本地 diff 面板中当前选中的改动行。
+// action 是重命名文件无法按行处理时提示里的动作词，如 "staged"、"discarded"。
+// ok 为 false 时已经在状态栏说明原因。
+func (t *TUI) selectedLocalLines(action string) (core.FileChange, []core.LineRef, bool) {
+	view := t.changeDiff
+	change, isChange := view.GetReference().(core.FileChange)
+	current := t.localChange()
+	switch {
+	case current.Path == "":
+		t.statusDone("change", "select a file")
+		return core.FileChange{}, nil, false
+	case !isChange || change.Path != current.Path || change.Scope != current.Scope:
+		t.statusDone("change", "diff is still loading")
+		return core.FileChange{}, nil, false
+	case change.OldPath != "":
+		t.statusDone("change", "renames are "+action+" as a whole")
+		return core.FileChange{}, nil, false
+	}
+
+	lines := view.SelectedLines()
+	if len(lines) == 0 {
+		t.statusDone("change", "no changed lines selected")
+		return core.FileChange{}, nil, false
+	}
+	return change, lines, true
 }
 
 // toggleWhitespace 切换 diff 是否忽略纯空白改动，并重新加载当前 diff。
@@ -5007,6 +5067,11 @@ func (t *TUI) changeOpLabel(req changeOpRequest, done bool) string {
 			return "unstaged selected lines of " + path
 		}
 		return "unstaging selected lines of " + path
+	case opDiscardLines:
+		if done {
+			return "discarded selected lines of " + path
+		}
+		return "discarding selected lines of " + path
 	default:
 		if done {
 			return "discarded " + path
