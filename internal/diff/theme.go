@@ -30,6 +30,7 @@ var (
 
 	bgDeleted  = ansiBg(59, 35, 35)
 	bgInserted = ansiBg(32, 53, 42)
+	bgMuted    = ansiBg(40, 40, 40)
 
 	fgDeletedNo  = ansiFg(176, 88, 88)
 	bgDeletedNo  = ansiBg(51, 30, 30)

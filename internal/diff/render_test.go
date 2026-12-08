@@ -76,6 +76,29 @@ func TestRenderSideBySide(t *testing.T) {
 	}
 }
 
+func TestWriteEmptyCells(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		dots bool
+		want string
+	}{
+		{"dots", true, "⢕"},
+		{"background", false, " "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			previous := rendersBraille
+			rendersBraille = tc.dots
+			t.Cleanup(func() { rendersBraille = previous })
+
+			var line strings.Builder
+			writeEmptyCells(&line, 5)
+			if got, want := stripANSI(line.String()), strings.Repeat(tc.want, 5); got != want {
+				t.Errorf("writeEmptyCells = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestRenderDiffUnified(t *testing.T) {
 	input := "diff --git a/a.go b/a.go\n" +
 		"--- a/a.go\n" +

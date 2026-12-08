@@ -2,6 +2,7 @@ package diff
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 
@@ -221,28 +222,28 @@ func renderSideBySide(b *builder, hunk diffHunk, highlighter *highlighter, width
 			line := b.beginRow()
 			switch {
 			case row.old == nil:
-				writeStyledCells(line, prefixWidth, "⢕", fgMuted, "")
+				writeEmptyCells(line, prefixWidth)
 			case i == 0:
 				writeLinePrefix(line, row.old.oldNo, oldSign, row.old.kind, lnw)
 			default:
 				writeStyledCells(line, lnw+4, " ", "", oldBg)
 			}
 			if row.old == nil {
-				writeStyledCells(line, contentWidth, "⢕", fgMuted, "")
+				writeEmptyCells(line, contentWidth)
 			} else {
 				writeLineSpans(line, oldChunk, contentWidth, oldBg)
 			}
 
 			switch {
 			case row.new == nil:
-				writeStyledCells(line, prefixWidth, "⢕", fgMuted, "")
+				writeEmptyCells(line, prefixWidth)
 			case i == 0:
 				writeLinePrefix(line, row.new.newNo, newSign, row.new.kind, lnw)
 			default:
 				writeStyledCells(line, lnw+4, " ", "", newBg)
 			}
 			if row.new == nil {
-				writeStyledCells(line, contentWidth, "⢕", fgMuted, "")
+				writeEmptyCells(line, contentWidth)
 			} else {
 				writeLineSpans(line, newChunk, contentWidth, newBg)
 			}
@@ -433,6 +434,25 @@ func writeLinePrefix(line *strings.Builder, number int, sign string, kind lineKi
 	line.WriteString(sign)
 	line.WriteString(" ")
 	line.WriteString(ansiReset)
+}
+
+// rendersBraille 表示终端会自己绘制盲文点（点能铺满单元格高度）。
+// iTerm2、Apple Terminal 等走字体字形，字体回退后点阵往往填不满格子，所以用背景色兜底。
+// 与 tui 的 branchDrawing 一样，在进程启动时按环境变量判断一次。
+var rendersBraille = os.Getenv("KITTY_WINDOW_ID") != "" ||
+	os.Getenv("TERM_PROGRAM") == "ghostty" ||
+	os.Getenv("TERM_PROGRAM") == "WezTerm" ||
+	os.Getenv("TERM_PROGRAM") == "vscode" ||
+	os.Getenv("WEZTERM_PANE") != ""
+
+// writeEmptyCells 用空白铺满 width 个单元格，表示这一侧没有对应内容。
+// 终端自绘盲文点时用点阵，否则用背景色（点阵经字体回退时往往填不满格子）。
+func writeEmptyCells(line *strings.Builder, width int) {
+	if rendersBraille {
+		writeStyledCells(line, width, "⢕", fgMuted, "")
+		return
+	}
+	writeStyledCells(line, width, " ", "", bgMuted)
 }
 
 // writeStyledCells 用 char 填满 width 个单元格，并套上指定的前景色和背景色。
