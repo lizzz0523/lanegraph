@@ -62,14 +62,14 @@ type TUI struct {
 
 	// root 包住整个界面，弹窗作为独立页面叠在 main 上，从而覆盖全屏。
 	root         *tview.Pages
+	sidebar      *tview.Flex
+	mainTabs     *tview.Flex
+	mainPanels   *tview.Pages
 	changeTab    *tview.Button
 	commitTab    *tview.Button
 	worktreeList *refTree
 	refFilter    *tview.TextArea
 	refList      *refTree
-	sidebar      *tview.Flex
-	mainTabs     *tview.Flex
-	mainPanels   *tview.Pages
 	statusBar    *tview.TextView
 	statusRow    *tview.Flex
 	// keybindHint 是状态栏右侧的 “Keybindings: ?” 提示，和 Continue/Abort 互斥显示。
@@ -962,7 +962,7 @@ func (t *TUI) setupUI() tview.Primitive {
 			}
 			return nil
 		case keymap.refFastForward:
-			t.fastForwardRef(node)
+			t.fastForwardBranch(node)
 			return nil
 		case keymap.refDelete:
 			t.deleteRef(node)
@@ -1152,14 +1152,14 @@ func (t *TUI) setupUI() tview.Primitive {
 		AddPage("main", mainPage, true, true)
 
 	t.root = root
+	t.sidebar = sidebar
+	t.mainTabs = mainTabs
+	t.mainPanels = mainPanels
 	t.changeTab = changeTab
 	t.commitTab = commitTab
 	t.worktreeList = worktreeList
 	t.refFilter = refFilter
 	t.refList = refList
-	t.sidebar = sidebar
-	t.mainTabs = mainTabs
-	t.mainPanels = mainPanels
 	t.statusBar = statusBar
 	t.statusRow = statusRow
 	t.keybindHint = keybindHint
@@ -1207,23 +1207,6 @@ func (t *TUI) setupUI() tview.Primitive {
 	t.setFocusBorder(commitDescription.Box, false)
 
 	return root
-}
-
-// setupPrompt 给确认弹窗铺上弹窗底色，并作为独立页面打开。
-// Modal 默认用蓝色 ContrastBackgroundColor，而且 Box、按钮、边框都需要单独覆盖。
-func (t *TUI) setupPrompt(name string, prompt *tview.Modal) {
-	prompt.SetBackgroundColor(colorPopup.cell)
-	prompt.Box.SetBackgroundColor(colorPopup.cell)
-	prompt.Box.SetBorderStyle(tcell.StyleDefault.
-		Foreground(tview.Styles.BorderColor).
-		Background(colorPopup.cell))
-	prompt.SetButtonBackgroundColor(colorPopup.cell)
-	prompt.SetButtonActivatedStyle(tcell.StyleDefault.
-		Background(colorText.cell).
-		Foreground(colorOnAccent.cell))
-
-	t.promptVisible = true
-	t.openPopup(name, prompt, prompt)
 }
 
 // setupAnim 在 app 就绪后绑定同步动画。
@@ -1595,11 +1578,6 @@ func (t *TUI) setupTasks() {
 	})
 }
 
-// setupClipboard 绑定终端 screen，后续按键复制时通过它写入系统剪贴板。
-func (t *TUI) setupClipboard(screen tcell.Screen) {
-	t.clipboard = &clipboard{screen: screen}
-}
-
 // setupNotify 在 app 就绪后启动外部变化监听，终端焦点事件由 screen 转给 notify。
 func (t *TUI) setupNotify(screen *tuiScreen) {
 	notify := &notify{
@@ -1613,6 +1591,28 @@ func (t *TUI) setupNotify(screen *tuiScreen) {
 	notify.onEvent = t.refreshIfNeeded
 	t.notify = notify
 	t.notify.start()
+}
+
+// setupClipboard 绑定终端 screen，后续按键复制时通过它写入系统剪贴板。
+func (t *TUI) setupClipboard(screen tcell.Screen) {
+	t.clipboard = &clipboard{screen: screen}
+}
+
+// setupPrompt 给确认弹窗铺上弹窗底色，并作为独立页面打开。
+// Modal 默认用蓝色 ContrastBackgroundColor，而且 Box、按钮、边框都需要单独覆盖。
+func (t *TUI) setupPrompt(name string, prompt *tview.Modal) {
+	prompt.SetBackgroundColor(colorPopup.cell)
+	prompt.Box.SetBackgroundColor(colorPopup.cell)
+	prompt.Box.SetBorderStyle(tcell.StyleDefault.
+		Foreground(tview.Styles.BorderColor).
+		Background(colorPopup.cell))
+	prompt.SetButtonBackgroundColor(colorPopup.cell)
+	prompt.SetButtonActivatedStyle(tcell.StyleDefault.
+		Background(colorText.cell).
+		Foreground(colorOnAccent.cell))
+
+	t.promptVisible = true
+	t.openPopup(name, prompt, prompt)
 }
 
 // openPopup 记录打开前的焦点，并把弹窗页面覆盖到主界面上。
@@ -1741,13 +1741,6 @@ func (t *TUI) setRefFilter(text string) {
 
 /** EVENT */
 
-// suspend 让 tview 暂时释放终端，再把自己停到后台。
-// 先恢复终端再发 SIGTSTP，shell 才能正常显示提示符；fg 回来后
-// Application.Suspend 会重新进入终端界面并触发整屏重绘。
-func (t *TUI) suspend() {
-	t.app.Suspend(suspendProcess)
-}
-
 // quit 先停止 Task，再等后台 goroutine 退出，最后停止事件循环。
 // 不能在事件循环里同步等待，否则 Post 无法被消费。
 func (t *TUI) quit() {
@@ -1776,6 +1769,13 @@ func (t *TUI) quitForReason(reason string) {
 		t.quitReason = reason
 	}
 	t.quit()
+}
+
+// suspend 让 tview 暂时释放终端，再把自己停到后台。
+// 先恢复终端再发 SIGTSTP，shell 才能正常显示提示符；fg 回来后
+// Application.Suspend 会重新进入终端界面并触发整屏重绘。
+func (t *TUI) suspend() {
+	t.app.Suspend(suspendProcess)
 }
 
 // nextFocus 在当前 tab 的循环顺序里前进 step（±1）。
@@ -2100,14 +2100,6 @@ func (t *TUI) toggleRefSelection(node *tview.TreeNode, mode core.RefSelectMode) 
 	t.setCommits(t.displayCommits())
 }
 
-// syncBranch 拉取当前分支、推送当前分支或拉取远端引用；写操作同一时间只允许一个。
-func (t *TUI) syncBranch(op syncOp) {
-	if t.tasks.sync == nil || t.tasks.busy() {
-		return
-	}
-	t.executeSync(op, false)
-}
-
 // checkoutRef 对选中的分支或标签执行 checkout：
 // 本地分支直接切换；远端分支切换到同名本地分支，不存在时创建跟踪分支；标签进入 detached HEAD。
 func (t *TUI) checkoutRef(node *tview.TreeNode) {
@@ -2176,8 +2168,16 @@ func (t *TUI) applyStash(stash core.Stash) {
 	t.executeApply(stash)
 }
 
-// fastForwardRef 把选中的本地分支快进到它的 upstream；远端分支和标签不处理。
-func (t *TUI) fastForwardRef(node *tview.TreeNode) {
+// syncBranch 拉取当前分支、推送当前分支或拉取远端引用；写操作同一时间只允许一个。
+func (t *TUI) syncBranch(op syncOp) {
+	if t.tasks.sync == nil || t.tasks.busy() {
+		return
+	}
+	t.executeSync(op, false)
+}
+
+// fastForwardBranch 把选中的本地分支快进到它的 upstream；远端分支和标签不处理。
+func (t *TUI) fastForwardBranch(node *tview.TreeNode) {
 	if t.tasks.sync == nil || t.tasks.busy() {
 		return
 	}
@@ -2185,7 +2185,7 @@ func (t *TUI) fastForwardRef(node *tview.TreeNode) {
 	if !ok || branch.Remote {
 		return
 	}
-	t.tasks.sync.Execute(syncOpRequest{state: t.State, op: opFastForward, branch: branch})
+	t.executeFastForward(branch)
 }
 
 // createRefFromCommit 从选中的 commit 创建引用。
@@ -3793,6 +3793,20 @@ func (t *TUI) displayCommits() []core.Commit {
 	return rows
 }
 
+// actionCommit 返回提交列表当前选中的、可执行提交操作的 commit。
+// stash 行只用于查看，不能执行 reset / rebase 等提交操作。
+func (t *TUI) actionCommit() (core.Commit, bool) {
+	row := t.commitList.CurrentItem()
+	if row < 0 || row >= len(t.Commits) {
+		return core.Commit{}, false
+	}
+	commit := t.Commits[row]
+	if commit.IsStash() {
+		return core.Commit{}, false
+	}
+	return commit, true
+}
+
 // setCommits 用 commits 重建提交列表，并按 hash 恢复选中项。
 func (t *TUI) setCommits(commits []core.Commit) {
 	// 按 hash 恢复选中项：topo-order 下刷新可能重排已有提交，不能依赖行号不变。
@@ -3882,20 +3896,6 @@ func (t *TUI) commitRow(hash string) int {
 		}
 	}
 	return -1
-}
-
-// actionCommit 返回提交列表当前选中的、可执行提交操作的 commit。
-// stash 行只用于查看，不能执行 reset / rebase 等提交操作。
-func (t *TUI) actionCommit() (core.Commit, bool) {
-	row := t.commitList.CurrentItem()
-	if row < 0 || row >= len(t.Commits) {
-		return core.Commit{}, false
-	}
-	commit := t.Commits[row]
-	if commit.IsStash() {
-		return core.Commit{}, false
-	}
-	return commit, true
 }
 
 // syncCommitInfoWidth 在 commit 信息面板宽度变化时重排文本。
@@ -4577,42 +4577,17 @@ func (t *TUI) showStash(req stashRequest, name string, err error) {
 	t.reloadLocal()
 }
 
-/** APPLY */
-
-// executeApply 通过 Execute 强制执行，保证每次应用 stash 都真正执行 git 命令。
-func (t *TUI) executeApply(stash core.Stash) {
-	t.tasks.apply.Execute(applyRequest{state: t.State, stash: stash})
-}
-
-func (t *TUI) showApplyRunning(req applyRequest) {
-	t.statusStart("apply", "applying "+req.name())
-}
-
-func (t *TUI) showApply(req applyRequest, _ string, err error) {
-	if err != nil {
-		// git 的错误可能是多行，压成一行避免撑坏单行 statusBar。
-		message := strings.Join(strings.Fields(err.Error()), " ")
-		t.statusDone("apply", "apply failed: "+message)
-	} else {
-		t.statusDone("apply", "applied "+req.name())
-	}
-
-	// stash apply 只改动工作区，stash 本身仍在；切到 Local Changes 查看结果或冲突。
-	if t.activeTab != tabChange {
-		t.switchTab(tabChange)
-	} else {
-		t.reloadRefs()
-		t.reloadLocal()
-	}
-	t.app.SetFocus(t.changeList)
-}
-
 /** SYNC OP */
 
 // executeSync 通过 Execute 强制执行，保证每次按键都真正执行 git 命令。
 // track 仅对 push 生效，表示同时把远端分支设为 upstream。
 func (t *TUI) executeSync(op syncOp, track bool) {
 	t.tasks.sync.Execute(syncOpRequest{state: t.State, op: op, track: track})
+}
+
+// executeFastForward 把指定本地分支快进到它的 upstream。
+func (t *TUI) executeFastForward(branch core.Branch) {
+	t.tasks.sync.Execute(syncOpRequest{state: t.State, op: opFastForward, branch: branch})
 }
 
 func (t *TUI) showSyncRunning(req syncOpRequest) {
@@ -5078,6 +5053,36 @@ func (t *TUI) changeOpLabel(req changeOpRequest, done bool) string {
 		}
 		return "discarding " + path
 	}
+}
+
+/** APPLY */
+
+// executeApply 通过 Execute 强制执行，保证每次应用 stash 都真正执行 git 命令。
+func (t *TUI) executeApply(stash core.Stash) {
+	t.tasks.apply.Execute(applyRequest{state: t.State, stash: stash})
+}
+
+func (t *TUI) showApplyRunning(req applyRequest) {
+	t.statusStart("apply", "applying "+req.name())
+}
+
+func (t *TUI) showApply(req applyRequest, _ string, err error) {
+	if err != nil {
+		// git 的错误可能是多行，压成一行避免撑坏单行 statusBar。
+		message := strings.Join(strings.Fields(err.Error()), " ")
+		t.statusDone("apply", "apply failed: "+message)
+	} else {
+		t.statusDone("apply", "applied "+req.name())
+	}
+
+	// stash apply 只改动工作区，stash 本身仍在；切到 Local Changes 查看结果或冲突。
+	if t.activeTab != tabChange {
+		t.switchTab(tabChange)
+	} else {
+		t.reloadRefs()
+		t.reloadLocal()
+	}
+	t.app.SetFocus(t.changeList)
 }
 
 /** WORKTREE LOCK */

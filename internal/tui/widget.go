@@ -515,7 +515,7 @@ func (v *diffView) Draw(screen tcell.Screen) {
 	}
 	for row := y; row < y+height; row++ {
 		line := key.top + row - y
-		selected := selectionStart >= 0 && line >= selectionStart && line <= selectionEnd
+		selected := selectionStart >= 0 && line >= selectionStart && line <= selectionEnd && !v.isHunkHeader(line)
 		if !selected && line != v.hover {
 			continue
 		}
@@ -683,7 +683,7 @@ func (v *diffView) selectAt(posX, posY int) bool {
 // hoverAt 按鼠标位置更新悬停行；hunk 标题块和分隔线不参与悬停。返回是否发生变化。
 func (v *diffView) hoverAt(posX, posY int) bool {
 	line := v.lineAt(posX, posY)
-	if hunk := v.hunkAtLine(line); hunk != nil && line >= hunk.HeaderStart && line < hunk.HeaderEnd {
+	if v.isHunkHeader(line) {
 		line = -1
 	}
 	if line == v.hover {
@@ -728,6 +728,12 @@ func (v *diffView) hunkAtLine(line int) *core.Block {
 		return nil
 	}
 	return &v.diff.Blocks[hunkIndex]
+}
+
+// isHunkHeader 判断行号是否落在 hunk 标题块（上下分隔线和 @@ 标题）内。
+func (v *diffView) isHunkHeader(line int) bool {
+	hunk := v.hunkAtLine(line)
+	return hunk != nil && line >= hunk.HeaderStart && line < hunk.HeaderEnd
 }
 
 // toggleHunk 点击标题块时整块选中 hunk：已经正好选中该 hunk 时清除，否则改为选中全部内容行。
