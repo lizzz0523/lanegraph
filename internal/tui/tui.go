@@ -310,9 +310,13 @@ func (t *TUI) Run() error {
 		case event.Key() == tcell.KeyCtrlC || (event.Key() == tcell.KeyRune && event.Rune() == keymap.quit && !typing && !t.popupVisible()):
 			t.quit()
 			return nil
-		// Ctrl+Z 像 vim 一样退到后台；输入框里同样生效。
-		case event.Key() == tcell.KeyCtrlZ:
+		// Ctrl+Z 像 vim 一样退到后台；输入框里留给文本撤销。
+		case event.Key() == tcell.KeyCtrlZ && !typing:
 			t.suspend()
+			return nil
+		// Ctrl+A 在 Local Changes 标签页切换 Amend；a 留给 diff 的完整文件视图。
+		case event.Key() == tcell.KeyCtrlA && !typing && !t.popupVisible() && t.activeTab == tabChange:
+			t.toggleAmend()
 			return nil
 		case event.Key() == tcell.KeyF12 && t.Debug && !t.popupVisible():
 			t.openConsole()
@@ -372,11 +376,6 @@ func (t *TUI) Run() error {
 					abortFunc()
 				}
 				return nil
-			case keymap.globalToggleAmend:
-				if t.activeTab == tabChange {
-					t.toggleAmend()
-					return nil
-				}
 			}
 		}
 		return event
@@ -2970,7 +2969,7 @@ func (t *TUI) abortCherryPick() {
 	t.setupPrompt(page, prompt)
 }
 
-// toggleAmend 切换 Amend 勾选状态；键盘 a 和点击 Amend 标签共用。
+// toggleAmend 切换 Amend 勾选状态；键盘 Ctrl+A 和点击 Amend 标签共用。
 func (t *TUI) toggleAmend() {
 	t.amendCheck.SetChecked(!t.amendCheck.IsChecked())
 }
@@ -4312,7 +4311,7 @@ func (t *TUI) diffOptions(view *diffView) core.DiffOptions {
 	return options
 }
 
-// drawDiffBadges 在当前 diff 面板标题右侧画加粗的 W / S / U 提示。
+// drawDiffBadges 在当前 diff 面板标题右侧画加粗的 W / S / A 提示。
 func (t *TUI) drawDiffBadges(screen tcell.Screen) {
 	view := t.diffView()
 	if view == nil {
@@ -4326,10 +4325,10 @@ func (t *TUI) drawDiffBadges(screen tcell.Screen) {
 	if t.SideBySide {
 		parts = append(parts, "S")
 	}
-	// 整文件用 U 表示；其它非默认上下文显示具体行数，避免出现 C1000000。
+	// 整文件用 A 表示；其它非默认上下文显示具体行数，避免出现 C1000000。
 	switch {
 	case t.ContextSize >= core.FullDiffContextSize:
-		parts = append(parts, "U")
+		parts = append(parts, "A")
 	case t.ContextSize != core.DefaultDiffContextSize:
 		parts = append(parts, fmt.Sprintf("C%d", t.ContextSize))
 	}

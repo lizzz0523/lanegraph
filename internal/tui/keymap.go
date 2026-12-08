@@ -22,7 +22,6 @@ var keymap = struct {
 	globalStash          rune
 	globalContinue       rune
 	globalAbort          rune
-	globalToggleAmend    rune
 
 	refPrimary     rune
 	refDelete      rune
@@ -87,7 +86,6 @@ var keymap = struct {
 	globalStash:          'S',
 	globalContinue:       'C',
 	globalAbort:          'A',
-	globalToggleAmend:    'a',
 
 	refPrimary:     ' ',
 	refDelete:      'd',
@@ -128,7 +126,7 @@ var keymap = struct {
 	diffSideBySide:  's',
 	diffContextDown: '[',
 	diffContextUp:   ']',
-	diffFullContext: 'u',
+	diffFullContext: 'a',
 	diffStage:       ' ',
 	diffDiscard:     'd',
 
@@ -172,7 +170,7 @@ var keyBindings = []struct {
 		{keyLabel(keymap.globalStash), "Stash local changes on Local Changes tab"},
 		{keyLabel(keymap.globalContinue), "Continue unfinished rebase, merge, squash, revert or cherry-pick"},
 		{keyLabel(keymap.globalAbort), "Abort unfinished rebase, merge, squash, revert or cherry-pick"},
-		{keyLabel(keymap.globalToggleAmend), "Toggle amend on Local Changes tab"},
+		{"Ctrl+A", "Toggle amend on Local Changes tab"},
 	}},
 	{"Sidebar", []keyBinding{
 		{keyLabel(keymap.refPrimary), "Checkout branch or tag, apply stash"},
