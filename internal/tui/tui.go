@@ -3536,6 +3536,14 @@ func (t *TUI) applyRefs(refs core.Refs) {
 	t.CherryPicking = refs.CherryPicking
 }
 
+// refNode 返回引用 name 对应的节点，分支和标签都会匹配；name 为空或不存在时返回 nil。
+func (t *TUI) refNode(name string) *tview.TreeNode {
+	if t.refList == nil {
+		return nil
+	}
+	return findRefNode(t.refList.GetRoot(), name)
+}
+
 // currentRef 返回引用列表当前选中节点的名字；分组标题和目录返回空。
 func (t *TUI) currentRef() string {
 	if t.refList == nil {
@@ -3546,14 +3554,6 @@ func (t *TUI) currentRef() string {
 		return ""
 	}
 	return refName(node)
-}
-
-// refNode 返回引用 name 对应的节点，分支和标签都会匹配；name 为空或不存在时返回 nil。
-func (t *TUI) refNode(name string) *tview.TreeNode {
-	if t.refList == nil {
-		return nil
-	}
-	return findRefNode(t.refList.GetRoot(), name)
 }
 
 // pruneRefSelection 删除 RefSelection 中已不存在的分支名，返回是否有变化。
@@ -4448,6 +4448,36 @@ func (t *TUI) showStash(req stashRequest, name string, err error) {
 	t.reloadLocal()
 }
 
+/** APPLY */
+
+// executeApply 通过 Execute 强制执行，保证每次应用 stash 都真正执行 git 命令。
+func (t *TUI) executeApply(stash core.Stash) {
+	t.tasks.apply.Execute(applyRequest{state: t.State, stash: stash})
+}
+
+func (t *TUI) showApplyRunning(req applyRequest) {
+	t.statusStart("apply", "applying "+req.name())
+}
+
+func (t *TUI) showApply(req applyRequest, _ string, err error) {
+	if err != nil {
+		// git 的错误可能是多行，压成一行避免撑坏单行 statusBar。
+		message := strings.Join(strings.Fields(err.Error()), " ")
+		t.statusDone("apply", "apply failed: "+message)
+	} else {
+		t.statusDone("apply", "applied "+req.name())
+	}
+
+	// stash apply 只改动工作区，stash 本身仍在；切到 Local Changes 查看结果或冲突。
+	if t.activeTab != tabChange {
+		t.switchTab(tabChange)
+	} else {
+		t.reloadRefs()
+		t.reloadLocal()
+	}
+	t.app.SetFocus(t.changeList)
+}
+
 /** SYNC OP */
 
 // executeSync 通过 Execute 强制执行，保证每次按键都真正执行 git 命令。
@@ -4924,36 +4954,6 @@ func (t *TUI) changeOpLabel(req changeOpRequest, done bool) string {
 		}
 		return "discarding " + path
 	}
-}
-
-/** APPLY */
-
-// executeApply 通过 Execute 强制执行，保证每次应用 stash 都真正执行 git 命令。
-func (t *TUI) executeApply(stash core.Stash) {
-	t.tasks.apply.Execute(applyRequest{state: t.State, stash: stash})
-}
-
-func (t *TUI) showApplyRunning(req applyRequest) {
-	t.statusStart("apply", "applying "+req.name())
-}
-
-func (t *TUI) showApply(req applyRequest, _ string, err error) {
-	if err != nil {
-		// git 的错误可能是多行，压成一行避免撑坏单行 statusBar。
-		message := strings.Join(strings.Fields(err.Error()), " ")
-		t.statusDone("apply", "apply failed: "+message)
-	} else {
-		t.statusDone("apply", "applied "+req.name())
-	}
-
-	// stash apply 只改动工作区，stash 本身仍在；切到 Local Changes 查看结果或冲突。
-	if t.activeTab != tabChange {
-		t.switchTab(tabChange)
-	} else {
-		t.reloadRefs()
-		t.reloadLocal()
-	}
-	t.app.SetFocus(t.changeList)
 }
 
 /** WORKTREE LOCK */
