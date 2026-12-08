@@ -224,12 +224,12 @@ var keyBindings = []struct {
 		{keyLabel(keymap.copy), "Copy file or folder path"},
 	}},
 	{"File Diff", []keyBinding{
+		{keyLabel(keymap.diffStage), "Stage or unstage selected lines"},
+		{keyLabel(keymap.diffDiscard), "Discard selected lines"},
 		{keyLabel(keymap.diffWhitespace), "Toggle whitespace"},
 		{keyLabel(keymap.diffSideBySide), "Toggle side-by-side view"},
 		{keyLabel(keymap.diffFullContext), "Toggle full file diff"},
 		{keyLabel(keymap.diffContextDown) + " / " + keyLabel(keymap.diffContextUp), "Decrease or increase diff context"},
-		{keyLabel(keymap.diffStage), "Stage or unstage selected lines"},
-		{keyLabel(keymap.diffDiscard), "Discard selected lines"},
 		{keyLabel(keymap.copy), "Copy selected lines"},
 	}},
 	{"Navigation", []keyBinding{
