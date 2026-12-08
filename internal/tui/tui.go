@@ -115,8 +115,8 @@ type TUI struct {
 	pendingCommit     pending           // 下次 commits 刷新后要恢复的提交选中项
 	refFilterText     string            // 引用过滤条件的真实状态；refFilter 控件只负责输入和展示
 	refFolderExpanded map[string]bool   // 用户手动展开过的引用树目录，按目录 key 记录
-	refMarquee        *refMarquee       // 引用列表当前的跑马灯状态；nil 表示没有
-	refHover          *refHover         // 鼠标停稳后待启动的跑马灯；nil 表示没有
+	hoverMarquee      *hoverMarquee     // 树列表当前的跑马灯状态；nil 表示没有
+	hover             *hover            // 鼠标停稳后待启动的跑马灯；nil 表示没有
 	syncSpinner       syncSpinner       // 分支同步动画状态；未播放时 frame 返回空串
 	syncRef           string            // 当前播放同步动画的分支名
 	statusMsg         string            // 最近一次操作结果，进行中项清空后保留
@@ -167,7 +167,7 @@ func (t *TUI) Run() error {
 		SetRoot(t.setupUI(), true).
 		EnableMouse(true)
 
-	// 鼠标移动只用来驱动引用列表的跑马灯，其它鼠标事件原样放行。
+	// 鼠标移动只用来驱动树列表的跑马灯，其它鼠标事件原样放行。
 	// 滚轮滚动时指针不动，不会产生 MouseMove，需要在这里主动取消跑马灯；
 	// 滚动本身会触发一次绘制，所以不用 ForceDraw。
 	app.SetMouseCapture(func(event *tcell.EventMouse, action tview.MouseAction) (*tcell.EventMouse, tview.MouseAction) {
@@ -178,10 +178,10 @@ func (t *TUI) Run() error {
 		x, y := event.Position()
 		switch action {
 		case tview.MouseMove:
-			t.hoverRef(x, y)
+			t.trackHover(x, y)
 		case tview.MouseScrollUp, tview.MouseScrollDown:
-			if t.refList != nil && t.refList.InRect(x, y) {
-				t.stopRefMarquee()
+			if tree, _, _ := t.marqueeTreeAt(x, y); tree != nil {
+				t.stopMarquee()
 			}
 		}
 		return event, action
@@ -1750,7 +1750,7 @@ func (t *TUI) quit() {
 
 	// 先停掉动画，避免 ticker 在 app.Stop 之后继续投递更新。
 	t.stopSyncSpinner()
-	t.stopRefMarquee()
+	t.stopMarquee()
 
 	// Close 是非阻塞的，先阻止新的请求并取消在途 Run。
 	t.tasks.close()
@@ -1921,6 +1921,7 @@ func (t *TUI) refreshWorktrees(selected string) {
 	if t.worktreeList == nil || t.sidebar == nil {
 		return
 	}
+	t.stopMarquee()
 
 	// 重建前记下光标所在的 worktree，刷新后按路径恢复，避免总是跳回主工作区。
 	if selected == "" {
@@ -2039,7 +2040,7 @@ func (t *TUI) refreshRefs(selected string) {
 	if t.refList == nil {
 		return
 	}
-	t.stopRefMarquee()
+	t.stopMarquee()
 
 	filter := strings.ToLower(strings.TrimSpace(t.refFilterText))
 
@@ -2368,41 +2369,6 @@ func (t *TUI) deleteRef(node *tview.TreeNode) {
 		})
 
 	t.setupPrompt(page, prompt)
-}
-
-// hoverRef 按鼠标位置更新引用列表的跑马灯：同一行内移动不重启，换行或离开引用树时停止；
-// 新行要停留 refHoverDelay 后才开始滚动，避免鼠标扫过时每行都触发。
-func (t *TUI) hoverRef(x, y int) {
-	node, _ := t.refNodeAt(x, y)
-
-	if m := t.refMarquee; m != nil {
-		if m.x == x && m.y == y {
-			return
-		}
-		if m.node == node {
-			m.x, m.y = x, y
-			return
-		}
-	}
-
-	// 同一行内移动时保留倒计时，从进入这一行开始计算停留时间。
-	if h := t.refHover; h != nil && node != nil && h.node == node {
-		h.x, h.y = x, y
-		return
-	}
-	t.cancelRefHover()
-
-	// 鼠标移动不会让 tview 自动重绘，停止后要主动刷一次才能恢复未滚动的文本。
-	stopped := t.refMarquee != nil
-	t.stopRefMarquee()
-	if stopped {
-		t.app.ForceDraw()
-	}
-
-	if node == nil || t.popupVisible() {
-		return
-	}
-	t.scheduleRefHover(node, x, y)
 }
 
 // refreshCommit 刷新选中 commit 的信息，并异步请求文件列表。
@@ -3590,23 +3556,6 @@ func (t *TUI) refNode(name string) *tview.TreeNode {
 	return findRefNode(t.refList.GetRoot(), name)
 }
 
-// refNodeAt 返回引用列表内坐标对应的节点和层级；不在列表内或行越界时返回 nil。
-func (t *TUI) refNodeAt(x, y int) (*tview.TreeNode, int) {
-	innerX, innerY, width, height := t.refList.GetInnerRect()
-	if x < innerX || x >= innerX+width || y < innerY || y >= innerY+height {
-		return nil, 0
-	}
-	root := t.refList.GetRoot()
-	if root == nil {
-		return nil, 0
-	}
-	row := t.refList.GetScrollOffset() + y - innerY
-	if row < 0 {
-		return nil, 0
-	}
-	return visibleRefNode(root, row)
-}
-
 // pruneRefSelection 删除 RefSelection 中已不存在的分支名，返回是否有变化。
 func (t *TUI) pruneRefSelection() bool {
 	if len(t.RefSelection) == 0 {
@@ -3624,83 +3573,6 @@ func (t *TUI) pruneRefSelection() bool {
 		}
 	}
 	return changed
-}
-
-// scheduleRefHover 在鼠标停留 refHoverDelay 后启动跑马灯；期间换行或离开会取消。
-func (t *TUI) scheduleRefHover(node *tview.TreeNode, x, y int) {
-	h := &refHover{node: node, x: x, y: y}
-	t.refHover = h
-	h.timer = time.AfterFunc(refHoverDelay, func() {
-		t.app.QueueUpdateDraw(func() {
-			if t.refHover != h {
-				return
-			}
-			t.refHover = nil
-			// 滚轮可以让指针下的行变化但不产生 MouseMove，位置要重新解析一次。
-			current, level := t.refNodeAt(h.x, h.y)
-			if current != h.node || t.popupVisible() {
-				return
-			}
-			t.startRefMarquee(current, h.x, h.y, level)
-		})
-	})
-}
-
-// cancelRefHover 取消还没到时间的跑马灯启动。
-func (t *TUI) cancelRefHover() {
-	if t.refHover == nil {
-		return
-	}
-	t.refHover.timer.Stop()
-	t.refHover = nil
-}
-
-// refMarqueeLabel 返回引用节点固定不动的图标 markup 和需要滚动的纯文本名字；
-// 分组标题和目录没有可滚动的名字。
-func (t *TUI) refMarqueeLabel(node *tview.TreeNode) (string, string, bool, bool) {
-	switch ref := node.GetReference().(type) {
-	case core.Branch:
-		prefix := branchPrefix(ref, t.RefSelection[ref.Name], t.HeadBranch, t.syncRef, t.syncSpinner.frame())
-		isHead := isBranchHead(ref, t.HeadBranch)
-		return prefix, refLabel(ref.LocalName()), isHead, true
-	case core.Tag:
-		return "", refLabel(ref.Name), false, true
-	case core.Stash:
-		return "", ref.Subject, false, true
-	}
-	return "", "", false, false
-}
-
-// refMarqueeWidth 返回引用列表里层级为 level 的节点可用的文本宽度。
-// 树关闭了 graphics，节点按 tview 默认缩进，每深一层少 2 列。
-func (t *TUI) refMarqueeWidth(level int) int {
-	_, _, width, _ := t.refList.GetInnerRect()
-	return width - (level-1)*2
-}
-
-// startRefMarquee 在节点上启动跑马灯；内容在宽度内放得下时不启动。
-func (t *TUI) startRefMarquee(node *tview.TreeNode, x, y, level int) {
-	prefix, name, isHead, ok := t.refMarqueeLabel(node)
-	if !ok {
-		return
-	}
-	m := &refMarquee{node: node, x: x, y: y}
-	if !m.begin(t, prefix, name, isHead, level) {
-		return
-	}
-	t.refMarquee = m
-}
-
-// stopRefMarquee 停止跑马灯并把节点文本恢复成未滚动的样子；
-// 尚未启动的待定项也一并取消。
-func (t *TUI) stopRefMarquee() {
-	t.cancelRefHover()
-	m := t.refMarquee
-	if m == nil {
-		return
-	}
-	t.refMarquee = nil
-	m.stop()
 }
 
 /** COMMIT */
@@ -4745,8 +4617,8 @@ func (t *TUI) renderSyncIndicator() {
 	if !ok {
 		return
 	}
-	if t.refMarquee != nil && t.refMarquee.node == node {
-		t.stopRefMarquee()
+	if t.hoverMarquee != nil && t.hoverMarquee.node == node {
+		t.stopMarquee()
 	}
 	node.SetText(branchLabel(branch, t.RefSelection[branch.Name], t.HeadBranch, t.syncRef, t.syncSpinner.frame()))
 }
@@ -5163,8 +5035,7 @@ func (t *TUI) showWorktreeSwitch(req worktreeSwitchRequest, res worktreeSwitchRe
 	}
 
 	t.stopSyncSpinner()
-	t.stopRefMarquee()
-	t.cancelRefHover()
+	t.stopMarquee()
 
 	// 旧任务持有旧的 State 指针；WithRepo 返回新 State，旧 State 保持不变。
 	t.State = req.state
@@ -5353,6 +5224,157 @@ func (t *TUI) copyDiff(view *diffView) {
 		return
 	}
 	t.statusDone("copy", "copied diff")
+}
+
+/** HOVER */
+
+// trackHover 按鼠标位置更新树列表的跑马灯：同一行内移动不重启，换行或离开树时停止；
+// 新行要停留 hoverDelay 后才开始滚动，避免鼠标扫过时每行都触发。
+func (t *TUI) trackHover(x, y int) {
+	tree, node, _ := t.marqueeTreeAt(x, y)
+
+	if m := t.hoverMarquee; m != nil {
+		if m.x == x && m.y == y {
+			return
+		}
+		if m.tree == tree && m.node == node {
+			m.x, m.y = x, y
+			return
+		}
+	}
+
+	// 同一行内移动时保留倒计时，从进入这一行开始计算停留时间。
+	if h := t.hover; h != nil && node != nil && h.tree == tree && h.node == node {
+		h.x, h.y = x, y
+		return
+	}
+	t.cancelHover()
+
+	// 鼠标移动不会让 tview 自动重绘，停止后要主动刷一次才能恢复未滚动的文本。
+	stopped := t.hoverMarquee != nil
+	t.stopMarquee()
+	if stopped {
+		t.app.ForceDraw()
+	}
+
+	if node == nil || t.popupVisible() {
+		return
+	}
+	t.scheduleHover(tree, node, x, y)
+}
+
+// scheduleHover 在鼠标停留 hoverDelay 后启动跑马灯；期间换行或离开会取消。
+func (t *TUI) scheduleHover(tree *refTree, node *tview.TreeNode, x, y int) {
+	h := &hover{tree: tree, node: node, x: x, y: y}
+	t.hover = h
+	h.timer = time.AfterFunc(hoverDelay, func() {
+		t.app.QueueUpdateDraw(func() {
+			if t.hover != h {
+				return
+			}
+			t.hover = nil
+			// 滚轮可以让指针下的行变化但不产生 MouseMove，位置要重新解析一次。
+			current, level := t.marqueeNodeAt(tree, h.x, h.y)
+			if current != h.node || t.popupVisible() {
+				return
+			}
+			t.startMarquee(tree, current, h.x, h.y, level)
+		})
+	})
+}
+
+// cancelHover 取消还没到时间的跑马灯启动。
+func (t *TUI) cancelHover() {
+	if t.hover == nil {
+		return
+	}
+	t.hover.timer.Stop()
+	t.hover = nil
+}
+
+// marqueeNodeAt 返回树列表内坐标对应的节点和层级；不在列表内或行越界时返回 nil。
+func (t *TUI) marqueeNodeAt(tree *refTree, x, y int) (*tview.TreeNode, int) {
+	if tree == nil {
+		return nil, 0
+	}
+	innerX, innerY, width, height := tree.GetInnerRect()
+	if x < innerX || x >= innerX+width || y < innerY || y >= innerY+height {
+		return nil, 0
+	}
+	root := tree.GetRoot()
+	if root == nil {
+		return nil, 0
+	}
+	row := tree.GetScrollOffset() + y - innerY
+	if row < 0 {
+		return nil, 0
+	}
+	return visibleNode(root, row)
+}
+
+// marqueeTreeAt 返回指针所在的树列表及对应节点和层级；不在任何树列表内时返回 nil。
+func (t *TUI) marqueeTreeAt(x, y int) (*refTree, *tview.TreeNode, int) {
+	for _, tree := range []*refTree{t.refList, t.worktreeList} {
+		if tree == nil || !tree.InRect(x, y) {
+			continue
+		}
+		node, level := t.marqueeNodeAt(tree, x, y)
+		return tree, node, level
+	}
+	return nil, nil, 0
+}
+
+// marqueeLabel 返回节点固定不动的图标 markup 和需要滚动的纯文本名字；
+// 按节点的 reference 类型取对应的显示文本，分组标题和目录没有可滚动的名字。
+func (t *TUI) marqueeLabel(node *tview.TreeNode) (string, string, bool, bool) {
+	switch ref := node.GetReference().(type) {
+	case core.Worktree:
+		return worktreePrefix(ref), filepath.Base(ref.Path), ref.Current, true
+	case core.Branch:
+		prefix := branchPrefix(ref, t.RefSelection[ref.Name], t.HeadBranch, t.syncRef, t.syncSpinner.frame())
+		isHead := isBranchHead(ref, t.HeadBranch)
+		return prefix, refLabel(ref.LocalName()), isHead, true
+	case core.Tag:
+		return "", refLabel(ref.Name), false, true
+	case core.Stash:
+		return "", ref.Subject, false, true
+	}
+	return "", "", false, false
+}
+
+// marqueeWidth 返回树列表里层级为 level 的节点可用的文本宽度。
+// 树关闭了 graphics，节点按 tview 默认缩进，每深一层少 2 列。
+func (t *TUI) marqueeWidth(tree *refTree, level int) int {
+	if tree == nil {
+		return 0
+	}
+	_, _, width, _ := tree.GetInnerRect()
+	return width - (level-1)*2
+}
+
+// startMarquee 在节点上启动跑马灯；内容在宽度内放得下时不启动。
+func (t *TUI) startMarquee(tree *refTree, node *tview.TreeNode, x, y, level int) {
+	prefix, name, bold, ok := t.marqueeLabel(node)
+	if !ok {
+		return
+	}
+	m := &hoverMarquee{tree: tree, node: node, x: x, y: y}
+	if !m.begin(t, prefix, name, bold, level) {
+		return
+	}
+	t.hoverMarquee = m
+}
+
+// stopMarquee 停止跑马灯并把节点文本恢复成未滚动的样子；
+// 尚未启动的待定项也一并取消。
+func (t *TUI) stopMarquee() {
+	t.cancelHover()
+	m := t.hoverMarquee
+	if m == nil {
+		return
+	}
+	t.hoverMarquee = nil
+	m.stop()
 }
 
 /** STATUS */
