@@ -5274,7 +5274,7 @@ func (t *TUI) scheduleHover(tree *refTree, node *tview.TreeNode, x, y int) {
 			}
 			t.hover = nil
 			// 滚轮可以让指针下的行变化但不产生 MouseMove，位置要重新解析一次。
-			current, level := t.marqueeNodeAt(tree, h.x, h.y)
+			current, level := marqueeNodeAt(tree, h.x, h.y)
 			if current != h.node || t.popupVisible() {
 				return
 			}
@@ -5292,33 +5292,13 @@ func (t *TUI) cancelHover() {
 	t.hover = nil
 }
 
-// marqueeNodeAt 返回树列表内坐标对应的节点和层级；不在列表内或行越界时返回 nil。
-func (t *TUI) marqueeNodeAt(tree *refTree, x, y int) (*tview.TreeNode, int) {
-	if tree == nil {
-		return nil, 0
-	}
-	innerX, innerY, width, height := tree.GetInnerRect()
-	if x < innerX || x >= innerX+width || y < innerY || y >= innerY+height {
-		return nil, 0
-	}
-	root := tree.GetRoot()
-	if root == nil {
-		return nil, 0
-	}
-	row := tree.GetScrollOffset() + y - innerY
-	if row < 0 {
-		return nil, 0
-	}
-	return visibleNode(root, row)
-}
-
 // marqueeTreeAt 返回指针所在的树列表及对应节点和层级；不在任何树列表内时返回 nil。
 func (t *TUI) marqueeTreeAt(x, y int) (*refTree, *tview.TreeNode, int) {
 	for _, tree := range []*refTree{t.refList, t.worktreeList} {
 		if tree == nil || !tree.InRect(x, y) {
 			continue
 		}
-		node, level := t.marqueeNodeAt(tree, x, y)
+		node, level := marqueeNodeAt(tree, x, y)
 		return tree, node, level
 	}
 	return nil, nil, 0
@@ -5340,16 +5320,6 @@ func (t *TUI) marqueeLabel(node *tview.TreeNode) (string, string, bool, bool) {
 		return "", ref.Subject, false, true
 	}
 	return "", "", false, false
-}
-
-// marqueeWidth 返回树列表里层级为 level 的节点可用的文本宽度。
-// 树关闭了 graphics，节点按 tview 默认缩进，每深一层少 2 列。
-func (t *TUI) marqueeWidth(tree *refTree, level int) int {
-	if tree == nil {
-		return 0
-	}
-	_, _, width, _ := tree.GetInnerRect()
-	return width - (level-1)*2
 }
 
 // startMarquee 在节点上启动跑马灯；内容在宽度内放得下时不启动。

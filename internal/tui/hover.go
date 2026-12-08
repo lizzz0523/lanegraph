@@ -31,7 +31,7 @@ type hoverMarquee struct {
 // begin 绑定节点并开始滚动；内容在 level 层对应的宽度内放得下时返回 false。
 func (m *hoverMarquee) begin(t *TUI, prefix, text string, bold bool, level int) bool {
 	m.reset(prefix, text, bold)
-	width := t.marqueeWidth(m.tree, level)
+	width := marqueeWidth(m.tree, level)
 	if !m.fits(width) {
 		return false
 	}
@@ -49,11 +49,11 @@ func (m *hoverMarquee) begin(t *TUI, prefix, text string, bold bool, level int) 
 
 // step 重新确认鼠标仍在同一节点后前进一帧；目标失效或一轮播完时结束。
 func (m *hoverMarquee) step(t *TUI) bool {
-	node, level := t.marqueeNodeAt(m.tree, m.x, m.y)
+	node, level := marqueeNodeAt(m.tree, m.x, m.y)
 	if node != m.node || t.popupVisible() {
 		return m.drop(t)
 	}
-	width := t.marqueeWidth(m.tree, level)
+	width := marqueeWidth(m.tree, level)
 	if !m.fits(width) {
 		return m.drop(t)
 	}
@@ -69,6 +69,36 @@ func (m *hoverMarquee) drop(t *TUI) bool {
 		t.hoverMarquee = nil
 	}
 	return false
+}
+
+// marqueeWidth 返回树列表里层级为 level 的节点可用的文本宽度。
+// 树关闭了 graphics，节点按 tview 默认缩进，每深一层少 2 列。
+func marqueeWidth(tree *refTree, level int) int {
+	if tree == nil {
+		return 0
+	}
+	_, _, width, _ := tree.GetInnerRect()
+	return width - (level-1)*2
+}
+
+// marqueeNodeAt 返回树列表内坐标对应的节点和层级；不在列表内或行越界时返回 nil。
+func marqueeNodeAt(tree *refTree, x, y int) (*tview.TreeNode, int) {
+	if tree == nil {
+		return nil, 0
+	}
+	innerX, innerY, width, height := tree.GetInnerRect()
+	if x < innerX || x >= innerX+width || y < innerY || y >= innerY+height {
+		return nil, 0
+	}
+	root := tree.GetRoot()
+	if root == nil {
+		return nil, 0
+	}
+	row := tree.GetScrollOffset() + y - innerY
+	if row < 0 {
+		return nil, 0
+	}
+	return visibleNode(root, row)
 }
 
 // visibleNode 返回树中第 row 个可见节点及其层级。
