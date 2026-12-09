@@ -606,18 +606,24 @@ func (v *diffView) SetText(text string) *diffView {
 	v.diff = core.Diff{}
 	v.hunkAt = nil
 	v.cache.reset()
-	v.hover = -1
-	v.clearSelection()
+	v.resetInteraction()
 	return v
 }
 
 // SetDiff 更新结构化 diff；diff.Text 必须是已经转成 tview 文本的内容。
+// 文本没有变化时保留滚动、悬停和选区：notify 定时刷新会重复请求同一个文件，
+// 内容没变时不应把用户跳转或拖选的位置清掉。
 func (v *diffView) SetDiff(diff core.Diff) *diffView {
+	if v.diff.Text != "" && v.diff.Text == diff.Text {
+		// 内容一致，只需刷新结构；缓存、悬停和选区都仍然有效。
+		v.diff = diff
+		v.buildHunks()
+		return v
+	}
 	v.TextView.SetText(diff.Text)
 	v.diff = diff
 	v.cache.reset()
-	v.hover = -1
-	v.clearSelection()
+	v.resetInteraction()
 	v.buildHunks()
 	return v
 }
@@ -648,6 +654,12 @@ func (v *diffView) SelectedLines() []core.LineRef {
 		return nil
 	}
 	return v.diff.LinesForRows(start, end)
+}
+
+// resetInteraction 清除悬停和选区。
+func (v *diffView) resetInteraction() {
+	v.hover = -1
+	v.clearSelection()
 }
 
 // buildHunks 根据 diff.Blocks 标记每一行所属的 hunk。
