@@ -14,6 +14,8 @@ import (
 	"github.com/lizzz0523/lanegraph/internal/diff"
 )
 
+// MARK: repo info
+
 // GitRoot 返回仓库根目录；repo 不在 git 仓库内时返回原路径。
 // 路径类 git 命令都以仓库根目录为基准，从子目录启动时也要统一到根目录。
 func GitRoot(ctx context.Context, repo string) string {
@@ -121,6 +123,8 @@ func GitIgnoredDirs(ctx context.Context, repo string) ([]string, error) {
 	sort.Strings(dirs)
 	return dirs, nil
 }
+
+// MARK: worktree
 
 // Worktree 是 git worktree list 中的一条工作区记录。
 type Worktree struct {
@@ -241,6 +245,8 @@ func gitWorktreeDirty(ctx context.Context, path string) (bool, error) {
 	return strings.TrimSpace(output) != "", nil
 }
 
+// MARK: branch
+
 type Branch struct {
 	Name   string
 	Hash   string
@@ -357,6 +363,8 @@ func GitCheckoutBranch(ctx context.Context, repo string, branch Branch) (string,
 	return GitCheckout(ctx, repo, local)
 }
 
+// MARK: tag
+
 // Tag 是仓库中的一个标签，Hash 是它指向的对象（通常是提交）。
 type Tag struct {
 	Name string
@@ -422,6 +430,8 @@ func GitCheckout(ctx context.Context, repo, ref string) (string, error) {
 	}
 	return ref, nil
 }
+
+// MARK: stash
 
 // Stash 是仓库中的一条 stash 记录，Subject 是它的说明信息。
 // 其余字段来自 stash 对应的提交，用于在提交列表中作为一个提交行展示。
@@ -508,6 +518,8 @@ func GitApplyStash(ctx context.Context, repo string, stash Stash) (string, error
 	return stash.Name, nil
 }
 
+// MARK: snapshot
+
 // GitRefsSnapshot 返回分支、标签、stash 和 HEAD 的指纹，用于低成本判断 refs 是否被外部修改。
 // HEAD 取文件原文，"ref: refs/heads/foo" 和裸 hash 能区分 attached 与 detached；
 // reftable 后端的 HEAD 只是固定占位内容，读不到有效内容时退回 git 命令。
@@ -542,6 +554,149 @@ func GitRefsSnapshot(ctx context.Context, repo string) (string, error) {
 	}
 	return refs + stashRefs + hash, nil
 }
+
+// MARK: sync
+
+// GitPull 拉取当前分支的上游变更，返回 git 的输出。
+func GitPull(ctx context.Context, repo string) (string, error) {
+	output, err := gitOutput(ctx, repo, gitRemoteEnv(), "pull")
+	if err != nil {
+		return "", fmt.Errorf("git pull error: %w", gitStderr(err))
+	}
+	return output, nil
+}
+
+// ErrNonFastForward 表示 push 因非快进被拒绝：远端含有本地缺失的提交，
+// 常见于 rebase / amend 之后，需要 force push。
+var ErrNonFastForward = errors.New("push rejected: non-fast-forward")
+
+// ErrNoUpstream 表示 push 因当前分支没有 upstream 被拒绝，
+// 常见于纯本地分支，需要先指定远端并设置 upstream。
+var ErrNoUpstream = errors.New("push rejected: no upstream branch")
+
+// GitPush 推送当前分支到它的上游远端，返回 git 的输出。
+// force 为 true 时使用 --force-with-lease，避免覆盖别人刚推上去的提交。
+// track 为 true 时显式指定远端和分支，并把远端分支设为当前分支的 upstream。
+func GitPush(ctx context.Context, repo string, force, track bool) (string, error) {
+	// --porcelain 把拒绝原因按固定英文写到 stdout，不受 locale 影响，便于区分失败类型。
+	args := []string{"push", "--porcelain"}
+	if force {
+		args = append(args, "--force-with-lease")
+	}
+	if track {
+		remote, err := gitRemote(ctx, repo)
+		if err != nil {
+			return "", err
+		}
+		branch, err := gitOutputTrimmed(ctx, repo, "symbolic-ref", "--short", "-q", "HEAD")
+		if err != nil || branch == "" {
+			return "", errors.New("git push error: HEAD is not on a branch")
+		}
+		args = append(args, "--set-upstream", remote, branch)
+	}
+	output, err := gitOutput(ctx, repo, gitRemoteEnv(), args...)
+	if err != nil {
+		// 只有非快进才提示 force push；本地落后（fetch first）时强制推送会丢掉远端提交。
+		if strings.Contains(output, "(non-fast-forward)") {
+			return "", ErrNonFastForward
+		}
+		// 没有 upstream 时 push 在本地就失败，用 rev-parse 结构化确认，避免匹配本地化文案。
+		if !track && gitHasNoUpstream(ctx, repo) {
+			return "", ErrNoUpstream
+		}
+		return "", fmt.Errorf("git push error: %w", gitStderr(err))
+	}
+	return output, nil
+}
+
+// gitHasNoUpstream 判断当前分支是否没有配置 upstream。
+// HEAD 游离时返回 false，保留 push 原始错误，避免误报成需要设置 upstream。
+func gitHasNoUpstream(ctx context.Context, repo string) bool {
+	if _, err := gitOutputTrimmed(ctx, repo, "symbolic-ref", "--short", "-q", "HEAD"); err != nil {
+		return false
+	}
+	_, err := gitOutputTrimmed(ctx, repo, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+	return err != nil
+}
+
+// GitFetch 拉取远端引用，返回 git 的输出。
+func GitFetch(ctx context.Context, repo string) (string, error) {
+	output, err := gitOutput(ctx, repo, gitRemoteEnv(), "fetch")
+	if err != nil {
+		return "", fmt.Errorf("git fetch error: %w", gitStderr(err))
+	}
+	return output, nil
+}
+
+// GitFastForwardBranch 把本地分支快进到它的 upstream。
+// 当前分支会同时更新工作区；其他分支只移动引用，不切换。
+func GitFastForwardBranch(ctx context.Context, repo string, branch Branch) error {
+	// 一次取出 upstream 的本地跟踪引用和远端侧信息，分支名带 / 时也能正确对应。
+	line, err := gitOutputTrimmed(ctx, repo, "for-each-ref",
+		"--format=%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)",
+		"refs/heads/"+branch.Name)
+	if err != nil {
+		return fmt.Errorf("git for-each-ref error: %w", err)
+	}
+	parts := strings.Split(line, "\x00")
+	if len(parts) != 3 || parts[0] == "" || parts[2] == "" {
+		return fmt.Errorf("branch %s has no upstream", branch.Name)
+	}
+	upstream, remote, remoteRef := parts[0], parts[1], parts[2]
+
+	// 先从远端更新本地跟踪引用。远端被 force push 时用 + 覆盖跟踪引用；
+	// 本地分支的更新仍然不带 +，只允许快进。
+	if remote != "" && remote != "." {
+		if _, err := gitOutput(ctx, repo, gitRemoteEnv(), "fetch", remote, "+"+remoteRef+":"+upstream); err != nil {
+			return fmt.Errorf("git fetch error: %w", gitStderr(err))
+		}
+	}
+
+	current, _ := gitOutputTrimmed(ctx, repo, "symbolic-ref", "--short", "-q", "HEAD")
+	if current == branch.Name {
+		if _, err := gitOutput(ctx, repo, nil, "merge", "--ff-only", upstream); err != nil {
+			return fmt.Errorf("git merge error: %w", gitStderr(err))
+		}
+		return nil
+	}
+
+	// 非当前分支不能直接 merge，用本地 fetch 更新引用，git 同样会拒绝非快进。
+	if _, err := gitOutput(ctx, repo, nil, "fetch", ".", upstream+":refs/heads/"+branch.Name); err != nil {
+		return fmt.Errorf("git fetch error: %w", gitStderr(err))
+	}
+	return nil
+}
+
+// gitRemote 返回 push --set-upstream 使用的远端：优先 origin，
+// 没有 origin 时只在恰好一个远端的情况下使用它，避免把分支推到错误的远端。
+func gitRemote(ctx context.Context, repo string) (string, error) {
+	remotes, err := gitOutputTrimmed(ctx, repo, "remote")
+	if err != nil {
+		return "", fmt.Errorf("git remote error: %w", err)
+	}
+	names := strings.Fields(remotes)
+	if len(names) == 0 {
+		return "", errors.New("git push error: no remote configured")
+	}
+	for _, name := range names {
+		if name == "origin" {
+			return name, nil
+		}
+	}
+	if len(names) == 1 {
+		return names[0], nil
+	}
+	return "", fmt.Errorf("git push error: multiple remotes configured, cannot determine upstream: %s",
+		strings.Join(names, ", "))
+}
+
+// gitRemoteEnv 返回访问远端时使用的非交互环境：
+// TUI 独占终端，禁止 git 弹出凭据和编辑器提示。
+func gitRemoteEnv() []string {
+	return append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true")
+}
+
+// MARK: commits
 
 type Commit struct {
 	Hash    string
@@ -691,144 +846,9 @@ func GitFileHistory(ctx context.Context, repo, path string) ([]Commit, error) {
 	return commits, nil
 }
 
-// GitPull 拉取当前分支的上游变更，返回 git 的输出。
-func GitPull(ctx context.Context, repo string) (string, error) {
-	output, err := gitOutput(ctx, repo, gitRemoteEnv(), "pull")
-	if err != nil {
-		return "", fmt.Errorf("git pull error: %w", gitStderr(err))
-	}
-	return output, nil
-}
+// commit op
 
-// GitFastForwardBranch 把本地分支快进到它的 upstream。
-// 当前分支会同时更新工作区；其他分支只移动引用，不切换。
-func GitFastForwardBranch(ctx context.Context, repo string, branch Branch) error {
-	// 一次取出 upstream 的本地跟踪引用和远端侧信息，分支名带 / 时也能正确对应。
-	line, err := gitOutputTrimmed(ctx, repo, "for-each-ref",
-		"--format=%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)",
-		"refs/heads/"+branch.Name)
-	if err != nil {
-		return fmt.Errorf("git for-each-ref error: %w", err)
-	}
-	parts := strings.Split(line, "\x00")
-	if len(parts) != 3 || parts[0] == "" || parts[2] == "" {
-		return fmt.Errorf("branch %s has no upstream", branch.Name)
-	}
-	upstream, remote, remoteRef := parts[0], parts[1], parts[2]
-
-	// 先从远端更新本地跟踪引用。远端被 force push 时用 + 覆盖跟踪引用；
-	// 本地分支的更新仍然不带 +，只允许快进。
-	if remote != "" && remote != "." {
-		if _, err := gitOutput(ctx, repo, gitRemoteEnv(), "fetch", remote, "+"+remoteRef+":"+upstream); err != nil {
-			return fmt.Errorf("git fetch error: %w", gitStderr(err))
-		}
-	}
-
-	current, _ := gitOutputTrimmed(ctx, repo, "symbolic-ref", "--short", "-q", "HEAD")
-	if current == branch.Name {
-		if _, err := gitOutput(ctx, repo, nil, "merge", "--ff-only", upstream); err != nil {
-			return fmt.Errorf("git merge error: %w", gitStderr(err))
-		}
-		return nil
-	}
-
-	// 非当前分支不能直接 merge，用本地 fetch 更新引用，git 同样会拒绝非快进。
-	if _, err := gitOutput(ctx, repo, nil, "fetch", ".", upstream+":refs/heads/"+branch.Name); err != nil {
-		return fmt.Errorf("git fetch error: %w", gitStderr(err))
-	}
-	return nil
-}
-
-// ErrNonFastForward 表示 push 因非快进被拒绝：远端含有本地缺失的提交，
-// 常见于 rebase / amend 之后，需要 force push。
-var ErrNonFastForward = errors.New("push rejected: non-fast-forward")
-
-// ErrNoUpstream 表示 push 因当前分支没有 upstream 被拒绝，
-// 常见于纯本地分支，需要先指定远端并设置 upstream。
-var ErrNoUpstream = errors.New("push rejected: no upstream branch")
-
-// GitPush 推送当前分支到它的上游远端，返回 git 的输出。
-// force 为 true 时使用 --force-with-lease，避免覆盖别人刚推上去的提交。
-// track 为 true 时显式指定远端和分支，并把远端分支设为当前分支的 upstream。
-func GitPush(ctx context.Context, repo string, force, track bool) (string, error) {
-	// --porcelain 把拒绝原因按固定英文写到 stdout，不受 locale 影响，便于区分失败类型。
-	args := []string{"push", "--porcelain"}
-	if force {
-		args = append(args, "--force-with-lease")
-	}
-	if track {
-		remote, err := gitRemote(ctx, repo)
-		if err != nil {
-			return "", err
-		}
-		branch, err := gitOutputTrimmed(ctx, repo, "symbolic-ref", "--short", "-q", "HEAD")
-		if err != nil || branch == "" {
-			return "", errors.New("git push error: HEAD is not on a branch")
-		}
-		args = append(args, "--set-upstream", remote, branch)
-	}
-	output, err := gitOutput(ctx, repo, gitRemoteEnv(), args...)
-	if err != nil {
-		// 只有非快进才提示 force push；本地落后（fetch first）时强制推送会丢掉远端提交。
-		if strings.Contains(output, "(non-fast-forward)") {
-			return "", ErrNonFastForward
-		}
-		// 没有 upstream 时 push 在本地就失败，用 rev-parse 结构化确认，避免匹配本地化文案。
-		if !track && gitHasNoUpstream(ctx, repo) {
-			return "", ErrNoUpstream
-		}
-		return "", fmt.Errorf("git push error: %w", gitStderr(err))
-	}
-	return output, nil
-}
-
-// gitHasNoUpstream 判断当前分支是否没有配置 upstream。
-// HEAD 游离时返回 false，保留 push 原始错误，避免误报成需要设置 upstream。
-func gitHasNoUpstream(ctx context.Context, repo string) bool {
-	if _, err := gitOutputTrimmed(ctx, repo, "symbolic-ref", "--short", "-q", "HEAD"); err != nil {
-		return false
-	}
-	_, err := gitOutputTrimmed(ctx, repo, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
-	return err != nil
-}
-
-// GitFetch 拉取远端引用，返回 git 的输出。
-func GitFetch(ctx context.Context, repo string) (string, error) {
-	output, err := gitOutput(ctx, repo, gitRemoteEnv(), "fetch")
-	if err != nil {
-		return "", fmt.Errorf("git fetch error: %w", gitStderr(err))
-	}
-	return output, nil
-}
-
-// gitRemote 返回 push --set-upstream 使用的远端：优先 origin，
-// 没有 origin 时只在恰好一个远端的情况下使用它，避免把分支推到错误的远端。
-func gitRemote(ctx context.Context, repo string) (string, error) {
-	remotes, err := gitOutputTrimmed(ctx, repo, "remote")
-	if err != nil {
-		return "", fmt.Errorf("git remote error: %w", err)
-	}
-	names := strings.Fields(remotes)
-	if len(names) == 0 {
-		return "", errors.New("git push error: no remote configured")
-	}
-	for _, name := range names {
-		if name == "origin" {
-			return name, nil
-		}
-	}
-	if len(names) == 1 {
-		return names[0], nil
-	}
-	return "", fmt.Errorf("git push error: multiple remotes configured, cannot determine upstream: %s",
-		strings.Join(names, ", "))
-}
-
-// gitRemoteEnv 返回访问远端时使用的非交互环境：
-// TUI 独占终端，禁止 git 弹出凭据和编辑器提示。
-func gitRemoteEnv() []string {
-	return append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true")
-}
+// MARK: reset
 
 // ResetMode 是 git reset 的重置模式。
 type ResetMode uint8
@@ -864,6 +884,8 @@ func GitReset(ctx context.Context, repo string, commit Commit, mode ResetMode) (
 	}
 	return output, nil
 }
+
+// MARK: rebase
 
 // GitRebase 把当前分支 rebase 到 commit，并自动暂存和恢复本地改动。
 func GitRebase(ctx context.Context, repo string, commit Commit) (string, error) {
@@ -1093,6 +1115,8 @@ func removeRewordMessage(ctx context.Context, repo string) {
 	}
 }
 
+// MARK: merge
+
 // MergeMode 是 git merge 的合并方式。
 type MergeMode uint8
 
@@ -1161,6 +1185,8 @@ func GitMergeAbort(ctx context.Context, repo string) (string, error) {
 	return output, nil
 }
 
+// MARK: squash
+
 // GitSquashInProgress 返回是否有待提交的 squash merge。
 // squash 用 SQUASH_MSG 记录状态，不会生成 MERGE_HEAD。
 func GitSquashInProgress(ctx context.Context, repo string) bool {
@@ -1209,6 +1235,8 @@ func GitSquashAbort(ctx context.Context, repo string) (string, error) {
 	}
 	return output, nil
 }
+
+// MARK: revert
 
 // revertAutostash 是 revert 自动暂存使用的标记，作用类似 git 的 MERGE_AUTOSTASH。
 const revertAutostash = "LANEGRAPH_REVERT_AUTOSTASH"
@@ -1260,6 +1288,8 @@ func GitRevertAbort(ctx context.Context, repo string) (string, error) {
 	return output + restored, err
 }
 
+// MARK: cherry-pick
+
 // cherryPickAutostash 是 cherry-pick 自动暂存使用的标记，作用类似 git 的 MERGE_AUTOSTASH。
 const cherryPickAutostash = "LANEGRAPH_CHERRY_PICK_AUTOSTASH"
 
@@ -1309,6 +1339,8 @@ func GitCherryPickAbort(ctx context.Context, repo string) (string, error) {
 	restored, err := gitUnstash(ctx, repo, cherryPickAutostash)
 	return output + restored, err
 }
+
+// MARK: auto-stash
 
 // gitAutostash 暂存本地改动，并把 stash hash 记录到 name 指定的 git 路径。
 // 没有本地改动时不写记录；name 同时用作 stash 列表里的标记。
@@ -1440,6 +1472,8 @@ func gitContinueEnv() []string {
 	return append(os.Environ(), "GIT_EDITOR=true")
 }
 
+// MARK: commit
+
 // GitCommit 用 subject 和可选的 description 提交暂存区改动；amend 为 true 时改写 HEAD 提交。
 func GitCommit(ctx context.Context, repo, subject, description string, amend bool) (string, error) {
 	args := []string{"commit", "-m", subject}
@@ -1455,6 +1489,8 @@ func GitCommit(ctx context.Context, repo, subject, description string, amend boo
 	}
 	return output, nil
 }
+
+// MARK: changes
 
 // ChangeScope 标记变更的来源；同一文件可能同时出现在暂存区和未暂存区。
 type ChangeScope uint8
@@ -1526,12 +1562,6 @@ func GitLocalChanges(ctx context.Context, repo string) ([]FileChange, error) {
 	return changes, nil
 }
 
-// gitReadOnlyEnv 禁止只读查询顺手刷新 index：含 submodule 时 git diff 会在
-// .git/modules/*/index.lock 上加锁，触发文件监听后又回到这里，形成刷新死循环。
-func gitReadOnlyEnv() []string {
-	return append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
-}
-
 // parseNameStatus 解析 git --name-status -z 的输出：
 // 每项为 status\0path\0，R/C 状态后跟 oldPath\0newPath\0。
 func parseNameStatus(output string, scope ChangeScope) []FileChange {
@@ -1559,6 +1589,223 @@ func parseNameStatus(output string, scope ChangeScope) []FileChange {
 	}
 	return changes
 }
+
+// gitReadOnlyEnv 禁止只读查询顺手刷新 index：含 submodule 时 git diff 会在
+// .git/modules/*/index.lock 上加锁，触发文件监听后又回到这里，形成刷新死循环。
+func gitReadOnlyEnv() []string {
+	return append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+}
+
+// change op
+
+// MARK: stage
+
+// GitStage 把 changes 对应的改动加入暂存区；删除和重命名也会一并在索引中更新。
+func GitStage(ctx context.Context, repo string, changes []FileChange) error {
+	paths := changePaths(changes)
+	if len(paths) == 0 {
+		return nil
+	}
+	args := append([]string{"add", "-A", "--"}, paths...)
+	if _, err := gitOutput(ctx, repo, nil, args...); err != nil {
+		return fmt.Errorf("git stage error: %w", gitStderr(err))
+	}
+	return nil
+}
+
+// GitUnstage 把 changes 从暂存区移回工作区。
+func GitUnstage(ctx context.Context, repo string, changes []FileChange) error {
+	paths := changePaths(changes)
+	if len(paths) == 0 {
+		return nil
+	}
+
+	// 空仓库还没有 HEAD，reset 无法执行，只能把文件从索引里移除。
+	if !gitRefExists(ctx, repo, "HEAD") {
+		args := append([]string{"rm", "-r", "--cached", "-q", "--"}, paths...)
+		if _, err := gitOutput(ctx, repo, nil, args...); err != nil {
+			return fmt.Errorf("git unstage error: %w", gitStderr(err))
+		}
+		return nil
+	}
+
+	args := append([]string{"reset", "-q", "HEAD", "--"}, paths...)
+	if _, err := gitOutput(ctx, repo, nil, args...); err != nil {
+		return fmt.Errorf("git unstage error: %w", gitStderr(err))
+	}
+	return nil
+}
+
+// changePaths 汇总多个变更需要传给 git 的路径，跳过没有路径的占位项。
+func changePaths(changes []FileChange) []string {
+	var paths []string
+	for _, change := range changes {
+		if change.Path == "" {
+			continue
+		}
+		paths = append(paths, change.paths()...)
+	}
+	return paths
+}
+
+// GitDiscard 丢弃 change 对应的改动：
+// 未跟踪文件直接删除，未暂存改动恢复成索引版本，已暂存改动重置回 HEAD。
+func GitDiscard(ctx context.Context, repo string, change FileChange) error {
+	if change.Path == "" {
+		return nil
+	}
+	switch change.Scope {
+	case ScopeUntracked:
+		return removeWorktree(repo, change.Path)
+	case ScopeUnstaged:
+		return discardWorktree(ctx, repo, change)
+	case ScopeStaged:
+		return discardStaged(ctx, repo, change)
+	default:
+		return fmt.Errorf("unknown change scope: %d", change.Scope)
+	}
+}
+
+// discardWorktree 丢弃工作区改动；重命名需要恢复旧路径并删除新路径。
+func discardWorktree(ctx context.Context, repo string, change FileChange) error {
+	if change.OldPath != "" {
+		if err := restoreWorktree(ctx, repo, change.OldPath); err != nil {
+			return err
+		}
+		return removeWorktree(repo, change.Path)
+	}
+	return restoreWorktree(ctx, repo, change.Path)
+}
+
+// discardStaged 把文件重置回 HEAD：先重置索引，再按状态恢复或删除工作区文件。
+func discardStaged(ctx context.Context, repo string, change FileChange) error {
+	if !gitRefExists(ctx, repo, "HEAD") {
+		args := append([]string{"rm", "-r", "--cached", "-q", "--"}, change.paths()...)
+		if _, err := gitOutput(ctx, repo, nil, args...); err != nil {
+			return fmt.Errorf("git discard error: %w", gitStderr(err))
+		}
+		return removeWorktree(repo, change.Path)
+	}
+
+	args := append([]string{"reset", "-q", "HEAD", "--"}, change.paths()...)
+	if _, err := gitOutput(ctx, repo, nil, args...); err != nil {
+		return fmt.Errorf("git discard error: %w", gitStderr(err))
+	}
+
+	switch {
+	case change.OldPath != "":
+		if err := restoreWorktree(ctx, repo, change.OldPath); err != nil {
+			return err
+		}
+		return removeWorktree(repo, change.Path)
+	case change.Status != "" && change.Status[0] == 'A':
+		// 已暂存的新文件在 HEAD 里不存在，重置索引后还要删掉工作区文件。
+		return removeWorktree(repo, change.Path)
+	default:
+		return restoreWorktree(ctx, repo, change.Path)
+	}
+}
+
+// restoreWorktree 用索引里的版本覆盖工作区文件。
+func restoreWorktree(ctx context.Context, repo string, paths ...string) error {
+	args := append([]string{"restore", "--worktree", "--"}, paths...)
+	if _, err := gitOutput(ctx, repo, nil, args...); err != nil {
+		return fmt.Errorf("git restore error: %w", gitStderr(err))
+	}
+	return nil
+}
+
+// removeWorktree 删除工作区文件；文件已不存在时视为成功。
+func removeWorktree(repo, path string) error {
+	err := os.Remove(filepath.Join(repo, path))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove file error: %w", err)
+	}
+	return nil
+}
+
+func gitRefExists(ctx context.Context, repo, ref string) bool {
+	_, err := gitOutputTrimmed(ctx, repo, "show-ref", "--verify", "--quiet", ref)
+	return err == nil
+}
+
+// MARK: partial-stage
+
+// GitApplyLines 把 lines 对应的改动暂存；change 已暂存时反向应用，把这些行移回工作区。
+// lines 可以来自 -w 的 diff：这里会重新取一份不忽略空白的单栏 diff 生成补丁，
+// 否则只改了空白的行在补丁里是工作区文本，和索引对不上。
+// 选中的行在新 diff 里找不到时说明文件已经变化，直接报错，不改索引。
+// 补丁通过 stdin 交给 git apply，失败时索引保持不变。
+func GitApplyLines(ctx context.Context, repo string, change FileChange, lines []LineRef) error {
+	diff, err := GitLocalFileDiff(ctx, repo, change, DiffOptions{})
+	if err != nil {
+		return err
+	}
+	reverse := change.Scope == ScopeStaged
+	patch, ok := diff.PatchForLines(lines, change.Path, reverse)
+	if !ok {
+		return errors.New("diff changed, reload and retry")
+	}
+	return gitApplyPatch(ctx, repo, patch, true, reverse, false)
+}
+
+// GitDiscardLines 丢弃 change 中选中的行：未暂存和未跟踪文件只恢复工作区，
+// 已暂存的文件把选中行从索引和工作区一起重置回 HEAD。
+// 与 GitApplyLines 一样重新生成不带 -w 的补丁；选中的行找不到时报错，不改动任何内容。
+func GitDiscardLines(ctx context.Context, repo string, change FileChange, lines []LineRef) error {
+	diff, err := GitLocalFileDiff(ctx, repo, change, DiffOptions{})
+	if err != nil {
+		return err
+	}
+	patch, ok := diff.PatchForLines(lines, change.Path, true)
+	if !ok {
+		return errors.New("diff changed, reload and retry")
+	}
+
+	if change.Scope != ScopeStaged {
+		return gitApplyPatch(ctx, repo, patch, false, true, false)
+	}
+
+	// 已暂存的文件要同时恢复索引和工作区。先检查两边都能应用，
+	// 避免只改了一边就失败；工作区和其他未暂存改动冲突时整体放弃。
+	if err := gitApplyPatch(ctx, repo, patch, true, true, true); err != nil {
+		return err
+	}
+	if err := gitApplyPatch(ctx, repo, patch, false, true, true); err != nil {
+		return err
+	}
+	if err := gitApplyPatch(ctx, repo, patch, false, true, false); err != nil {
+		return err
+	}
+	return gitApplyPatch(ctx, repo, patch, true, true, false)
+}
+
+// gitApplyPatch 把 patch 通过 stdin 交给 git apply；cached 作用于索引，
+// reverse 反向应用，check 只检查不落盘。
+func gitApplyPatch(ctx context.Context, repo, patch string, cached, reverse, check bool) error {
+	args := []string{"apply", "--recount", "--whitespace=nowarn"}
+	if cached {
+		args = append(args, "--cached")
+	}
+	if reverse {
+		args = append(args, "--reverse")
+	}
+	if check {
+		args = append(args, "--check")
+	}
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = repo
+	cmd.Stdin = strings.NewReader(patch)
+	if _, err := cmd.Output(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("git apply patch error: %w", gitStderr(err))
+	}
+	return nil
+}
+
+// MARK: diff
 
 // Diff 是渲染后的 diff：Text 用于展示，Rows 和 Blocks 保存行级结构。
 type Diff = diff.Document
@@ -1700,208 +1947,7 @@ func gitDiffEnv() []string {
 	return append(os.Environ(), "LC_ALL=C")
 }
 
-// GitApplyLines 把 lines 对应的改动暂存；change 已暂存时反向应用，把这些行移回工作区。
-// lines 可以来自 -w 的 diff：这里会重新取一份不忽略空白的单栏 diff 生成补丁，
-// 否则只改了空白的行在补丁里是工作区文本，和索引对不上。
-// 选中的行在新 diff 里找不到时说明文件已经变化，直接报错，不改索引。
-// 补丁通过 stdin 交给 git apply，失败时索引保持不变。
-func GitApplyLines(ctx context.Context, repo string, change FileChange, lines []LineRef) error {
-	diff, err := GitLocalFileDiff(ctx, repo, change, DiffOptions{})
-	if err != nil {
-		return err
-	}
-	reverse := change.Scope == ScopeStaged
-	patch, ok := diff.PatchForLines(lines, change.Path, reverse)
-	if !ok {
-		return errors.New("diff changed, reload and retry")
-	}
-	return gitApplyPatch(ctx, repo, patch, true, reverse, false)
-}
-
-// GitDiscardLines 丢弃 change 中选中的行：未暂存和未跟踪文件只恢复工作区，
-// 已暂存的文件把选中行从索引和工作区一起重置回 HEAD。
-// 与 GitApplyLines 一样重新生成不带 -w 的补丁；选中的行找不到时报错，不改动任何内容。
-func GitDiscardLines(ctx context.Context, repo string, change FileChange, lines []LineRef) error {
-	diff, err := GitLocalFileDiff(ctx, repo, change, DiffOptions{})
-	if err != nil {
-		return err
-	}
-	patch, ok := diff.PatchForLines(lines, change.Path, true)
-	if !ok {
-		return errors.New("diff changed, reload and retry")
-	}
-
-	if change.Scope != ScopeStaged {
-		return gitApplyPatch(ctx, repo, patch, false, true, false)
-	}
-
-	// 已暂存的文件要同时恢复索引和工作区。先检查两边都能应用，
-	// 避免只改了一边就失败；工作区和其他未暂存改动冲突时整体放弃。
-	if err := gitApplyPatch(ctx, repo, patch, true, true, true); err != nil {
-		return err
-	}
-	if err := gitApplyPatch(ctx, repo, patch, false, true, true); err != nil {
-		return err
-	}
-	if err := gitApplyPatch(ctx, repo, patch, false, true, false); err != nil {
-		return err
-	}
-	return gitApplyPatch(ctx, repo, patch, true, true, false)
-}
-
-// gitApplyPatch 把 patch 通过 stdin 交给 git apply；cached 作用于索引，
-// reverse 反向应用，check 只检查不落盘。
-func gitApplyPatch(ctx context.Context, repo, patch string, cached, reverse, check bool) error {
-	args := []string{"apply", "--recount", "--whitespace=nowarn"}
-	if cached {
-		args = append(args, "--cached")
-	}
-	if reverse {
-		args = append(args, "--reverse")
-	}
-	if check {
-		args = append(args, "--check")
-	}
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = repo
-	cmd.Stdin = strings.NewReader(patch)
-	if _, err := cmd.Output(); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return fmt.Errorf("git apply patch error: %w", gitStderr(err))
-	}
-	return nil
-}
-
-// GitStage 把 changes 对应的改动加入暂存区；删除和重命名也会一并在索引中更新。
-func GitStage(ctx context.Context, repo string, changes []FileChange) error {
-	paths := changePaths(changes)
-	if len(paths) == 0 {
-		return nil
-	}
-	args := append([]string{"add", "-A", "--"}, paths...)
-	if _, err := gitOutput(ctx, repo, nil, args...); err != nil {
-		return fmt.Errorf("git stage error: %w", gitStderr(err))
-	}
-	return nil
-}
-
-// GitUnstage 把 changes 从暂存区移回工作区。
-func GitUnstage(ctx context.Context, repo string, changes []FileChange) error {
-	paths := changePaths(changes)
-	if len(paths) == 0 {
-		return nil
-	}
-
-	// 空仓库还没有 HEAD，reset 无法执行，只能把文件从索引里移除。
-	if !gitRefExists(ctx, repo, "HEAD") {
-		args := append([]string{"rm", "-r", "--cached", "-q", "--"}, paths...)
-		if _, err := gitOutput(ctx, repo, nil, args...); err != nil {
-			return fmt.Errorf("git unstage error: %w", gitStderr(err))
-		}
-		return nil
-	}
-
-	args := append([]string{"reset", "-q", "HEAD", "--"}, paths...)
-	if _, err := gitOutput(ctx, repo, nil, args...); err != nil {
-		return fmt.Errorf("git unstage error: %w", gitStderr(err))
-	}
-	return nil
-}
-
-// changePaths 汇总多个变更需要传给 git 的路径，跳过没有路径的占位项。
-func changePaths(changes []FileChange) []string {
-	var paths []string
-	for _, change := range changes {
-		if change.Path == "" {
-			continue
-		}
-		paths = append(paths, change.paths()...)
-	}
-	return paths
-}
-
-// GitDiscard 丢弃 change 对应的改动：
-// 未跟踪文件直接删除，未暂存改动恢复成索引版本，已暂存改动重置回 HEAD。
-func GitDiscard(ctx context.Context, repo string, change FileChange) error {
-	if change.Path == "" {
-		return nil
-	}
-	switch change.Scope {
-	case ScopeUntracked:
-		return removeWorktree(repo, change.Path)
-	case ScopeUnstaged:
-		return discardWorktree(ctx, repo, change)
-	case ScopeStaged:
-		return discardStaged(ctx, repo, change)
-	default:
-		return fmt.Errorf("unknown change scope: %d", change.Scope)
-	}
-}
-
-// discardWorktree 丢弃工作区改动；重命名需要恢复旧路径并删除新路径。
-func discardWorktree(ctx context.Context, repo string, change FileChange) error {
-	if change.OldPath != "" {
-		if err := restoreWorktree(ctx, repo, change.OldPath); err != nil {
-			return err
-		}
-		return removeWorktree(repo, change.Path)
-	}
-	return restoreWorktree(ctx, repo, change.Path)
-}
-
-// discardStaged 把文件重置回 HEAD：先重置索引，再按状态恢复或删除工作区文件。
-func discardStaged(ctx context.Context, repo string, change FileChange) error {
-	if !gitRefExists(ctx, repo, "HEAD") {
-		args := append([]string{"rm", "-r", "--cached", "-q", "--"}, change.paths()...)
-		if _, err := gitOutput(ctx, repo, nil, args...); err != nil {
-			return fmt.Errorf("git discard error: %w", gitStderr(err))
-		}
-		return removeWorktree(repo, change.Path)
-	}
-
-	args := append([]string{"reset", "-q", "HEAD", "--"}, change.paths()...)
-	if _, err := gitOutput(ctx, repo, nil, args...); err != nil {
-		return fmt.Errorf("git discard error: %w", gitStderr(err))
-	}
-
-	switch {
-	case change.OldPath != "":
-		if err := restoreWorktree(ctx, repo, change.OldPath); err != nil {
-			return err
-		}
-		return removeWorktree(repo, change.Path)
-	case change.Status != "" && change.Status[0] == 'A':
-		// 已暂存的新文件在 HEAD 里不存在，重置索引后还要删掉工作区文件。
-		return removeWorktree(repo, change.Path)
-	default:
-		return restoreWorktree(ctx, repo, change.Path)
-	}
-}
-
-// restoreWorktree 用索引里的版本覆盖工作区文件。
-func restoreWorktree(ctx context.Context, repo string, paths ...string) error {
-	args := append([]string{"restore", "--worktree", "--"}, paths...)
-	if _, err := gitOutput(ctx, repo, nil, args...); err != nil {
-		return fmt.Errorf("git restore error: %w", gitStderr(err))
-	}
-	return nil
-}
-
-// removeWorktree 删除工作区文件；文件已不存在时视为成功。
-func removeWorktree(repo, path string) error {
-	err := os.Remove(filepath.Join(repo, path))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove file error: %w", err)
-	}
-	return nil
-}
-
-func gitRefExists(ctx context.Context, repo, ref string) bool {
-	_, err := gitOutputTrimmed(ctx, repo, "show-ref", "--verify", "--quiet", ref)
-	return err == nil
-}
+// MARK: other
 
 // gitStderr 取出 git 写进 stderr 的原文（如未提交改动冲突），
 // 否则调用方只能看到 "exit status 1"。
