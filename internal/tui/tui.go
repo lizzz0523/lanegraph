@@ -18,11 +18,15 @@ import (
 	"github.com/rivo/tview"
 )
 
+// MARK: tab
+
 // 主面板 tab，同时用作 Pages 的页名。
 const (
 	tabChange = "change"
 	tabCommit = "commit"
 )
+
+// MARK: pending
 
 // pendingKind 表示某个面板下一次刷新后要恢复的选中项类型。
 type pendingKind uint8
@@ -54,6 +58,8 @@ func pendingHead() pending {
 func pendingValue(value string) pending {
 	return pending{kind: pendingKindValue, value: value}
 }
+
+// MARK: TUI
 
 type TUI struct {
 	*core.State
@@ -148,7 +154,7 @@ func New(st *core.State) *TUI {
 	return &TUI{State: st}
 }
 
-/** RUN */
+// MARK: run
 
 func (t *TUI) Run() error {
 	app := tview.NewApplication()
@@ -489,7 +495,7 @@ func (s *tuiScreen) Show() {
 	s.onFrame(s.last, drawn, time.Now())
 }
 
-/** SETUP */
+// MARK: setup
 
 func (t *TUI) setupUI() tview.Primitive {
 	tview.Borders.TopLeft, tview.Borders.TopRight = '╭', '╮'
@@ -1738,7 +1744,7 @@ func (t *TUI) setRefFilter(text string) {
 	}
 }
 
-/** EVENT */
+// MARK: event
 
 // quit 先停止 Task，再等后台 goroutine 退出，最后停止事件循环。
 // 不能在事件循环里同步等待，否则 Post 无法被消费。
@@ -3463,7 +3469,7 @@ func (t *TUI) closeConsole() {
 	t.closePopup("console")
 }
 
-/** REFS */
+// MARK: refs
 
 // reloadRefs 重新读取仓库级 refs（分支、标签、stash 和 HEAD）。
 func (t *TUI) reloadRefs() {
@@ -3575,7 +3581,7 @@ func (t *TUI) pruneRefSelection() bool {
 	return changed
 }
 
-/** COMMIT */
+// MARK: commits
 
 // reloadCommits 重新读取 git log；加载期间保留旧列表，避免切 tab 时闪空。
 func (t *TUI) reloadCommits() {
@@ -3780,7 +3786,7 @@ func (t *TUI) syncCommitInfoWidth(view *tview.TextView) {
 	view.SetText(renderCommitInfo(t.CurrentCommit, width))
 }
 
-/** FILES */
+// MARK: files
 
 // requestFiles 请求 commit 相对 compare 的文件列表；相同 commit+compare 的重复请求由 Task 去重。
 func (t *TUI) requestFiles(commit core.Commit, compare *core.Commit) {
@@ -3839,7 +3845,7 @@ func (t *TUI) showFiles(_ filesRequest, changes []core.FileChange, err error) {
 	t.statusDone("files", "")
 }
 
-/** FILE DIFF */
+// MARK: file diff
 
 func (t *TUI) requestFileDiff(commit core.Commit, compare *core.Commit, node *tview.TreeNode) {
 	change, ok := node.GetReference().(core.FileChange)
@@ -3890,7 +3896,7 @@ func (t *TUI) clearFileDiff(message string) {
 	t.clearDiff(t.fileDiff, "diff", message)
 }
 
-/** LOCAL */
+// MARK: local
 
 // reloadLocal 重新读取本地变更；加载期间保留旧列表，避免切 tab 时闪空。
 func (t *TUI) reloadLocal() {
@@ -3976,7 +3982,7 @@ func (t *TUI) localChange() core.FileChange {
 	return change
 }
 
-/** LOCAL DIFF */
+// MARK: local diff
 
 func (t *TUI) requestLocalDiff(node *tview.TreeNode) {
 	change, ok := node.GetReference().(core.FileChange)
@@ -4025,7 +4031,7 @@ func (t *TUI) clearLocalDiff(message string) {
 	t.clearDiff(t.changeDiff, "local-diff", message)
 }
 
-/** HISTORY */
+// MARK: history
 
 // requestHistory 请求 path 的文件历史；相同路径的重复请求由 Task 去重。
 func (t *TUI) requestHistory(path string) {
@@ -4063,7 +4069,7 @@ func (t *TUI) showHistory(req historyRequest, commits []core.Commit, err error) 
 	t.statusDone("history", message)
 }
 
-/** HISTORY DIFF */
+// MARK: history diff
 
 func (t *TUI) requestHistoryDiff(commit core.Commit) {
 	if t.historyPopup == nil || t.historyView == nil {
@@ -4117,7 +4123,7 @@ func (t *TUI) syncHistoryDiffWidth() {
 	t.refreshHistoryDiff()
 }
 
-/** DIFF */
+// MARK: diff
 
 // setDiff 显示结构化 diff。
 func (t *TUI) setDiff(view *diffView, slot string, change core.FileChange, diff core.Diff, message string) {
@@ -4233,7 +4239,7 @@ func (t *TUI) syncDiffViewWidth(view *diffView) {
 	t.refreshActiveDiff()
 }
 
-/** CHECKOUT */
+// MARK: checkout
 
 // executeCheckout 通过节点引用取分支或标签并强制执行，保证每次按空格都真正执行 git checkout。
 func (t *TUI) executeCheckout(node *tview.TreeNode) {
@@ -4271,7 +4277,7 @@ func (t *TUI) showCheckout(_ checkoutRequest, ref string, err error) {
 	t.app.SetFocus(t.commitList)
 }
 
-/** CREATE */
+// MARK: create
 
 // executeCreate 通过 Execute 强制执行，保证每次创建都真正执行 git 命令。
 func (t *TUI) executeCreate(op createOp, name string, commit *core.Commit) {
@@ -4343,7 +4349,7 @@ func (t *TUI) createOpLabel(req createRequest, done bool) string {
 	return "creating " + noun + " " + req.name
 }
 
-/** DELETE */
+// MARK: delete
 
 // executeDelete 通过节点引用取分支、标签、stash 或 worktree 并强制执行，保证每次删除都真正执行 git 命令。
 func (t *TUI) executeDelete(node *tview.TreeNode, force bool) {
@@ -4414,7 +4420,7 @@ func (t *TUI) deleteOpLabel(req deleteRequest, done bool) string {
 	return "deleting " + noun + req.name()
 }
 
-/** STASH */
+// MARK: stash
 
 // executeStash 通过 Execute 强制执行，保证每次 stash 都真正执行 git 命令。
 func (t *TUI) executeStash(subject string, includeUntracked bool, files int) {
@@ -4448,7 +4454,7 @@ func (t *TUI) showStash(req stashRequest, name string, err error) {
 	t.reloadLocal()
 }
 
-/** APPLY */
+// MARK: apply
 
 // executeApply 通过 Execute 强制执行，保证每次应用 stash 都真正执行 git 命令。
 func (t *TUI) executeApply(stash core.Stash) {
@@ -4478,7 +4484,7 @@ func (t *TUI) showApply(req applyRequest, _ string, err error) {
 	t.app.SetFocus(t.changeList)
 }
 
-/** SYNC OP */
+// MARK: sync op
 
 // executeSync 通过 Execute 强制执行，保证每次按键都真正执行 git 命令。
 // track 仅对 push 生效，表示同时把远端分支设为 upstream。
@@ -4653,7 +4659,7 @@ func (t *TUI) renderSyncIndicator() {
 	node.SetText(branchLabel(branch, t.RefSelection[branch.Name], t.HeadBranch, t.syncRef, t.syncSpinner.frame()))
 }
 
-/** COMMIT OP */
+// MARK: commit op
 
 // executeReset 通过 Execute 强制执行，把当前分支重置到 commit。
 func (t *TUI) executeReset(commit core.Commit, mode core.ResetMode) {
@@ -4888,7 +4894,7 @@ func (t *TUI) commitOpLabel(req commitOpRequest, done bool) string {
 	}
 }
 
-/** CHANGE OP */
+// MARK: change op
 
 func (t *TUI) executeChangeOp(op changeOp, changes []core.FileChange, path string, lines []core.LineRef) {
 	t.tasks.change.Execute(changeOpRequest{
@@ -4956,7 +4962,7 @@ func (t *TUI) changeOpLabel(req changeOpRequest, done bool) string {
 	}
 }
 
-/** WORKTREE LOCK */
+// MARK: worktree lock
 
 // executeWorktreeLock 通过 Execute 强制执行锁定/解锁，保证每次操作都真正执行 git 命令。
 func (t *TUI) executeWorktreeLock(worktree core.Worktree, locked bool) {
@@ -5001,7 +5007,7 @@ func (t *TUI) worktreeLockLabel(req worktreeLockRequest, done bool) string {
 	return verb + " worktree " + req.name()
 }
 
-/** WORKTREE SWITCH */
+// MARK: worktree switch
 
 // executeWorktreeSwitch 预加载 path 对应的新 worktree；完成前保留旧界面，成功后再一次性替换。
 // deleteWorktree.Path 非空时在后台先删除该 worktree，删除和切换一起上屏。
@@ -5128,7 +5134,7 @@ func (t *TUI) promptForceDeleteWorktree(worktree core.Worktree) {
 	t.setupPrompt(page, prompt)
 }
 
-/** COPY */
+// MARK: copy
 
 // copyWorktree 复制选中 worktree 的完整路径。
 func (t *TUI) copyWorktree(node *tview.TreeNode) {
@@ -5226,7 +5232,7 @@ func (t *TUI) copyDiff(view *diffView) {
 	t.statusDone("copy", "copied diff")
 }
 
-/** HOVER */
+// MARK: hover
 
 // trackHover 按鼠标位置更新树列表的跑马灯：同一行内移动不重启，换行或离开树时停止；
 // 新行要停留 hoverDelay 后才开始滚动，避免鼠标扫过时每行都触发。
@@ -5347,7 +5353,7 @@ func (t *TUI) stopMarquee() {
 	m.stop()
 }
 
-/** STATUS */
+// MARK: status
 
 // statusStart 标记一个槽位正在执行；同一槽位重复调用只更新文案。
 func (t *TUI) statusStart(slot, message string) {
