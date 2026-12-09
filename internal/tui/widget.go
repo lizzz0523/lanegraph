@@ -13,6 +13,8 @@ import (
 	"github.com/rivo/tview"
 )
 
+// MARK: cell cache
+
 // screenCell 是从屏幕上读回的一个格子，用来原样画回去。
 type screenCell struct {
 	mainc rune
@@ -61,6 +63,8 @@ func (c *cellCache[K]) draw(screen tcell.Screen, key K, x, y, width, height int,
 	}
 	c.curr[key] = cells
 }
+
+// MARK: list view
 
 // listView 把视口偏移和选中项分开，使滚轮只滚动内容。
 // tview.List 的 Draw 会强制让选中项保持可见，无法做到这一点。
@@ -416,6 +420,8 @@ func (v *listView) move(delta int) {
 	v.SetCurrentItem(index)
 }
 
+// MARK: text view
+
 // textView 修正 tview.TextView 的纵向滚轮处理。
 type textView struct {
 	*tview.TextView
@@ -451,6 +457,8 @@ func (v *textView) MouseHandler() func(action tview.MouseAction, event *tcell.Ev
 		return next(action, event, setFocus)
 	}
 }
+
+// MARK: diff view
 
 // diffView 在 TextView 之上增加鼠标悬停和拖拽选择时的整行高亮。
 // hover 是逻辑行号，-1 表示当前没有高亮；anchor 为 -1 表示没有选择。
@@ -841,6 +849,8 @@ func (v *diffView) selectionRange() (int, int) {
 	return v.cursor, v.anchor
 }
 
+// MARK: tree view
+
 // treeView 在 tview.TreeView 选中行上补整行底色。
 // tview 只把 selectedTextStyle 应用到节点文字本身，行尾仍是普通背景；
 // 这里在绘制之后逐格重写整行，只替换背景色，保留每段文字自己的前景色。
@@ -902,6 +912,8 @@ func (v *treeView) row(node *tview.TreeNode) int {
 	}
 	return -1
 }
+
+// MARK: ref tree
 
 // refTree 让滚轮滚动后的视口不被重绘拉回选中项。
 // tview.TreeView 每次 Draw 都会把选中节点移进视口，跑马灯重绘时会把滚轮滚动的位置抹掉；
@@ -972,6 +984,8 @@ func (v *refTree) offscreen(node *tview.TreeNode) bool {
 	offset := v.GetScrollOffset()
 	return row < offset || row >= offset+height
 }
+
+// MARK: modal form
 
 // modalForm 是居中的输入弹窗，布局和交互方式类似 tview.Modal。
 // SetText 需要先于 SetLabel 调用，保证提示文字在输入框上方。
@@ -1150,6 +1164,8 @@ func (f *modalForm) height() int {
 	return height
 }
 
+// MARK: form items
+
 // formText 是表单里的多行只读文本，忽略表单的 label 列，按整行宽度显示。
 type formText struct {
 	*tview.TextView
@@ -1221,6 +1237,8 @@ func (c *formCheck) SetDisabled(disabled bool) tview.FormItem {
 	c.check.SetDisabled(disabled)
 	return c
 }
+
+// MARK: rebase form
 
 // rebaseForm 是 interactive rebase 弹窗，布局为说明、动作列表、提示和按钮三段。
 // 动作状态和 rebase 规则由调用方维护，这里只负责展示和交互转发。
@@ -1421,6 +1439,8 @@ func (f *rebaseForm) focusables() []tview.Primitive {
 	return []tview.Primitive{f.list, f.cancelButton, f.rebaseButton}
 }
 
+// MARK: reword form
+
 // rewordForm 是单条 commit reword 弹窗：说明、提交信息输入、提示和按钮。
 type rewordForm struct {
 	view         *tview.Flex
@@ -1571,6 +1591,8 @@ func (f *rewordForm) SetErrorHint(message string) {
 func (f *rewordForm) focusables() []tview.Primitive {
 	return []tview.Primitive{f.subject, f.description, f.cancelButton, f.rewordButton}
 }
+
+// MARK: history view
 
 // historyView 是文件历史弹窗：左侧 commit 列表，右侧文件 diff。
 type historyView struct {
@@ -1746,6 +1768,8 @@ func (v *historyView) focusables() []tview.Primitive {
 	return []tview.Primitive{v.list, v.diff}
 }
 
+// MARK: console view
+
 // consoleView 是 Debug 模式下按 F12 打开的状态信息控制台。
 type consoleView struct {
 	view *tview.Flex
@@ -1772,6 +1796,8 @@ func newConsoleView(log *core.DebugLog, stats *core.RepaintStats, focusColor tce
 
 	return v
 }
+
+// MARK: console log
 
 // consoleLog 是控制台的日志区，绘制时直接从 DebugLog 读取，日志追加后不需要外部刷新。
 type consoleLog struct {
@@ -1834,6 +1860,8 @@ func (w *consoleLog) Draw(screen tcell.Screen) {
 func (v *consoleView) focusables() []tview.Primitive {
 	return []tview.Primitive{v.text}
 }
+
+// MARK: repaint chart
 
 // repaintChart 是 Debug 控制台顶部的重绘柱状图。
 // 实心部分是实际绘制帧，顶上浅色的一截是被节流跳过的请求。
