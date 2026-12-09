@@ -10,6 +10,8 @@ import (
 	"time"
 )
 
+// MARK: state struct
+
 // State 是 TUI 和后续 GUI 共用的数据与会话状态。
 type State struct {
 	Repo     string
@@ -66,13 +68,14 @@ func NewState(ctx context.Context, args Args) (State, error) {
 		ContextSize:      DefaultDiffContextSize,
 		Debug:            args.Debug,
 	}
-	if args.Debug {
+	if s.Debug {
 		s.DebugLog = &DebugLog{}
 		s.Repaint = &RepaintStats{}
 	}
 
-	repo := GitRoot(ctx, args.Path)
-	s.Repo = repo
+	path := GitRoot(ctx, args.Path)
+	s.Repo = path
+	s.RepoName = filepath.Base(path)
 
 	refs, err := s.Refs(ctx)
 	if err != nil {
@@ -88,7 +91,6 @@ func NewState(ctx context.Context, args Args) (State, error) {
 	s.Branches = refs.Branches
 	s.Tags = refs.Tags
 	s.Stashes = refs.Stashes
-	s.RepoName = filepath.Base(repo)
 	s.HeadRef = refs.HeadRef
 	s.HeadHash = refs.HeadHash
 	s.HeadBranch = refs.HeadBranch
@@ -143,6 +145,8 @@ func (s *State) RepoGone() bool {
 	}
 	return !info.IsDir()
 }
+
+// MARK: refs
 
 // RefSelectMode 表示分支参与提交过滤的方式；map 里没有的 key 视为不过滤。
 type RefSelectMode int
@@ -217,6 +221,8 @@ func (s *State) RefsSnapshot(ctx context.Context) (string, error) {
 	return GitRefsSnapshot(ctx, s.Repo)
 }
 
+// MARK: worktree
+
 // CreateWorktree 在 path 创建 linked worktree；newBranch 为 true 时从 HEAD
 // 新建 branch，否则检出已有的 branch。返回分支名。
 func (s *State) CreateWorktree(ctx context.Context, path, branch string, newBranch bool) (string, error) {
@@ -232,6 +238,8 @@ func (s *State) DeleteWorktree(ctx context.Context, worktree Worktree, force boo
 func (s *State) SetWorktreeLock(ctx context.Context, worktree Worktree, locked bool) error {
 	return GitSetWorktreeLock(ctx, s.Repo, worktree.Path, locked)
 }
+
+// MARK: branch
 
 // CheckoutBranch 切换分支并返回实际检出的本地分支名。
 func (s *State) CheckoutBranch(ctx context.Context, branch Branch) (string, error) {
@@ -257,6 +265,8 @@ func (s *State) DeleteRemoteBranch(ctx context.Context, branch Branch) error {
 	return GitDeleteRemoteBranch(ctx, s.Repo, branch)
 }
 
+// MARK: tag
+
 // CheckoutTag 检出标签，HEAD 进入 detached 状态。
 func (s *State) CheckoutTag(ctx context.Context, tag Tag) (string, error) {
 	return GitCheckout(ctx, s.Repo, tag.Name)
@@ -276,6 +286,8 @@ func (s *State) DeleteTag(ctx context.Context, tag Tag) error {
 	return GitDeleteTag(ctx, s.Repo, tag)
 }
 
+// MARK: stash
+
 // Stash 把本地改动保存为 stash 并返回 stash 名；没有可保存的改动时返回空串。
 func (s *State) Stash(ctx context.Context, subject string, includeUntracked bool) (string, error) {
 	return GitStashPush(ctx, s.Repo, subject, includeUntracked)
@@ -291,15 +303,7 @@ func (s *State) ApplyStash(ctx context.Context, stash Stash) (string, error) {
 	return GitApplyStash(ctx, s.Repo, stash)
 }
 
-// History 返回仓库的提交历史。
-func (s *State) History(ctx context.Context) ([]Commit, error) {
-	return GitCommits(ctx, s.Repo)
-}
-
-// FileHistory 返回某个文件的提交历史。
-func (s *State) FileHistory(ctx context.Context, path string) ([]Commit, error) {
-	return GitFileHistory(ctx, s.Repo, path)
-}
+// MARK: sync
 
 // Pull 拉取当前分支的上游变更。
 func (s *State) Pull(ctx context.Context) (string, error) {
@@ -312,20 +316,38 @@ func (s *State) Push(ctx context.Context, force, track bool) (string, error) {
 	return GitPush(ctx, s.Repo, force, track)
 }
 
-// FastForwardBranch 把本地分支快进到它的 upstream。
-func (s *State) FastForwardBranch(ctx context.Context, branch Branch) error {
-	return GitFastForwardBranch(ctx, s.Repo, branch)
-}
-
 // Fetch 拉取远端引用。
 func (s *State) Fetch(ctx context.Context) (string, error) {
 	return GitFetch(ctx, s.Repo)
 }
 
+// FastForwardBranch 把本地分支快进到它的 upstream。
+func (s *State) FastForwardBranch(ctx context.Context, branch Branch) error {
+	return GitFastForwardBranch(ctx, s.Repo, branch)
+}
+
+// MARK: commits
+
+// History 返回仓库的提交历史。
+func (s *State) History(ctx context.Context) ([]Commit, error) {
+	return GitCommits(ctx, s.Repo)
+}
+
+// FileHistory 返回某个文件的提交历史。
+func (s *State) FileHistory(ctx context.Context, path string) ([]Commit, error) {
+	return GitFileHistory(ctx, s.Repo, path)
+}
+
+// commit op
+
+// MARK: reset
+
 // Reset 把当前分支重置到 commit。
 func (s *State) Reset(ctx context.Context, commit Commit, mode ResetMode) (string, error) {
 	return GitReset(ctx, s.Repo, commit, mode)
 }
+
+// MARK: rebase
 
 // Rebase 把当前分支 rebase 到 commit。
 func (s *State) Rebase(ctx context.Context, commit Commit) (string, error) {
@@ -352,6 +374,8 @@ func (s *State) RebaseAbort(ctx context.Context) (string, error) {
 	return GitRebaseAbort(ctx, s.Repo)
 }
 
+// MARK: merge
+
 // Merge 把 commit 按 mode 合入当前分支。
 func (s *State) Merge(ctx context.Context, commit Commit, mode MergeMode) (string, error) {
 	return GitMerge(ctx, s.Repo, commit, mode)
@@ -367,6 +391,8 @@ func (s *State) MergeAbort(ctx context.Context) (string, error) {
 	return GitMergeAbort(ctx, s.Repo)
 }
 
+// MARK: squash
+
 // SquashContinue 提交待完成的 squash。
 func (s *State) SquashContinue(ctx context.Context) (string, error) {
 	return GitSquashContinue(ctx, s.Repo)
@@ -376,6 +402,8 @@ func (s *State) SquashContinue(ctx context.Context) (string, error) {
 func (s *State) SquashAbort(ctx context.Context) (string, error) {
 	return GitSquashAbort(ctx, s.Repo)
 }
+
+// MARK: revert
 
 // Revert 生成一条撤销 commit 的新提交。
 func (s *State) Revert(ctx context.Context, commit Commit) (string, error) {
@@ -392,6 +420,8 @@ func (s *State) RevertAbort(ctx context.Context) (string, error) {
 	return GitRevertAbort(ctx, s.Repo)
 }
 
+// MARK: cherry-pick
+
 // CherryPick 把 commit 应用到当前分支。
 func (s *State) CherryPick(ctx context.Context, commit Commit) (string, error) {
 	return GitCherryPick(ctx, s.Repo, commit)
@@ -407,20 +437,18 @@ func (s *State) CherryPickAbort(ctx context.Context) (string, error) {
 	return GitCherryPickAbort(ctx, s.Repo)
 }
 
+// MARK: commit
+
 // Commit 用 subject 和可选的 description 提交暂存区改动；amend 为 true 时改写 HEAD 提交。
 func (s *State) Commit(ctx context.Context, subject, description string, amend bool) (string, error) {
 	return GitCommit(ctx, s.Repo, subject, description, amend)
 }
 
+// MARK: changes
+
 // Files 返回某个 commit 相对 compare 的文件变更列表；compare 为 nil 时相对第一个 parent。
 func (s *State) Files(ctx context.Context, commit Commit, compare *Commit) ([]FileChange, error) {
 	return GitCommitFiles(ctx, s.Repo, commit, compare)
-}
-
-// Diff 返回单个文件的 diff。
-// compare 为 nil 时相对第一个 parent；options 控制空白忽略、布局和宽度。
-func (s *State) Diff(ctx context.Context, commit Commit, compare *Commit, change FileChange, options DiffOptions) (Diff, error) {
-	return GitFileDiff(ctx, s.Repo, commit, compare, change, options)
 }
 
 // LocalFiles 返回暂存区、未暂存和未跟踪的全部本地变更。
@@ -428,21 +456,9 @@ func (s *State) LocalFiles(ctx context.Context) ([]FileChange, error) {
 	return GitLocalChanges(ctx, s.Repo)
 }
 
-// LocalDiff 返回本地单个文件的 diff。
-// options 控制空白忽略、布局和宽度。
-func (s *State) LocalDiff(ctx context.Context, change FileChange, options DiffOptions) (Diff, error) {
-	return GitLocalFileDiff(ctx, s.Repo, change, options)
-}
+// change op
 
-// ApplyLines 暂存 change 中选中的行；change 已暂存时把这些行移回工作区。
-func (s *State) ApplyLines(ctx context.Context, change FileChange, lines []LineRef) error {
-	return GitApplyLines(ctx, s.Repo, change, lines)
-}
-
-// DiscardLines 丢弃 change 中选中的行；已暂存的改动会同时从索引和工作区重置回 HEAD。
-func (s *State) DiscardLines(ctx context.Context, change FileChange, lines []LineRef) error {
-	return GitDiscardLines(ctx, s.Repo, change, lines)
-}
+// MARK: stage
 
 // Stage 把变更加入暂存区。
 func (s *State) Stage(ctx context.Context, changes []FileChange) error {
@@ -458,6 +474,34 @@ func (s *State) Unstage(ctx context.Context, changes []FileChange) error {
 func (s *State) Discard(ctx context.Context, change FileChange) error {
 	return GitDiscard(ctx, s.Repo, change)
 }
+
+// MARK: partial-stage
+
+// ApplyLines 暂存 change 中选中的行；change 已暂存时把这些行移回工作区。
+func (s *State) ApplyLines(ctx context.Context, change FileChange, lines []LineRef) error {
+	return GitApplyLines(ctx, s.Repo, change, lines)
+}
+
+// DiscardLines 丢弃 change 中选中的行；已暂存的改动会同时从索引和工作区重置回 HEAD。
+func (s *State) DiscardLines(ctx context.Context, change FileChange, lines []LineRef) error {
+	return GitDiscardLines(ctx, s.Repo, change, lines)
+}
+
+// MARK: diff
+
+// Diff 返回单个文件的 diff。
+// compare 为 nil 时相对第一个 parent；options 控制空白忽略、布局和宽度。
+func (s *State) Diff(ctx context.Context, commit Commit, compare *Commit, change FileChange, options DiffOptions) (Diff, error) {
+	return GitFileDiff(ctx, s.Repo, commit, compare, change, options)
+}
+
+// LocalDiff 返回本地单个文件的 diff。
+// options 控制空白忽略、布局和宽度。
+func (s *State) LocalDiff(ctx context.Context, change FileChange, options DiffOptions) (Diff, error) {
+	return GitLocalFileDiff(ctx, s.Repo, change, options)
+}
+
+// MARK: other
 
 // OpenFile 使用系统默认应用打开仓库内的文件（仅支持 macOS）。
 // 文件不存在或不是普通文件时直接返回错误，避免把目录交给 open。
