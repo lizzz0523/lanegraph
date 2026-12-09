@@ -112,7 +112,7 @@ var keymap = struct {
 	commitTag:               't',
 	commitParent:            'n',
 	commitChild:             'N',
-	commitOnlyMine:          's',
+	commitOnlyMine:          'M',
 	commitDetail:            ' ',
 
 	rebasePrev:     'h',

@@ -3823,7 +3823,7 @@ func (t *TUI) drawCommitBadges(screen tcell.Screen) {
 	if !t.OnlyMine || t.activeTab != tabCommit || t.popupVisible() {
 		return
 	}
-	t.drawBadge(screen, t.commitList.Box, " S ")
+	t.drawBadge(screen, t.commitList.Box, " M ")
 }
 
 // syncCommitInfoWidth 在 commit 信息面板宽度变化时重排文本。

@@ -76,8 +76,8 @@ func ComputeGraph(commits []Commit) Graph {
 					parentCol = freeSlot(lanes)
 				}
 			}
-			lanes = ensureLen(lanes, parentCol)
 			dotted = ensureLen(dotted, parentCol)
+			lanes = ensureLen(lanes, parentCol)
 			// 多条边汇入同一 lane 时，只要有一条是实线就画实线
 			dotted[parentCol] = link.Dotted && (lanes[parentCol] != parent || dotted[parentCol])
 			lanes[parentCol] = parent
