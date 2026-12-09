@@ -3320,7 +3320,7 @@ func (t *TUI) toggleSideBySide() {
 
 // changeDiffContext 调整 diff 的 hunk 上下文行数，并重新加载当前 diff。
 func (t *TUI) changeDiffContext(delta int) {
-	size := min(max(t.ContextSize+delta, 1), core.FullDiffContextSize)
+	size := min(max(t.ContextSize+delta, core.DefaultDiffContextSize), core.FullDiffContextSize)
 	if size == t.ContextSize {
 		return
 	}
