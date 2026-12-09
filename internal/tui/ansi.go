@@ -12,8 +12,8 @@ type ansiStyle struct {
 	underline, reverse bool
 }
 
-// tag 输出完整样式；未开启的属性用大写字母显式清除，避免样式延续到后续文本。
-func (s *ansiStyle) tag() string {
+// colorTag 输出完整样式；未开启的属性用大写字母显式清除，避免样式延续到后续文本。
+func (s *ansiStyle) colorTag() string {
 	fg, bg := s.fg, s.bg
 	if fg == "" {
 		fg = "-"
@@ -58,8 +58,78 @@ func (s *ansiStyle) tag() string {
 	return "[" + fg + ":" + bg + ":" + string(attrs[:n]) + "]"
 }
 
-// consumeEscape 返回消耗的字节数；SGR 会就地更新 style。
-func consumeEscape(s string, style *ansiStyle) int {
+// applySGR 解析 SGR 参数（ESC [ ... m 的中间部分）并就地更新样式。
+func (s *ansiStyle) applySGR(params string) {
+	if params == "" {
+		*s = ansiStyle{}
+		return
+	}
+
+	fields := strings.Split(params, ";")
+	nums := make([]int, len(fields))
+	for i, field := range fields {
+		if field != "" {
+			nums[i], _ = strconv.Atoi(field)
+		}
+	}
+
+	for i := 0; i < len(nums); i++ {
+		switch n := nums[i]; {
+		case n == 0:
+			*s = ansiStyle{}
+		case n == 1:
+			s.bold = true
+		case n == 2:
+			s.dim = true
+		case n == 3:
+			s.italic = true
+		case n == 4:
+			s.underline = true
+		case n == 7:
+			s.reverse = true
+		case n == 21 || n == 22:
+			s.bold = false
+			s.dim = false
+		case n == 23:
+			s.italic = false
+		case n == 24:
+			s.underline = false
+		case n == 27:
+			s.reverse = false
+		case n >= 30 && n <= 37:
+			s.fg = ansi256ToHex(n - 30)
+		case n == 38:
+			if i+2 < len(nums) && nums[i+1] == 5 {
+				s.fg = ansi256ToHex(nums[i+2])
+				i += 2
+			} else if i+4 < len(nums) && nums[i+1] == 2 {
+				s.fg = rgbToHex(nums[i+2], nums[i+3], nums[i+4])
+				i += 4
+			}
+		case n == 39:
+			s.fg = ""
+		case n >= 40 && n <= 47:
+			s.bg = ansi256ToHex(n - 40)
+		case n == 48:
+			if i+2 < len(nums) && nums[i+1] == 5 {
+				s.bg = ansi256ToHex(nums[i+2])
+				i += 2
+			} else if i+4 < len(nums) && nums[i+1] == 2 {
+				s.bg = rgbToHex(nums[i+2], nums[i+3], nums[i+4])
+				i += 4
+			}
+		case n == 49:
+			s.bg = ""
+		case n >= 90 && n <= 97:
+			s.fg = ansi256ToHex(n - 90 + 8)
+		case n >= 100 && n <= 107:
+			s.bg = ansi256ToHex(n - 100 + 8)
+		}
+	}
+}
+
+// ansiEscapeLen 返回 s 开头 ANSI 转义序列消耗的字节数；SGR 会就地更新 style。
+func ansiEscapeLen(s string, style *ansiStyle) int {
 	if len(s) < 2 {
 		return len(s)
 	}
@@ -74,7 +144,7 @@ func consumeEscape(s string, style *ansiStyle) int {
 			return len(s)
 		}
 		if s[end] == 'm' {
-			applySGR(s[2:end], style)
+			style.applySGR(s[2:end])
 		}
 		return end + 1
 	case ']':
@@ -93,75 +163,6 @@ func consumeEscape(s string, style *ansiStyle) int {
 	}
 }
 
-func applySGR(params string, style *ansiStyle) {
-	if params == "" {
-		*style = ansiStyle{}
-		return
-	}
-
-	fields := strings.Split(params, ";")
-	nums := make([]int, len(fields))
-	for i, field := range fields {
-		if field != "" {
-			nums[i], _ = strconv.Atoi(field)
-		}
-	}
-
-	for i := 0; i < len(nums); i++ {
-		switch n := nums[i]; {
-		case n == 0:
-			*style = ansiStyle{}
-		case n == 1:
-			style.bold = true
-		case n == 2:
-			style.dim = true
-		case n == 3:
-			style.italic = true
-		case n == 4:
-			style.underline = true
-		case n == 7:
-			style.reverse = true
-		case n == 21 || n == 22:
-			style.bold = false
-			style.dim = false
-		case n == 23:
-			style.italic = false
-		case n == 24:
-			style.underline = false
-		case n == 27:
-			style.reverse = false
-		case n >= 30 && n <= 37:
-			style.fg = paletteHex(n - 30)
-		case n == 38:
-			if i+2 < len(nums) && nums[i+1] == 5 {
-				style.fg = paletteHex(nums[i+2])
-				i += 2
-			} else if i+4 < len(nums) && nums[i+1] == 2 {
-				style.fg = rgbHex(nums[i+2], nums[i+3], nums[i+4])
-				i += 4
-			}
-		case n == 39:
-			style.fg = ""
-		case n >= 40 && n <= 47:
-			style.bg = paletteHex(n - 40)
-		case n == 48:
-			if i+2 < len(nums) && nums[i+1] == 5 {
-				style.bg = paletteHex(nums[i+2])
-				i += 2
-			} else if i+4 < len(nums) && nums[i+1] == 2 {
-				style.bg = rgbHex(nums[i+2], nums[i+3], nums[i+4])
-				i += 4
-			}
-		case n == 49:
-			style.bg = ""
-		case n >= 90 && n <= 97:
-			style.fg = paletteHex(n - 90 + 8)
-		case n >= 100 && n <= 107:
-			style.bg = paletteHex(n - 100 + 8)
-		}
-	}
-}
-
 var ansiPalette = [16]string{
 	"#000000", "#800000", "#008000", "#808000",
 	"#000080", "#800080", "#008080", "#c0c0c0",
@@ -171,20 +172,20 @@ var ansiPalette = [16]string{
 
 var colorCube = [6]int{0, 95, 135, 175, 215, 255}
 
-func paletteHex(index int) string {
+func ansi256ToHex(index int) string {
 	switch {
 	case index < 16:
 		return ansiPalette[index]
 	case index < 232:
 		index -= 16
-		return rgbHex(colorCube[index/36], colorCube[(index/6)%6], colorCube[index%6])
+		return rgbToHex(colorCube[index/36], colorCube[(index/6)%6], colorCube[index%6])
 	default:
 		v := min(8+(index-232)*10, 255)
-		return rgbHex(v, v, v)
+		return rgbToHex(v, v, v)
 	}
 }
 
-func rgbHex(r, g, b int) string {
+func rgbToHex(r, g, b int) string {
 	return fmt.Sprintf("#%02x%02x%02x", clampByte(r), clampByte(g), clampByte(b))
 }
 

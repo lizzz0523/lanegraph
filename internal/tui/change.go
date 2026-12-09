@@ -245,7 +245,7 @@ func renderANSIDiff(output string) string {
 	for i := 0; i < len(output); {
 		switch output[i] {
 		case '\x1b':
-			n := consumeEscape(output[i:], &style)
+			n := ansiEscapeLen(output[i:], &style)
 			if n <= 0 {
 				n = 1
 			}
@@ -262,7 +262,7 @@ func renderANSIDiff(output string) string {
 				end++
 			}
 			if pending {
-				out.WriteString(style.tag())
+				out.WriteString(style.colorTag())
 				pending = false
 			}
 			out.WriteString(tview.Escape(output[i:end]))
