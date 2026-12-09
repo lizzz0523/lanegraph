@@ -107,7 +107,7 @@ func (n *notify) pollLocal(ctx context.Context) {
 }
 
 // watchLocal 把文件监听的脉冲转成 notifyLocal；监听器结束或失败后由 pollLocal 兜底。
-// repo 在启动时传入，watcher 不会跟随之后切换的新仓库。
+// repo 路径在启动时传入，watcher 不会跟随之后切换的 worktree。
 func (n *notify) watchLocal(ctx context.Context, repo string) {
 	watcher, err := core.NewFSWatcher(ctx, repo)
 	if err != nil {

@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestStateWithRepo(t *testing.T) {
+func TestStateWithWorktree(t *testing.T) {
 	debugLog := &DebugLog{}
 	repaint := &RepaintStats{}
 	old := &State{
@@ -41,13 +41,13 @@ func TestStateWithRepo(t *testing.T) {
 		Repaint:          repaint,
 	}
 
-	next := old.WithRepo("/linked")
+	next := old.WithWorktree("/linked")
 
 	if next == old {
-		t.Fatal("WithRepo returned the old State pointer")
+		t.Fatal("WithWorktree returned the old State pointer")
 	}
 	if next.Repo != "/linked" || next.RepoName != "linked" {
-		t.Errorf("WithRepo repo = %q/%q, want /linked/linked", next.Repo, next.RepoName)
+		t.Errorf("WithWorktree Repo/RepoName = %q/%q, want /linked/linked", next.Repo, next.RepoName)
 	}
 	if next.IgnoreWhitespace != old.IgnoreWhitespace ||
 		next.SideBySide != old.SideBySide ||
@@ -55,7 +55,7 @@ func TestStateWithRepo(t *testing.T) {
 		next.Debug != old.Debug ||
 		next.DebugLog != debugLog ||
 		next.Repaint != repaint {
-		t.Errorf("WithRepo did not preserve session settings")
+		t.Errorf("WithWorktree did not preserve session settings")
 	}
 
 	if next.HeadRef != "" || next.HeadHash != "" ||
@@ -66,18 +66,18 @@ func TestStateWithRepo(t *testing.T) {
 		next.Commits != nil || next.AllCommits != nil ||
 		!reflect.DeepEqual(next.CurrentCommit, Commit{}) ||
 		next.CompareCommit != nil {
-		t.Errorf("WithRepo did not reset repo-specific state: %+v", next)
+		t.Errorf("WithWorktree did not reset repo-specific state: %+v", next)
 	}
 
 	if len(next.Worktrees) != 2 {
-		t.Fatalf("WithRepo Worktrees = %+v, want 2 entries", next.Worktrees)
+		t.Fatalf("WithWorktree Worktrees = %+v, want 2 entries", next.Worktrees)
 	}
 	if next.Worktrees[0].Current || !next.Worktrees[1].Current {
-		t.Errorf("WithRepo Worktrees Current = %t/%t, want false/true",
+		t.Errorf("WithWorktree Worktrees Current = %t/%t, want false/true",
 			next.Worktrees[0].Current, next.Worktrees[1].Current)
 	}
 	if &next.Worktrees[0] == &old.Worktrees[0] {
-		t.Error("WithRepo Worktrees shares the old backing array")
+		t.Error("WithWorktree Worktrees shares the old backing array")
 	}
 
 	if old.Repo != "/old" || old.RepoName != "old" ||
@@ -86,10 +86,10 @@ func TestStateWithRepo(t *testing.T) {
 		old.Branches == nil || old.Tags == nil || old.Stashes == nil ||
 		old.RefSelection == nil || old.Commits == nil || old.AllCommits == nil ||
 		old.CompareCommit == nil {
-		t.Errorf("WithRepo modified the old State: %+v", old)
+		t.Errorf("WithWorktree modified the old State: %+v", old)
 	}
 	if !old.Worktrees[0].Current || old.Worktrees[1].Current {
-		t.Errorf("WithRepo modified old Worktrees: %+v", old.Worktrees)
+		t.Errorf("WithWorktree modified old Worktrees: %+v", old.Worktrees)
 	}
 }
 

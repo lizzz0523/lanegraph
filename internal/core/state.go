@@ -114,18 +114,18 @@ func NewState(ctx context.Context, args Args) (State, error) {
 	return s, nil
 }
 
-// WithRepo 返回切换到 repo 的新 State，保留跨仓库的会话设置。
+// WithWorktree 返回切换到 path 对应 worktree 的新 State，保留跨 worktree 的会话设置。
 // 仓库相关的数据全部重置；旧 State 保持不变，因为后台任务可能仍持有它。
-func (s *State) WithRepo(repo string) *State {
+func (s *State) WithWorktree(path string) *State {
 	worktrees := append([]Worktree(nil), s.Worktrees...)
-	current := filepath.Clean(resolveSymlinks(repo))
+	current := filepath.Clean(resolveSymlinks(path))
 	for i := range worktrees {
 		worktrees[i].Current = filepath.Clean(resolveSymlinks(worktrees[i].Path)) == current
 	}
 
 	return &State{
-		Repo:             repo,
-		RepoName:         filepath.Base(repo),
+		Repo:             path,
+		RepoName:         filepath.Base(path),
 		Worktrees:        worktrees,
 		IgnoreWhitespace: s.IgnoreWhitespace,
 		SideBySide:       s.SideBySide,

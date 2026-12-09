@@ -212,14 +212,14 @@ func (r worktreeLockRequest) name() string {
 	return filepath.Base(r.worktree.Path)
 }
 
-// worktreeSwitchRequest 是一次 worktree 切换：用 state 在后台读取新仓库的数据。
+// worktreeSwitchRequest 是一次 worktree 切换：用 state 在后台读取新 worktree 的数据。
 // deleteWorktree.Path 非空时表示数据就绪后先删除该 worktree，再一次性上屏。
 type worktreeSwitchRequest struct {
 	state          *core.State
 	deleteWorktree core.Worktree
 }
 
-// worktreeSwitchResult 是切换仓库时要一次性应用到界面的数据。
+// worktreeSwitchResult 是切换 worktree 时要一次性应用到界面的数据。
 type worktreeSwitchResult struct {
 	refs       core.Refs
 	commits    []core.Commit
@@ -256,7 +256,7 @@ type tasks struct {
 	change   *async.Task[string, changeOpRequest]
 
 	// worktreeLock 和 worktreeSwitch 都围绕 worktree：前者锁定/解锁，
-	// 后者预加载新仓库的数据，成功后再一次性切换 State 和界面。
+	// 后者预加载新 worktree 的数据，成功后再一次性切换 State 和界面。
 	worktreeLock   *async.Task[string, worktreeLockRequest]
 	worktreeSwitch *async.Task[worktreeSwitchResult, worktreeSwitchRequest]
 }

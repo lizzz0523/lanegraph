@@ -133,7 +133,7 @@ type TUI struct {
 	historyVisible bool          // 文件历史弹窗是否正在显示
 	consoleVisible bool          // Debug 控制台是否正在显示
 
-	// switching 表示正在预加载新仓库；期间旧界面保持不变，输入暂时屏蔽。
+	// switching 表示正在预加载新 worktree；期间旧界面保持不变，输入暂时屏蔽。
 	switching bool
 
 	quitting   bool   // 退出流程已启动，忽略重复退出
@@ -171,7 +171,7 @@ func (t *TUI) Run() error {
 	// 滚轮滚动时指针不动，不会产生 MouseMove，需要在这里主动取消跑马灯；
 	// 滚动本身会触发一次绘制，所以不用 ForceDraw。
 	app.SetMouseCapture(func(event *tcell.EventMouse, action tview.MouseAction) (*tcell.EventMouse, tview.MouseAction) {
-		// 切换仓库期间屏蔽点击和滚轮；鼠标移动只用于悬停，放行。
+		// 切换 worktree 期间屏蔽点击和滚轮；鼠标移动只用于悬停，放行。
 		if t.switching && action != tview.MouseMove {
 			return nil, tview.MouseConsumed
 		}
@@ -188,7 +188,7 @@ func (t *TUI) Run() error {
 	})
 
 	app.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		// 切换仓库期间旧界面还在，新仓库数据尚未就绪；先屏蔽输入，Ctrl+C 仍可退出。
+		// 切换 worktree 期间旧界面还在，新 worktree 数据尚未就绪；先屏蔽输入，Ctrl+C 仍可退出。
 		if t.switching {
 			if event.Key() == tcell.KeyCtrlC {
 				t.quit()
@@ -1537,7 +1537,7 @@ func (t *TUI) setupTasks() {
 		Exclusive: true,
 	})
 
-	// 切换 worktree 时先把新仓库的数据全部读出来，成功后再一次性替换界面，
+	// 切换 worktree 时先把新 worktree 的数据全部读出来，成功后再一次性替换界面，
 	// 避免"清空旧数据 -> 分几次加载"造成闪烁。
 	t.tasks.worktreeSwitch = async.New(async.Config[worktreeSwitchResult, worktreeSwitchRequest]{
 		Key: func(worktreeSwitchRequest) string { return "worktree-switch" },
@@ -3925,7 +3925,7 @@ func (t *TUI) showLocal(_ localFilesRequest, changes []core.FileChange, err erro
 }
 
 // applyChanges 用 changes 重建本地变更列表；previous/target 用于恢复选中项，
-// 切换仓库时两者传空。只设置选中项，diff 由下一次 Draw 的 changed 回调发起。
+// 切换 worktree 时两者传空。只设置选中项，diff 由下一次 Draw 的 changed 回调发起。
 func (t *TUI) applyChanges(changes []core.FileChange, previous core.FileChange, target string) {
 	// 即使没有变更也保留分组 header，和初始化时的占位树保持一致，
 	// 避免第一次切到本页时列表从两组 header 跳成一行占位文本。
@@ -5003,11 +5003,11 @@ func (t *TUI) worktreeLockLabel(req worktreeLockRequest, done bool) string {
 
 /** WORKTREE SWITCH */
 
-// executeWorktreeSwitch 预加载 path 对应的新仓库；完成前保留旧界面，成功后再一次性替换。
+// executeWorktreeSwitch 预加载 path 对应的新 worktree；完成前保留旧界面，成功后再一次性替换。
 // deleteWorktree.Path 非空时在后台先删除该 worktree，删除和切换一起上屏。
 func (t *TUI) executeWorktreeSwitch(path string, deleteWorktree core.Worktree) {
-	next := t.State.WithRepo(path)
-	// 取消旧仓库的在途请求并清掉对应状态，避免它们继续回写旧界面。
+	next := t.State.WithWorktree(path)
+	// 取消旧 worktree 的在途请求并清掉对应状态，避免它们继续回写旧界面。
 	t.tasks.reset()
 	t.statusBusy = make(map[string]string)
 	t.statusMsg = ""
@@ -5023,13 +5023,13 @@ func (t *TUI) showWorktreeSwitchRunning(req worktreeSwitchRequest) {
 	t.statusStart("worktree", message)
 }
 
-// showWorktreeSwitch 在新仓库数据就绪后一次性切换 State 和界面。
+// showWorktreeSwitch 在新 worktree 数据就绪后一次性切换 State 和界面。
 func (t *TUI) showWorktreeSwitch(req worktreeSwitchRequest, res worktreeSwitchResult, err error) {
 	t.switching = false
 	if err != nil {
 		message := strings.Join(strings.Fields(err.Error()), " ")
 		t.statusDone("worktree", "cannot switch to "+req.state.RepoName+": "+message)
-		// executeWorktreeSwitch 取消了旧仓库的在途请求，重新加载当前仓库。
+		// executeWorktreeSwitch 取消了旧 worktree 的在途请求，重新加载当前 worktree。
 		t.refreshTab(t.activeTab)
 		return
 	}
@@ -5037,7 +5037,7 @@ func (t *TUI) showWorktreeSwitch(req worktreeSwitchRequest, res worktreeSwitchRe
 	t.stopSyncSpinner()
 	t.stopMarquee()
 
-	// 旧任务持有旧的 State 指针；WithRepo 返回新 State，旧 State 保持不变。
+	// 旧任务持有旧的 State 指针；WithWorktree 返回新 State，旧 State 保持不变。
 	t.State = req.state
 	t.setCompare(nil)
 	t.pendingRef = pendingNone()
@@ -5055,14 +5055,14 @@ func (t *TUI) showWorktreeSwitch(req worktreeSwitchRequest, res worktreeSwitchRe
 	t.refreshHeadLabel()
 	t.renderInProgressActions()
 
-	// 先清掉旧仓库的提交/文件列表，再选中新 HEAD，避免旧路径或旧 hash 留在界面上。
+	// 先清掉旧 worktree 的提交/文件列表，再选中新 HEAD，避免旧路径或旧 hash 留在界面上。
 	t.setCommits(nil)
 	if res.commitsErr == nil {
 		t.pendingCommit = pendingValue(res.refs.HeadHash)
 		t.applyCommits(res.commits)
 	}
 
-	// 本地变更一起应用，两个 tab 都不会残留旧仓库的路径。
+	// 本地变更一起应用，两个 tab 都不会残留旧 worktree 的路径。
 	if res.changesErr != nil {
 		t.applyChangesError(res.changesErr)
 	} else {
