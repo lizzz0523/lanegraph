@@ -63,6 +63,8 @@ var keymap = struct {
 	diffContextDown rune
 	diffContextUp   rune
 	diffFullContext rune
+	diffChangeNext  rune
+	diffChangePrev  rune
 	diffStage       rune
 	diffDiscard     rune
 
@@ -127,6 +129,8 @@ var keymap = struct {
 	diffContextDown: '[',
 	diffContextUp:   ']',
 	diffFullContext: 'a',
+	diffChangeNext:  'n',
+	diffChangePrev:  'N',
 	diffStage:       ' ',
 	diffDiscard:     'd',
 
@@ -227,6 +231,8 @@ var keyBindings = []struct {
 		{keyLabel(keymap.diffWhitespace), "Toggle whitespace"},
 		{keyLabel(keymap.diffSideBySide), "Toggle side-by-side view"},
 		{keyLabel(keymap.diffFullContext), "Toggle full file diff"},
+		{keyLabel(keymap.diffChangeNext), "Jump to next change"},
+		{keyLabel(keymap.diffChangePrev), "Jump to previous change"},
 		{keyLabel(keymap.diffContextDown) + " / " + keyLabel(keymap.diffContextUp), "Decrease or increase diff context"},
 		{keyLabel(keymap.copy), "Copy selected lines"},
 	}},

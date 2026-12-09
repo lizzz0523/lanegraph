@@ -722,6 +722,12 @@ func (t *TUI) setupUI() tview.Primitive {
 		case keymap.diffFullContext:
 			t.toggleFullContext()
 			return nil
+		case keymap.diffChangeNext:
+			fileDiff.jumpChange(1)
+			return nil
+		case keymap.diffChangePrev:
+			fileDiff.jumpChange(-1)
+			return nil
 		case keymap.copy:
 			t.copyDiff(fileDiff)
 			return nil
@@ -829,6 +835,12 @@ func (t *TUI) setupUI() tview.Primitive {
 			return nil
 		case keymap.diffFullContext:
 			t.toggleFullContext()
+			return nil
+		case keymap.diffChangeNext:
+			changeDiff.jumpChange(1)
+			return nil
+		case keymap.diffChangePrev:
+			changeDiff.jumpChange(-1)
 			return nil
 		case keymap.diffStage:
 			t.toggleLocalLines()

@@ -478,6 +478,11 @@ type diffCacheKey struct {
 	x, y, width, height int
 }
 
+// hunkJumpPadding 是跳转后第一个改动行距离视口顶部的行数。
+// 默认 3 行上下文时，改动行上方正好是 3 行 hunk 标题（上下分隔线和 @@ 行）
+// 加 3 行上下文，hunk 标题的上分隔线因此停在视口第一行。
+const hunkJumpPadding = 6
+
 func newDiffView() *diffView {
 	text := newTextView()
 	text.SetDynamicColors(true).
@@ -718,22 +723,88 @@ func (v *diffView) dragLineAt(posY int) int {
 	return min(max(line, 0), len(v.hunkAt)-1)
 }
 
+// hunkIndexAtLine 返回行号所属 hunk 的下标；越界或不属于任何 hunk 时返回 -1。
+func (v *diffView) hunkIndexAtLine(line int) int {
+	if line < 0 || line >= len(v.hunkAt) {
+		return -1
+	}
+	return v.hunkAt[line]
+}
+
 // hunkAtLine 返回行号所属的 hunk；不属于任何 hunk 时返回 nil。
 func (v *diffView) hunkAtLine(line int) *core.Block {
-	if line < 0 || line >= len(v.hunkAt) {
+	index := v.hunkIndexAtLine(line)
+	if index < 0 {
 		return nil
 	}
-	hunkIndex := v.hunkAt[line]
-	if hunkIndex < 0 {
-		return nil
-	}
-	return &v.diff.Blocks[hunkIndex]
+	return &v.diff.Blocks[index]
 }
 
 // isHunkHeader 判断行号是否落在 hunk 标题块（上下分隔线和 @@ 标题）内。
 func (v *diffView) isHunkHeader(line int) bool {
 	hunk := v.hunkAtLine(line)
 	return hunk != nil && line >= hunk.HeaderStart && line < hunk.HeaderEnd
+}
+
+// jumpChange 跳到相对当前行所在改动块的下（delta=1）或上（delta=-1）一个改动块，
+// 选中它的首个改动行并放在视口顶部下方 hunkJumpPadding 行处；没有可跳的改动时不动。
+func (v *diffView) jumpChange(delta int) {
+	starts := v.changeStartLines()
+	if len(starts) == 0 {
+		return
+	}
+	line := v.currentLine()
+	index := -1
+	for i, start := range starts {
+		if start > line {
+			break
+		}
+		index = i
+	}
+	target := index + delta
+	if target < 0 || target >= len(starts) {
+		return
+	}
+	targetLine := starts[target]
+	// 跳转后旧位置不再可见，清掉悬停并把目标改动块的首行设为单行选区：
+	// 下一次跳转从这一行继续，空格 / d / y 也直接作用在它上面。
+	v.hover = -1
+	v.anchor = targetLine
+	v.cursor = targetLine
+	v.dragging = false
+	v.ScrollTo(max(targetLine-hunkJumpPadding, 0), 0)
+}
+
+// currentLine 返回跳转定位用的当前行：优先鼠标悬停行，其次选区终点，
+// 最后回退到视口顶部行。
+func (v *diffView) currentLine() int {
+	if v.hover >= 0 {
+		return v.hover
+	}
+	if start, end := v.selectionRange(); start >= 0 {
+		return end
+	}
+	line, _ := v.GetScrollOffset()
+	// TextView 首次绘制前 lineOffset 是 -1，这里按顶部处理。
+	return max(line, 0)
+}
+
+// changeStartLines 返回每个改动块首个改动行的行号。
+// 改动块是连续的改动行，被上下文行隔开就算新的一块。
+func (v *diffView) changeStartLines() []int {
+	var starts []int
+	previous := false
+	for line, row := range v.diff.Rows {
+		if row.WrapOf != -1 {
+			continue
+		}
+		change := (row.HasOld || row.HasNew) && !(row.HasOld && row.HasNew && row.Old == row.New)
+		if change && !previous {
+			starts = append(starts, line)
+		}
+		previous = change
+	}
+	return starts
 }
 
 // toggleHunk 点击标题块时整块选中 hunk：已经正好选中该 hunk 时清除，否则改为选中全部内容行。
@@ -1590,6 +1661,12 @@ func newHistoryView(
 			return nil
 		case keymap.diffFullContext:
 			onToggleFullContext()
+			return nil
+		case keymap.diffChangeNext:
+			diff.jumpChange(1)
+			return nil
+		case keymap.diffChangePrev:
+			diff.jumpChange(-1)
 			return nil
 		}
 		return event
