@@ -441,6 +441,7 @@ func writeLinePrefix(line *strings.Builder, number int, sign string, kind lineKi
 // 与 tui 的 branchDrawing 一样，在进程启动时按环境变量判断一次。
 var rendersBraille = os.Getenv("KITTY_WINDOW_ID") != "" ||
 	os.Getenv("TERM_PROGRAM") == "ghostty" ||
+	os.Getenv("TERM_PROGRAM") == "rex" ||
 	os.Getenv("TERM_PROGRAM") == "WezTerm" ||
 	os.Getenv("TERM_PROGRAM") == "vscode" ||
 	os.Getenv("WEZTERM_PANE") != ""
