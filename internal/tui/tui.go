@@ -389,6 +389,7 @@ func (t *TUI) Run() error {
 
 	app.SetAfterDrawFunc(func(screen tcell.Screen) {
 		t.drawDiffBadges(screen)
+		t.drawCommitBadges(screen)
 		// 只有弹窗会压住宽字符，没有弹窗时省掉整屏扫描。
 		if t.popupVisible() {
 			t.fixWideOverlaps(screen)
@@ -565,7 +566,8 @@ func (t *TUI) setupUI() tview.Primitive {
 	// m 把选中的 commit merge 到当前分支；
 	// v 生成一条撤销选中 commit 的新提交；
 	// c 把选中的 commit cherry-pick 到当前分支；
-	// b / t 从选中的 commit 创建分支 / 标签。
+	// b / t 从选中的 commit 创建分支 / 标签；
+	// s 切换是否只显示当前用户的提交。
 	commitList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		if event.Key() == tcell.KeyRune {
 			switch event.Rune() {
@@ -574,6 +576,9 @@ func (t *TUI) setupUI() tview.Primitive {
 				return nil
 			case keymap.commitChild:
 				t.jumpToChild()
+				return nil
+			case keymap.commitOnlyMine:
+				t.toggleOnlyMine()
 				return nil
 			case keymap.commitReset:
 				t.resetCommit()
@@ -1756,6 +1761,21 @@ func (t *TUI) setRefFilter(text string) {
 	}
 }
 
+// drawBadge 在 box 标题行右侧画加粗的 badge，沿用边框原有的颜色。
+func (t *TUI) drawBadge(screen tcell.Screen, box *tview.Box, badge string) {
+	x, y, width, _ := box.GetRect()
+	// 终端太窄时不画，避免覆盖左侧标题。
+	if width-2 < tview.TaggedStringWidth(box.GetTitle())+len(badge)+1 {
+		return
+	}
+
+	start := x + width - len(badge) - 1
+	for i, r := range badge {
+		_, _, style, _ := screen.GetContent(start+i, y)
+		screen.SetContent(start+i, y, r, nil, style.Bold(true))
+	}
+}
+
 // MARK: event
 
 // quit 先停止 Task，再等后台 goroutine 退出，最后停止事件循环。
@@ -2553,7 +2573,7 @@ func (t *TUI) rebaseCommitInteractive() {
 		return
 	}
 
-	commits := rebaseCommits(t.Commits, t.HeadHash, base.Hash)
+	commits := rebaseCommits(t.AllCommits, t.HeadHash, base.Hash)
 	if len(commits) == 0 {
 		t.statusDone("commit", "no commits to rebase")
 		return
@@ -2656,7 +2676,7 @@ func (t *TUI) rewordCommit() {
 
 	popup := &rewordPopup{commit: commit}
 
-	if message := rewordValidation(t.Commits, t.HeadHash, commit); message != "" {
+	if message := rewordValidation(t.AllCommits, t.HeadHash, commit); message != "" {
 		t.statusDone("commit", message)
 		return
 	}
@@ -3620,23 +3640,34 @@ func (t *TUI) applyCommits(commits []core.Commit) {
 	t.setCommits(t.displayCommits())
 }
 
-// filteredCommits 返回按 RefSelection 过滤后的提交：
-// 只看 Include 分支可达的提交，并排除 Exclude 分支可达的提交；没有设置时返回完整列表。
+// toggleOnlyMine 切换提交列表是否只显示当前用户的提交。
+func (t *TUI) toggleOnlyMine() {
+	t.OnlyMine = !t.OnlyMine
+	t.setCommits(t.displayCommits())
+}
+
+// filteredCommits 返回按 RefSelection 和 OnlyMine 过滤后的提交：
+// 只看 Include 分支可达的提交，并排除 Exclude 分支可达的提交，再按需只保留当前用户的提交；
+// 都没有设置时返回完整列表。
 func (t *TUI) filteredCommits() []core.Commit {
-	if len(t.RefSelection) == 0 {
-		return t.AllCommits
-	}
-	var included, excluded []string
-	for _, branch := range t.Branches {
-		switch t.RefSelection[branch.Name] {
-		case core.RefSelectInclude:
-			included = append(included, branch.Hash)
-		case core.RefSelectExclude:
-			excluded = append(excluded, branch.Hash)
+	commits := t.AllCommits
+	if len(t.RefSelection) > 0 {
+		var included, excluded []string
+		for _, branch := range t.Branches {
+			switch t.RefSelection[branch.Name] {
+			case core.RefSelectInclude:
+				included = append(included, branch.Hash)
+			case core.RefSelectExclude:
+				excluded = append(excluded, branch.Hash)
+			}
 		}
+		// 选中的分支可能已经不存在，此时两边都为空，退回完整列表。
+		commits = core.FilterCommits(t.AllCommits, included, excluded)
 	}
-	// 选中的分支可能已经不存在，此时两边都为空，退回完整列表。
-	return core.FilterCommits(t.AllCommits, included, excluded)
+	if t.OnlyMine {
+		commits = core.FilterMyCommits(commits)
+	}
+	return commits
 }
 
 // displayCommits 返回提交列表实际展示的行：在每条 stash 的基准提交上方插入 stash 行。
@@ -3647,12 +3678,12 @@ func (t *TUI) displayCommits() []core.Commit {
 		return commits
 	}
 
-	// 有分支过滤时，只保留基准提交仍在结果里的 stash，避免连线悬空。
+	// 有分支或作者过滤时，只保留基准提交仍在结果里的 stash，避免连线悬空。
 	visible := make(map[string]bool, len(commits))
 	for _, commit := range commits {
 		visible[commit.Hash] = true
 	}
-	filtered := len(t.RefSelection) > 0
+	filtered := len(t.RefSelection) > 0 || t.OnlyMine
 
 	byBase := make(map[string][]core.Commit, len(t.Stashes))
 	var orphan []core.Commit
@@ -3785,6 +3816,14 @@ func (t *TUI) commitRow(hash string) int {
 		}
 	}
 	return -1
+}
+
+// drawCommitBadges 在提交列表标题右侧画加粗的 S，表示只显示当前用户的提交。
+func (t *TUI) drawCommitBadges(screen tcell.Screen) {
+	if !t.OnlyMine || t.activeTab != tabCommit || t.popupVisible() {
+		return
+	}
+	t.drawBadge(screen, t.commitList.Box, " S ")
 }
 
 // syncCommitInfoWidth 在 commit 信息面板宽度变化时重排文本。
@@ -4225,19 +4264,7 @@ func (t *TUI) drawDiffBadges(screen tcell.Screen) {
 	if len(parts) == 0 {
 		return
 	}
-	badge := " " + strings.Join(parts, "") + " "
-
-	x, y, width, _ := view.GetRect()
-	// 终端太窄时不画，避免覆盖左侧 " file diff: path " 标题。
-	if width-2 < tview.TaggedStringWidth(view.GetTitle())+len(badge)+1 {
-		return
-	}
-
-	start := x + width - len(badge) - 1
-	for i, r := range badge {
-		_, _, style, _ := screen.GetContent(start+i, y)
-		screen.SetContent(start+i, y, r, nil, style.Bold(true))
-	}
+	t.drawBadge(screen, view.Box, " "+strings.Join(parts, "")+" ")
 }
 
 // syncDiffViewWidth 在面板内宽变化时按新宽度重新请求 diff。

@@ -187,6 +187,134 @@ func TestFilterCommitsMissingParents(t *testing.T) {
 	}
 }
 
+func TestComputeGraphLinks(t *testing.T) {
+	// m 的第二条边是虚线；q 所在 lane 在下一行继续保持虚线。
+	commits := []Commit{
+		{Hash: "m", Links: []Link{{Parent: "p"}, {Parent: "q", Dotted: true}}},
+		{Hash: "p", Links: []Link{}},
+		{Hash: "q", Links: []Link{}},
+	}
+	graph := ComputeGraph(commits)
+
+	if got, want := graph.Rows[0].BottomDotted, []bool{false, true}; !slices.Equal(got, want) {
+		t.Errorf("Rows[0].BottomDotted = %v, want %v", got, want)
+	}
+	if got, want := graph.Rows[1].TopDotted, []bool{false, true}; !slices.Equal(got, want) {
+		t.Errorf("Rows[1].TopDotted = %v, want %v", got, want)
+	}
+	if got, want := graph.Rows[2].TopDotted, []bool{true}; !slices.Equal(got, want) {
+		t.Errorf("Rows[2].TopDotted = %v, want %v", got, want)
+	}
+	// Links 为空时不再按 Parents 连线。
+	assertGraphRow(t, graph.Rows[1], 0, [][2]int{{0, 0}, {1, 1}}, [][2]int{{1, 1}})
+}
+
+func TestComputeGraphLinksSolidWins(t *testing.T) {
+	// c1 虚线连到 p，c2 的第二个 parent 也是 p：两条边共用一条 lane，有实线时画实线。
+	commits := []Commit{
+		{Hash: "c1", Links: []Link{{Parent: "p", Dotted: true}}},
+		{Hash: "c2", Parents: []string{"z", "p"}},
+		{Hash: "p"},
+		{Hash: "z"},
+	}
+	graph := ComputeGraph(commits)
+
+	if got, want := graph.Rows[1].TopDotted, []bool{true}; !slices.Equal(got, want) {
+		t.Errorf("Rows[1].TopDotted = %v, want %v", got, want)
+	}
+	if got, want := graph.Rows[1].BottomDotted, []bool{false, false}; !slices.Equal(got, want) {
+		t.Errorf("Rows[1].BottomDotted = %v, want %v", got, want)
+	}
+}
+
+// commitLinks 把 Links 转成 "parent" / "parent?"（虚线）便于比较。
+func commitLinks(commit Commit) []string {
+	links := make([]string, len(commit.Links))
+	for i, link := range commit.Links {
+		links[i] = link.Parent
+		if link.Dotted {
+			links[i] += "?"
+		}
+	}
+	return links
+}
+
+func assertFilterMine(t *testing.T, commits []Commit, want map[string][]string) {
+	t.Helper()
+	got := FilterMyCommits(commits)
+	hashes := make([]string, 0, len(want))
+	for _, commit := range commits {
+		if _, ok := want[commit.Hash]; ok {
+			hashes = append(hashes, commit.Hash)
+		}
+	}
+	if !slices.Equal(commitHashes(got), hashes) {
+		t.Fatalf("got %v, want %v", commitHashes(got), hashes)
+	}
+	for _, commit := range got {
+		if commit.Links == nil {
+			t.Errorf("%s.Links = nil, want non-nil", commit.Hash)
+		}
+		if links := commitLinks(commit); !slices.Equal(links, want[commit.Hash]) {
+			t.Errorf("%s.Links = %v, want %v", commit.Hash, links, want[commit.Hash])
+		}
+	}
+}
+
+func TestFilterMineLinear(t *testing.T) {
+	commits := []Commit{
+		{Hash: "m1", Mine: true, Parents: []string{"o1"}},
+		{Hash: "o1", Parents: []string{"m2"}},
+		{Hash: "m2", Mine: true, Parents: []string{"m3"}},
+		{Hash: "m3", Mine: true},
+	}
+	// 隔着 o1 的连虚线，直接 parent 连实线；保留原 Parents 不变。
+	assertFilterMine(t, commits, map[string][]string{
+		"m1": {"m2?"},
+		"m2": {"m3"},
+		"m3": {},
+	})
+	got := FilterMyCommits(commits)
+	if !slices.Equal(got[0].Parents, []string{"o1"}) {
+		t.Errorf("m1.Parents = %v, want [o1]", got[0].Parents)
+	}
+}
+
+func TestFilterMineSkipRedundant(t *testing.T) {
+	// x 经由隐藏的 h1 连到 u，u 再直连 v；x 经由 h1、h2 也能到 v，但不再重复连 x⇢v。
+	commits := []Commit{
+		{Hash: "x", Mine: true, Parents: []string{"h1"}},
+		{Hash: "h1", Parents: []string{"u", "h2"}},
+		{Hash: "u", Mine: true, Parents: []string{"v"}},
+		{Hash: "h2", Parents: []string{"v"}},
+		{Hash: "v", Mine: true},
+	}
+	assertFilterMine(t, commits, map[string][]string{
+		"x": {"u?"},
+		"u": {"v"},
+		"v": {},
+	})
+}
+
+func TestFilterMineBranches(t *testing.T) {
+	// 两条隐藏分支在 base 汇合：a、b 各自虚线连到 base，互不相连。
+	commits := []Commit{
+		{Hash: "merge", Parents: []string{"h1", "h2"}},
+		{Hash: "h2", Parents: []string{"b"}},
+		{Hash: "b", Mine: true, Parents: []string{"h3"}},
+		{Hash: "h1", Parents: []string{"a"}},
+		{Hash: "a", Mine: true, Parents: []string{"h4"}},
+		{Hash: "h3", Parents: []string{"base"}},
+		{Hash: "h4", Parents: []string{"base"}},
+		{Hash: "base", Mine: true},
+	}
+	assertFilterMine(t, commits, map[string][]string{
+		"b":    {"base?"},
+		"a":    {"base?"},
+		"base": {},
+	})
+}
+
 func TestFreeSlot(t *testing.T) {
 	tests := []struct {
 		name  string

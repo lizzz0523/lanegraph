@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -114,5 +115,70 @@ func TestStateRepoGone(t *testing.T) {
 	state = &State{Repo: file}
 	if !state.RepoGone() {
 		t.Errorf("RepoGone() = false when repository path is a regular file")
+	}
+}
+
+// mineHashes 返回 markMine 标记为 Mine 的提交 hash。
+func mineHashes(commits []Commit, user User) []string {
+	markMine(commits, user)
+	var hashes []string
+	for _, commit := range commits {
+		if commit.Mine {
+			hashes = append(hashes, commit.Hash)
+		}
+	}
+	return hashes
+}
+
+func TestMarkMine(t *testing.T) {
+	commits := []Commit{
+		{Hash: "a", Author: "John Doe", Email: "jd@corp.com"},
+		{Hash: "b", Author: "jdoe", Email: "John.Doe@Corp.com"}, // 邮箱 @ 前部分归一化后是 john doe
+		{Hash: "c", Author: "Johnny", Email: "jd@corp.com"},     // 和 user.email 同前缀，且邮箱已出现过
+		{Hash: "d", Author: "Jane", Email: "jd@other.com"},      // 同前缀但邮箱没出现过
+		{Hash: "e", Author: "Other", Email: "x@corp.com"},
+	}
+	got := mineHashes(commits, User{Name: "John Doe", Email: "jd@corp.com"})
+	if want := []string{"a", "b", "c"}; !slices.Equal(got, want) {
+		t.Errorf("mine = %v, want %v", got, want)
+	}
+}
+
+func TestMarkMineByNameOnly(t *testing.T) {
+	// 没有名字对得上的作者时，邮箱完全相同也不算。
+	commits := []Commit{{Hash: "a", Author: "zhangsan", Email: "zs@corp.com"}}
+	if got := mineHashes(commits, User{Name: "张三", Email: "zs@corp.com"}); len(got) != 0 {
+		t.Errorf("mine = %v, want empty", got)
+	}
+
+	// 非 ASCII 名字按原样比较；名字对上后，同邮箱的其他名字也算。
+	commits = append(commits,
+		Commit{Hash: "b", Author: "张三", Email: "zs@corp.com"},
+		Commit{Hash: "c", Author: "Zhang San", Email: "san@corp.com"},
+	)
+	got := mineHashes(commits, User{Name: "张三", Email: "zs@corp.com"})
+	if want := []string{"a", "b"}; !slices.Equal(got, want) {
+		t.Errorf("mine = %v, want %v", got, want)
+	}
+
+	// 重新标记时会清掉旧结果。
+	if got := mineHashes(commits, User{}); len(got) != 0 {
+		t.Errorf("empty user mine = %v, want empty", got)
+	}
+}
+
+func TestUserKey(t *testing.T) {
+	tests := []struct{ name, want string }{
+		{"John Doe", "john doe"},
+		{"john.doe", "john doe"},
+		{"john_doe", "john doe"},
+		{"JDoe", "jdoe"},
+		{"John Q Doe", "john q doe"},
+		{"张三", "张三"},
+	}
+	for _, tt := range tests {
+		if got := userKey(tt.name); got != tt.want {
+			t.Errorf("userKey(%q) = %q, want %q", tt.name, got, tt.want)
+		}
 	}
 }

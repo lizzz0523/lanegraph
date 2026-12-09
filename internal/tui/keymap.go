@@ -45,6 +45,7 @@ var keymap = struct {
 	commitTag               rune
 	commitParent            rune
 	commitChild             rune
+	commitOnlyMine          rune
 	commitDetail            rune
 
 	rebasePrev     rune
@@ -111,6 +112,7 @@ var keymap = struct {
 	commitTag:               't',
 	commitParent:            'n',
 	commitChild:             'N',
+	commitOnlyMine:          's',
 	commitDetail:            ' ',
 
 	rebasePrev:     'h',
@@ -203,6 +205,7 @@ var keyBindings = []struct {
 		{keyLabel(keymap.commitTag), "Create tag from selected commit"},
 		{keyLabel(keymap.commitParent), "Jump to first parent of selected commit"},
 		{keyLabel(keymap.commitChild), "Jump to first child of selected commit"},
+		{keyLabel(keymap.commitOnlyMine), "Show only my commits"},
 		{keyLabel(keymap.copy), "Copy short hash and subject"},
 	}},
 	{"Interative Rebase", []keyBinding{

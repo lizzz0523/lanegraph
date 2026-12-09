@@ -54,6 +54,19 @@ func GitHead(ctx context.Context, repo string) (string, string, string) {
 	return "HEAD", "", ""
 }
 
+// User 是一个提交作者或当前用户的身份。
+type User struct {
+	Name  string
+	Email string
+}
+
+// GitUser 返回 git config 中生效的 user.name 和 user.email；未设置的项为空。
+func GitUser(ctx context.Context, repo string) User {
+	name, _ := gitOutputTrimmed(ctx, repo, "config", "--get", "user.name")
+	email, _ := gitOutputTrimmed(ctx, repo, "config", "--get", "user.email")
+	return User{Name: name, Email: email}
+}
+
 // GitDir 返回仓库的 git 元数据目录；linked worktree、submodule 下也能正确定位。
 func GitDir(ctx context.Context, repo string) (string, error) {
 	dir, err := gitOutputTrimmed(ctx, repo, "rev-parse", "--absolute-git-dir")
@@ -703,9 +716,13 @@ type Commit struct {
 	Parents []string
 	Refs    []CommitRef // %D（--decorate=full）解析出的引用
 	Author  string
+	Email   string // 作者邮箱
+	Mine    bool   // 作者是当前用户，由 State.History 标记
 	Date    time.Time
 	Subject string
 	Body    string
+	// Links 是 graph 中实际要画的 parent 连线，只在按作者过滤后的提交上设置；为 nil 时按 Parents 画。
+	Links []Link
 }
 
 // CommitRef 是 commit 装饰里的一条引用，只保留显示需要的信息。
@@ -715,6 +732,12 @@ type CommitRef struct {
 	Remote string // 远端分支去掉 remote 前缀后的分支名；非远端分支为空
 	Head   bool   // 是 HEAD 指向的本地分支
 	Stash  bool   // 是 stash 引用，Label 为 stash 名
+}
+
+// Link 是 graph 中提交连向 parent 的一条边；Dotted 表示中间隔着被过滤掉的提交。
+type Link struct {
+	Parent string
+	Dotted bool
 }
 
 // IsStash 返回 commit 是否是提交列表中的 stash 行。
@@ -752,6 +775,18 @@ func (c Commit) diffBase(compare *Commit) string {
 	return ""
 }
 
+// links 返回提交在 graph 中的边；没有 Links 时按 Parents 连实线。
+func (c Commit) links() []Link {
+	if c.Links != nil {
+		return c.Links
+	}
+	links := make([]Link, len(c.Parents))
+	for i, parent := range c.Parents {
+		links[i] = Link{Parent: parent}
+	}
+	return links
+}
+
 func GitCommits(ctx context.Context, repo string) ([]Commit, error) {
 	// 起点为 HEAD + 本地分支 + 远端分支 + 标签，未合并的分支也会被画出来
 	// topo-order 让同一分支的提交连续输出，减少 lane 交错；它和 date-order 一样保证父提交在子提交之后
@@ -760,20 +795,20 @@ func GitCommits(ctx context.Context, repo string) ([]Commit, error) {
 	// --decorate=full 让 %D 输出完整 refname，便于区分本地分支和远端分支。
 	log, err := gitOutputTrimmed(ctx, repo, "log", "-z", "--topo-order", "--branches",
 		"--remotes", "--tags", "--decorate=full", "--decorate-refs-exclude=refs/remotes/*/HEAD",
-		"HEAD", "--format=%H%x00%P%x00%D%x00%an%x00%cI%x00%s%x00%b")
+		"HEAD", "--format=%H%x00%P%x00%D%x00%an%x00%ae%x00%cI%x00%s%x00%b")
 	if err != nil {
 		return nil, fmt.Errorf("git log error: %w", err)
 	}
 
-	// 字段和记录都以 NUL 分隔，每 7 段是一个 commit；末尾终止符会多出一个空段
+	// 字段和记录都以 NUL 分隔，每 8 段是一个 commit；末尾终止符会多出一个空段
 	parts := strings.Split(log, "\x00")
 	var commits []Commit
-	for i := 0; i+7 <= len(parts); i += 7 {
+	for i := 0; i+8 <= len(parts); i += 8 {
 		if parts[i] == "" {
 			continue
 		}
 		date := time.Unix(0, 0)
-		if parsed, err := time.Parse(time.RFC3339, parts[i+4]); err == nil {
+		if parsed, err := time.Parse(time.RFC3339, parts[i+5]); err == nil {
 			date = parsed
 		}
 		commits = append(commits, Commit{
@@ -781,9 +816,10 @@ func GitCommits(ctx context.Context, repo string) ([]Commit, error) {
 			Parents: strings.Fields(parts[i+1]),
 			Refs:    parseCommitRefs(parts[i+2]),
 			Author:  parts[i+3],
+			Email:   parts[i+4],
 			Date:    date,
-			Subject: strings.TrimRight(parts[i+5], "\r\n"),
-			Body:    strings.ReplaceAll(strings.TrimRight(parts[i+6], "\r\n"), "\r\n", "\n"),
+			Subject: strings.TrimRight(parts[i+6], "\r\n"),
+			Body:    strings.ReplaceAll(strings.TrimRight(parts[i+7], "\r\n"), "\r\n", "\n"),
 		})
 	}
 	return commits, nil

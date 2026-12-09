@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
 )
 
@@ -14,6 +16,9 @@ import (
 
 // State 是 TUI 和后续 GUI 共用的数据与会话状态。
 type State struct {
+	// User 是 git config 中的当前用户。
+	User User
+
 	Repo     string
 	RepoName string
 	// HeadRef 是 HEAD 的展示名；detached 时可能是 tag 名或短 hash，不能用来判断分支是否已检出。
@@ -41,9 +46,11 @@ type State struct {
 	Stashes   []Stash
 	// RefSelection 记录各分支参与提交过滤的方式，key 为分支名；未出现表示不过滤。
 	RefSelection map[string]RefSelectMode
+	// OnlyMine 表示提交列表是否只显示当前用户的提交。
+	OnlyMine bool
 
 	Commits       []Commit
-	AllCommits    []Commit // 未按 RefSelection 过滤的完整提交列表
+	AllCommits    []Commit // 未经过滤的完整提交列表
 	CurrentCommit Commit
 	CompareCommit *Commit
 
@@ -74,6 +81,7 @@ func NewState(ctx context.Context, args Args) (State, error) {
 	}
 
 	path := GitRoot(ctx, args.Path)
+	s.User = GitUser(ctx, path)
 	s.Repo = path
 	s.RepoName = filepath.Base(path)
 
@@ -124,9 +132,11 @@ func (s *State) WithWorktree(path string) *State {
 	}
 
 	return &State{
+		User:             s.User,
 		Repo:             path,
 		RepoName:         filepath.Base(path),
 		Worktrees:        worktrees,
+		OnlyMine:         s.OnlyMine,
 		IgnoreWhitespace: s.IgnoreWhitespace,
 		SideBySide:       s.SideBySide,
 		ContextSize:      s.ContextSize,
@@ -328,9 +338,87 @@ func (s *State) FastForwardBranch(ctx context.Context, branch Branch) error {
 
 // MARK: commits
 
-// History 返回仓库的提交历史。
+// History 返回仓库的提交历史，并按 User 标记当前用户的提交。
 func (s *State) History(ctx context.Context) ([]Commit, error) {
-	return GitCommits(ctx, s.Repo)
+	commits, err := GitCommits(ctx, s.Repo)
+	if err != nil {
+		return nil, err
+	}
+	markMine(commits, s.User)
+	return commits, nil
+}
+
+// userNamePattern 和 printablePattern 与 IntelliJ VcsUserUtil 一致：
+// 两段式名字（John Doe、john.doe 等）统一成 "john doe"，其余可打印 ASCII 名字只转小写。
+var (
+	userNamePattern  = regexp.MustCompile(`^(\w+)[[:punct:]\s](\w+)$`)
+	printablePattern = regexp.MustCompile(`^[ -~]*$`)
+)
+
+// userKey 按 IntelliJ VcsUserUtil.getNameInStandardForm 归一化名字。
+func userKey(name string) string {
+	if m := userNamePattern.FindStringSubmatch(name); m != nil {
+		return strings.ToLower(m[1]) + " " + strings.ToLower(m[2])
+	}
+	if printablePattern.MatchString(name) {
+		return strings.ToLower(name)
+	}
+	return name
+}
+
+// emailName 返回邮箱 @ 前的部分；没有 @ 或 @ 在开头时返回 false。
+func emailName(email string) (string, bool) {
+	at := strings.Index(email, "@")
+	if at <= 0 {
+		return "", false
+	}
+	return email[:at], true
+}
+
+// markMine 标记 commits 中作者是 user 本人的提交，规则同 Android Studio 的 User: me：
+// 名字或邮箱 @ 前部分归一化后与 user.Name 相同的作者；
+// 以及邮箱 @ 前部分与 user.Email 的相同、且邮箱已在前一组作者中出现过的作者。
+// 作者按名字和小写邮箱区分。
+func markMine(commits []Commit, user User) {
+	seen := make(map[User]bool)
+	var authors []User
+	for _, commit := range commits {
+		author := User{Name: commit.Author, Email: strings.ToLower(commit.Email)}
+		if !seen[author] {
+			seen[author] = true
+			authors = append(authors, author)
+		}
+	}
+
+	resolve := func(name string) []User {
+		key := userKey(name)
+		var users []User
+		for _, author := range authors {
+			local, ok := emailName(author.Email)
+			if (author.Name != "" && userKey(author.Name) == key) || (ok && userKey(local) == key) {
+				users = append(users, author)
+			}
+		}
+		return users
+	}
+
+	me := make(map[User]bool)
+	emails := make(map[string]bool)
+	for _, author := range resolve(user.Name) {
+		me[author] = true
+		emails[author.Email] = true
+	}
+	// 只按邮箱 @ 前部分会把 ivan@a.com 和 ivan@b.com 当成同一个人，所以要求邮箱已经出现过。
+	if local, ok := emailName(user.Email); ok {
+		for _, author := range resolve(local) {
+			if emails[author.Email] {
+				me[author] = true
+			}
+		}
+	}
+	for i, commit := range commits {
+		commits[i].Mine = me[User{Name: commit.Author, Email: strings.ToLower(commit.Email)}]
+	}
 }
 
 // FileHistory 返回某个文件的提交历史。

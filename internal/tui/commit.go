@@ -119,9 +119,10 @@ const (
 )
 
 type cell struct {
-	up, down       course
-	left, right    bool
-	vColor, hColor themeColor
+	up, down         course
+	left, right      bool
+	vColor, hColor   themeColor
+	vDotted, hDotted bool // 线条属于隔着被过滤提交的虚线边
 }
 
 // kitty、Ghostty、Rex 会自己绘制私有区（PUA）U+F5D0–U+F60D 的 branch drawing symbols，
@@ -132,11 +133,15 @@ var branchDrawing = os.Getenv("TERM_PROGRAM") == "ghostty" ||
 
 // glyphs 返回 cell 的线条字符和其右侧的连接字符，规则参考 lazygit：横线穿过竖线时竖线优先；
 // 边汇入一条已存在的 lane 时用 ┤/├ 表示汇合点，汇合点同时被横线穿过时用 ┼。
-// 终端支持 branch drawing symbols 时，弧线的组合改用能画出两段弧线、弧线叠横线的字符
+// 终端支持 branch drawing symbols 时，弧线的组合改用能画出两段弧线、弧线叠横线的字符；
+// 虚线边只有直的竖线和横线有对应字符，弧线和交叉仍用实线字符
 func (c cell) glyphs() (line, conn string) {
 	conn = " "
 	if c.right {
 		conn = "─"
+		if c.hDotted {
+			conn = "╌"
+		}
 	}
 	if branchDrawing {
 		switch {
@@ -171,6 +176,8 @@ func (c cell) glyphs() (line, conn string) {
 		return "┤", conn
 	case up && down && c.right && !c.left:
 		return "├", conn
+	case up && down && c.vDotted:
+		return "╎", conn
 	case up && down:
 		return "│", conn
 	case up && c.left && c.right:
@@ -189,6 +196,8 @@ func (c cell) glyphs() (line, conn string) {
 		return "╭", conn
 	case down:
 		return "╷", conn
+	case c.left && c.hDotted:
+		return "╌", conn
 	case c.left:
 		return "─", conn
 	case c.right:
@@ -273,8 +282,8 @@ func renderGraph(commits []core.Commit, graph core.Graph, showRefs bool) []strin
 		inRange := func(i int) bool {
 			return i >= 0 && i < len(cells)
 		}
-		// 在节点 node 与 lane end 之间画一条边；isTop 表示边从上方进入，否则向下方离开
-		drawEdge := func(end, node int, isTop bool) {
+		// 在节点 node 与 lane end 之间画一条边；isTop 表示边从上方进入，否则向下方离开，dotted 表示画虚线
+		drawEdge := func(end, node int, isTop, dotted bool) {
 			color := laneColor(end)
 			if stashLanes[end] {
 				color = colorMuted
@@ -293,6 +302,7 @@ func renderGraph(commits []core.Commit, graph core.Graph, showRefs bool) []strin
 					cells[end].down = line
 				}
 				cells[end].vColor = color
+				cells[end].vDotted = dotted
 			}
 			if end == node {
 				return
@@ -309,18 +319,19 @@ func renderGraph(commits []core.Commit, graph core.Graph, showRefs bool) []strin
 					cells[k].right = true
 				}
 				cells[k].hColor = color
+				cells[k].hDotted = dotted
 			}
 		}
 
-		for _, e := range row.Top {
-			drawEdge(e[0], e[1], true)
+		for i, e := range row.Top {
+			drawEdge(e[0], e[1], true, row.TopDotted[i])
 		}
 		// 基准提交行画完来自 stash 的入线后，后续边恢复普通 lane 颜色。
 		if !isStash {
 			stashLanes = nil
 		}
-		for _, e := range row.Bottom {
-			drawEdge(e[1], e[0], false)
+		for i, e := range row.Bottom {
+			drawEdge(e[1], e[0], false, row.BottomDotted[i])
 		}
 
 		// 只在颜色变化时输出标签，空格沿用当前颜色：
@@ -352,6 +363,9 @@ func renderGraph(commits []core.Commit, graph core.Graph, showRefs bool) []strin
 				conn = " "
 				if c.right {
 					conn = "─"
+					if c.hDotted {
+						conn = "╌"
+					}
 				}
 			} else {
 				char, conn = c.glyphs()

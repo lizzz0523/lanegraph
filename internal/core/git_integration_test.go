@@ -207,6 +207,23 @@ func TestGitRoot(t *testing.T) {
 	}
 }
 
+func TestGitUser(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	// 全局配置已隔离，未设置时两项都为空。
+	if got := GitUser(ctx, repo.dir); got != (User{}) {
+		t.Errorf("GitUser = %+v, want empty", got)
+	}
+
+	repo.git("config", "user.name", "John Doe")
+	repo.git("config", "user.email", "John.Doe@Example.com")
+	want := User{Name: "John Doe", Email: "John.Doe@Example.com"}
+	if got := GitUser(ctx, repo.dir); got != want {
+		t.Errorf("GitUser = %+v, want %+v", got, want)
+	}
+}
+
 func TestGitHead(t *testing.T) {
 	repo := newTestRepo(t)
 	ctx := context.Background()
@@ -1093,6 +1110,9 @@ func TestGitCommits(t *testing.T) {
 	}
 	if head.Author != "Test" {
 		t.Errorf("head.Author = %q, want %q", head.Author, "Test")
+	}
+	if head.Email != "test@example.com" {
+		t.Errorf("head.Email = %q, want %q", head.Email, "test@example.com")
 	}
 	if head.Date.IsZero() {
 		t.Error("head.Date is zero")
