@@ -2459,22 +2459,23 @@ func (t *TUI) compareCommit(row int) {
 	t.applyCompare(&compare)
 }
 
-// jumpToParent 把选中项移动到当前 commit 的第一个 parent。
+// jumpToParent 把选中项移动到当前 commit 在当前视图主线上的 parent。
+// 按作者过滤后 parent 可能被隐藏，此时沿 graph 的虚线跳到最近的可见祖先。
 func (t *TUI) jumpToParent() {
 	row := t.commitList.CurrentItem()
 	if row < 0 || row >= len(t.Commits) {
 		return
 	}
-	parents := t.Commits[row].Parents
-	if len(parents) == 0 {
+	parent := t.Commits[row].LinkedParent()
+	if parent == "" {
 		return
 	}
-	if parent := t.commitRow(parents[0]); parent >= 0 {
-		t.commitList.SetCurrentItem(parent)
+	if target := t.commitRow(parent); target >= 0 {
+		t.commitList.SetCurrentItem(target)
 	}
 }
 
-// jumpToChild 把选中项移动到列表上方最近的第一个 child（当前 commit 是其 first parent）。
+// jumpToChild 把选中项移动到列表上方最近的主线 child（当前 commit 是其第一条连线）。
 func (t *TUI) jumpToChild() {
 	row := t.commitList.CurrentItem()
 	if row <= 0 || row >= len(t.Commits) {
@@ -2487,7 +2488,7 @@ func (t *TUI) jumpToChild() {
 		if t.Commits[i].IsStash() {
 			continue
 		}
-		if parents := t.Commits[i].Parents; len(parents) > 0 && parents[0] == hash {
+		if t.Commits[i].LinkedParent() == hash {
 			t.commitList.SetCurrentItem(i)
 			return
 		}

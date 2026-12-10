@@ -69,6 +69,26 @@ func TestCommitDiffBase(t *testing.T) {
 	}
 }
 
+func TestCommitLinkedParent(t *testing.T) {
+	tests := []struct {
+		name   string
+		commit Commit
+		want   string
+	}{
+		{"first parent", Commit{Hash: "c", Parents: []string{"p1", "p2"}}, "p1"},
+		{"root commit", Commit{Hash: "c"}, ""},
+		{"dotted link", Commit{Hash: "c", Parents: []string{"h"}, Links: []CommitLink{{Parent: "p1", Dotted: true}}}, "p1"},
+		{"no visible link", Commit{Hash: "c", Parents: []string{"h"}, Links: []CommitLink{}}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.commit.LinkedParent(); got != tt.want {
+				t.Errorf("LinkedParent() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestParseCommitRefs(t *testing.T) {
 	tests := []struct {
 		name string

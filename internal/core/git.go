@@ -722,7 +722,7 @@ type Commit struct {
 	Subject string
 	Body    string
 	// Links 是 graph 中实际要画的 parent 连线，只在按作者过滤后的提交上设置；为 nil 时按 Parents 画。
-	Links []Link
+	Links []CommitLink
 }
 
 // CommitRef 是 commit 装饰里的一条引用，只保留显示需要的信息。
@@ -734,8 +734,8 @@ type CommitRef struct {
 	Stash  bool   // 是 stash 引用，Label 为 stash 名
 }
 
-// Link 是 graph 中提交连向 parent 的一条边；Dotted 表示中间隔着被过滤掉的提交。
-type Link struct {
+// CommitLink 是 graph 中提交连向 parent 的一条边；Dotted 表示中间隔着被过滤掉的提交。
+type CommitLink struct {
 	Parent string
 	Dotted bool
 }
@@ -775,16 +775,31 @@ func (c Commit) diffBase(compare *Commit) string {
 	return ""
 }
 
-// links 返回提交在 graph 中的边；没有 Links 时按 Parents 连实线。
-func (c Commit) links() []Link {
+// ParentLinks 返回提交在 graph 中的 parent 边；没有 Links 时按 Parents 连实线，返回的切片只读。
+func (c Commit) ParentLinks() []CommitLink {
 	if c.Links != nil {
 		return c.Links
 	}
-	links := make([]Link, len(c.Parents))
+	links := make([]CommitLink, len(c.Parents))
 	for i, parent := range c.Parents {
-		links[i] = Link{Parent: parent}
+		links[i] = CommitLink{Parent: parent}
 	}
 	return links
+}
+
+// LinkedParent 返回提交在当前视图第一条连线上的 parent，即 ParentLinks 的第一条，不分配切片。
+// 按作者过滤后的提交可能带虚线段，此时是跳过隐藏提交后的最近可见祖先；没有连线时返回空。
+func (c Commit) LinkedParent() string {
+	if c.Links == nil {
+		if len(c.Parents) == 0 {
+			return ""
+		}
+		return c.Parents[0]
+	}
+	if len(c.Links) == 0 {
+		return ""
+	}
+	return c.Links[0].Parent
 }
 
 func GitCommits(ctx context.Context, repo string) ([]Commit, error) {

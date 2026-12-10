@@ -65,7 +65,7 @@ func ComputeGraph(commits []Commit) Graph {
 		}
 
 		parentCols := []int{}
-		for i, link := range commit.links() {
+		for i, link := range commit.ParentLinks() {
 			parent := link.Parent
 			// 第一个 parent 始终沿用节点所在 lane，保持主线连续；
 			// 若该 parent 已在其他 lane 中，会在它自己那一行汇合
@@ -245,15 +245,15 @@ func FilterMyCommits(commits []Commit) []Commit {
 		if !visible[i] {
 			continue
 		}
-		links := make([]Link, 0, len(downs[i])+len(dotted[i]))
+		links := make([]CommitLink, 0, len(downs[i])+len(dotted[i]))
 		for _, j := range downs[i] {
 			if visible[j] {
-				links = append(links, Link{Parent: commits[j].Hash})
+				links = append(links, CommitLink{Parent: commits[j].Hash})
 			}
 		}
 		slices.Sort(dotted[i])
 		for _, j := range dotted[i] {
-			links = append(links, Link{Parent: commits[j].Hash, Dotted: true})
+			links = append(links, CommitLink{Parent: commits[j].Hash, Dotted: true})
 		}
 		commit.Links = links
 		filtered = append(filtered, commit)

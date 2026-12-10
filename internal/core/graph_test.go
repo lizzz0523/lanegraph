@@ -190,9 +190,9 @@ func TestFilterCommitsMissingParents(t *testing.T) {
 func TestComputeGraphLinks(t *testing.T) {
 	// m 的第二条边是虚线；q 所在 lane 在下一行继续保持虚线。
 	commits := []Commit{
-		{Hash: "m", Links: []Link{{Parent: "p"}, {Parent: "q", Dotted: true}}},
-		{Hash: "p", Links: []Link{}},
-		{Hash: "q", Links: []Link{}},
+		{Hash: "m", Links: []CommitLink{{Parent: "p"}, {Parent: "q", Dotted: true}}},
+		{Hash: "p", Links: []CommitLink{}},
+		{Hash: "q", Links: []CommitLink{}},
 	}
 	graph := ComputeGraph(commits)
 
@@ -212,7 +212,7 @@ func TestComputeGraphLinks(t *testing.T) {
 func TestComputeGraphLinksSolidWins(t *testing.T) {
 	// c1 虚线连到 p，c2 的第二个 parent 也是 p：两条边共用一条 lane，有实线时画实线。
 	commits := []Commit{
-		{Hash: "c1", Links: []Link{{Parent: "p", Dotted: true}}},
+		{Hash: "c1", Links: []CommitLink{{Parent: "p", Dotted: true}}},
 		{Hash: "c2", Parents: []string{"z", "p"}},
 		{Hash: "p"},
 		{Hash: "z"},
