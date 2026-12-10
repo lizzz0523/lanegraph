@@ -207,23 +207,6 @@ func TestGitRoot(t *testing.T) {
 	}
 }
 
-func TestGitUser(t *testing.T) {
-	repo := newTestRepo(t)
-	ctx := context.Background()
-
-	// 全局配置已隔离，未设置时两项都为空。
-	if got := GitUser(ctx, repo.dir); got != (User{}) {
-		t.Errorf("GitUser = %+v, want empty", got)
-	}
-
-	repo.git("config", "user.name", "John Doe")
-	repo.git("config", "user.email", "John.Doe@Example.com")
-	want := User{Name: "John Doe", Email: "John.Doe@Example.com"}
-	if got := GitUser(ctx, repo.dir); got != want {
-		t.Errorf("GitUser = %+v, want %+v", got, want)
-	}
-}
-
 func TestGitHead(t *testing.T) {
 	repo := newTestRepo(t)
 	ctx := context.Background()
@@ -269,6 +252,23 @@ func TestGitHead(t *testing.T) {
 	ref, branch, hash = GitHead(ctx, repo.dir)
 	if want := shortHash(second); ref != want || branch != "" || hash != second {
 		t.Errorf("detached at commit = (%q, %q, %q), want (%s, \"\", %s)", ref, branch, hash, want, second)
+	}
+}
+
+func TestGitUser(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	// 全局配置已隔离，未设置时两项都为空。
+	if got := GitUser(ctx, repo.dir); got != (User{}) {
+		t.Errorf("GitUser = %+v, want empty", got)
+	}
+
+	repo.git("config", "user.name", "John Doe")
+	repo.git("config", "user.email", "John.Doe@Example.com")
+	want := User{Name: "John Doe", Email: "John.Doe@Example.com"}
+	if got := GitUser(ctx, repo.dir); got != want {
+		t.Errorf("GitUser = %+v, want %+v", got, want)
 	}
 }
 
@@ -606,15 +606,6 @@ func TestGitBranches(t *testing.T) {
 	}
 }
 
-func mustBranches(t *testing.T, ctx context.Context, dir string) []Branch {
-	t.Helper()
-	branches, err := GitBranches(ctx, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return branches
-}
-
 func TestGitCreateDeleteBranch(t *testing.T) {
 	repo := newTestRepo(t)
 	ctx := context.Background()
@@ -639,7 +630,11 @@ func TestGitCreateDeleteBranch(t *testing.T) {
 	if err := GitDeleteBranch(ctx, repo.dir, Branch{Name: "feature"}, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := findBranch(mustBranches(t, ctx, repo.dir), "feature"); ok {
+	branches, err := GitBranches(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := findBranch(branches, "feature"); ok {
 		t.Error("feature still exists after delete")
 	}
 	if err := GitDeleteBranch(ctx, repo.dir, Branch{Name: "feature"}, false); err == nil {
@@ -722,72 +717,6 @@ func TestGitCheckoutBranch(t *testing.T) {
 			t.Errorf("feature = %s, want unchanged %s", got, localHead)
 		}
 	})
-}
-
-func TestGitFastForwardBranch(t *testing.T) {
-	repo := newTestRepo(t)
-	ctx := context.Background()
-
-	// 用裸仓库模拟远端，让快进真正从远端取最新提交。
-	remoteDir := t.TempDir()
-	repo.git("init", "--bare", "-q", filepath.Join(remoteDir, "remote.git"))
-	repo.git("remote", "add", "origin", filepath.Join(remoteDir, "remote.git"))
-
-	repo.write("a.txt", "1\n")
-	repo.commit("first")
-	repo.git("push", "-q", "-u", "origin", "main")
-
-	repo.git("checkout", "-q", "-b", "feature")
-	repo.git("branch", "--set-upstream-to=origin/main", "feature")
-	repo.checkout("main")
-	repo.write("a.txt", "2\n")
-	second := repo.commit("second")
-	repo.git("push", "-q", "origin", "main")
-
-	// 非当前分支只移动引用，不切换 HEAD。
-	if err := GitFastForwardBranch(ctx, repo.dir, Branch{Name: "feature"}); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.TrimSpace(repo.git("rev-parse", "feature")); got != second {
-		t.Errorf("feature = %s, want %s", got, second)
-	}
-	if current := strings.TrimSpace(repo.git("symbolic-ref", "--short", "HEAD")); current != "main" {
-		t.Errorf("current branch = %q, want main", current)
-	}
-
-	// 当前分支快进时同时更新工作区。
-	repo.write("a.txt", "3\n")
-	third := repo.commit("third")
-	repo.git("push", "-q", "origin", "main")
-	repo.checkout("feature")
-	if err := GitFastForwardBranch(ctx, repo.dir, Branch{Name: "feature"}); err != nil {
-		t.Fatal(err)
-	}
-	if got := repo.head(); got != third {
-		t.Errorf("HEAD = %s, want %s", got, third)
-	}
-	if got := repo.read("a.txt"); got != "3\n" {
-		t.Errorf("a.txt = %q, want 3", got)
-	}
-
-	repo.git("branch", "local-only")
-	if err := GitFastForwardBranch(ctx, repo.dir, Branch{Name: "local-only"}); err == nil || !strings.Contains(err.Error(), "no upstream") {
-		t.Errorf("no upstream error = %v", err)
-	}
-
-	// 本地有提交、上游也前进时已分叉，快进应被拒绝且分支保持不变。
-	repo.write("feature.txt", "local\n")
-	featureHead := repo.commit("feature local")
-	repo.checkout("main")
-	repo.write("a.txt", "4\n")
-	repo.commit("fourth")
-	repo.git("push", "-q", "origin", "main")
-	if err := GitFastForwardBranch(ctx, repo.dir, Branch{Name: "feature"}); err == nil {
-		t.Error("want non-fast-forward error")
-	}
-	if got := strings.TrimSpace(repo.git("rev-parse", "feature")); got != featureHead {
-		t.Errorf("feature = %s, want unchanged %s", got, featureHead)
-	}
 }
 
 func TestGitTags(t *testing.T) {
@@ -1066,6 +995,72 @@ func TestGitRefsSnapshot(t *testing.T) {
 	repo.checkout("feature")
 	if got := snapshot(); got == afterStash {
 		t.Error("snapshot unchanged after switching branch")
+	}
+}
+
+func TestGitFastForwardBranch(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	// 用裸仓库模拟远端，让快进真正从远端取最新提交。
+	remoteDir := t.TempDir()
+	repo.git("init", "--bare", "-q", filepath.Join(remoteDir, "remote.git"))
+	repo.git("remote", "add", "origin", filepath.Join(remoteDir, "remote.git"))
+
+	repo.write("a.txt", "1\n")
+	repo.commit("first")
+	repo.git("push", "-q", "-u", "origin", "main")
+
+	repo.git("checkout", "-q", "-b", "feature")
+	repo.git("branch", "--set-upstream-to=origin/main", "feature")
+	repo.checkout("main")
+	repo.write("a.txt", "2\n")
+	second := repo.commit("second")
+	repo.git("push", "-q", "origin", "main")
+
+	// 非当前分支只移动引用，不切换 HEAD。
+	if err := GitFastForwardBranch(ctx, repo.dir, Branch{Name: "feature"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(repo.git("rev-parse", "feature")); got != second {
+		t.Errorf("feature = %s, want %s", got, second)
+	}
+	if current := strings.TrimSpace(repo.git("symbolic-ref", "--short", "HEAD")); current != "main" {
+		t.Errorf("current branch = %q, want main", current)
+	}
+
+	// 当前分支快进时同时更新工作区。
+	repo.write("a.txt", "3\n")
+	third := repo.commit("third")
+	repo.git("push", "-q", "origin", "main")
+	repo.checkout("feature")
+	if err := GitFastForwardBranch(ctx, repo.dir, Branch{Name: "feature"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := repo.head(); got != third {
+		t.Errorf("HEAD = %s, want %s", got, third)
+	}
+	if got := repo.read("a.txt"); got != "3\n" {
+		t.Errorf("a.txt = %q, want 3", got)
+	}
+
+	repo.git("branch", "local-only")
+	if err := GitFastForwardBranch(ctx, repo.dir, Branch{Name: "local-only"}); err == nil || !strings.Contains(err.Error(), "no upstream") {
+		t.Errorf("no upstream error = %v", err)
+	}
+
+	// 本地有提交、上游也前进时已分叉，快进应被拒绝且分支保持不变。
+	repo.write("feature.txt", "local\n")
+	featureHead := repo.commit("feature local")
+	repo.checkout("main")
+	repo.write("a.txt", "4\n")
+	repo.commit("fourth")
+	repo.git("push", "-q", "origin", "main")
+	if err := GitFastForwardBranch(ctx, repo.dir, Branch{Name: "feature"}); err == nil {
+		t.Error("want non-fast-forward error")
+	}
+	if got := strings.TrimSpace(repo.git("rev-parse", "feature")); got != featureHead {
+		t.Errorf("feature = %s, want unchanged %s", got, featureHead)
 	}
 }
 
@@ -1624,150 +1619,85 @@ func TestGitLocalChangesRename(t *testing.T) {
 	}
 }
 
-func TestGitFileDiff(t *testing.T) {
-	repo := newTestRepo(t)
-	ctx := context.Background()
-
-	repo.write("a.txt", "one\ntwo\n")
-	repo.commit("first")
-	repo.write("a.txt", "one\ntwo changed\n")
-	repo.commit("second")
-
-	commits, err := GitCommits(ctx, repo.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	change := FileChange{Path: "a.txt"}
-
-	diff, err := GitFileDiff(ctx, repo.dir, commits[0], nil, change, DiffOptions{})
-	if err != nil {
-		t.Fatalf("diff error = %v, want nil", err)
-	}
-	plain := stripANSI(diff.Text)
-	if !strings.Contains(plain, "- two") || !strings.Contains(plain, "+ two changed") {
-		t.Errorf("diff = %q, want removed and added lines", plain)
-	}
-	if len(diff.Rows) == 0 || len(diff.Blocks) == 0 {
-		t.Errorf("diff rows = %d, blocks = %d, want non-empty structure", len(diff.Rows), len(diff.Blocks))
-	}
-
-	// 纯空白改动：忽略空白时 diff 为空。
-	repo.write("a.txt", "one \ntwo changed\n")
-	repo.commit("whitespace")
-	commits, err = GitCommits(ctx, repo.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ws := commits[0]
-
-	diff, err = GitFileDiff(ctx, repo.dir, ws, nil, change, DiffOptions{IgnoreWhitespace: true})
-	if err != nil {
-		t.Fatalf("ignored whitespace diff error = %v, want nil", err)
-	}
-	if strings.TrimSpace(diff.Text) != "" {
-		t.Errorf("ignored whitespace diff = %q, want empty", diff.Text)
-	}
-	diff, err = GitFileDiff(ctx, repo.dir, ws, nil, change, DiffOptions{})
-	if err != nil {
-		t.Fatalf("whitespace diff error = %v, want nil", err)
-	}
-	if !strings.Contains(stripANSI(diff.Text), "+ one ") {
-		t.Errorf("diff = %q, want whitespace change", stripANSI(diff.Text))
-	}
-}
-
-func TestGitFileDiffContextSize(t *testing.T) {
-	repo := newTestRepo(t)
-	ctx := context.Background()
-
-	// 用唯一前缀的行号，避免 line-01 误匹配 line-010 之类。
-	lines := make([]string, 20)
-	for i := range lines {
-		lines[i] = fmt.Sprintf("line-%02d", i+1)
-	}
-	repo.write("a.txt", strings.Join(lines, "\n")+"\n")
-	repo.commit("first")
-	lines[10] = "line-11 changed"
-	repo.write("a.txt", strings.Join(lines, "\n")+"\n")
-	repo.commit("second")
-
-	commits, err := GitCommits(ctx, repo.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	change := FileChange{Path: "a.txt"}
-
-	// 默认上下文只保留改动附近的几行。
-	diff, _ := GitFileDiff(ctx, repo.dir, commits[0], nil, change, DiffOptions{})
-	plain := stripANSI(diff.Text)
-	if !strings.Contains(plain, "line-11 changed") {
-		t.Fatalf("default diff = %q, want changed line", plain)
-	}
-	if strings.Contains(plain, "line-01") || strings.Contains(plain, "line-20") {
-		t.Errorf("default diff = %q, want distant lines omitted", plain)
-	}
-
-	// 完整上下文把整个文件都带出来。
-	diff, _ = GitFileDiff(ctx, repo.dir, commits[0], nil, change, DiffOptions{ContextSize: FullDiffContextSize})
-	plain = stripANSI(diff.Text)
-	for _, want := range []string{"line-01", "line-11 changed", "line-20"} {
-		if !strings.Contains(plain, want) {
-			t.Errorf("full diff = %q, want %q", plain, want)
-		}
-	}
-}
-
-func TestGitLocalFileDiff(t *testing.T) {
+func TestGitStageUnstageDiscard(t *testing.T) {
 	repo := newTestRepo(t)
 	ctx := context.Background()
 
 	repo.write("a.txt", "1\n")
-	repo.commit("first")
-	repo.write("a.txt", "2\n")
+	repo.commit("base")
 
+	// 暂存修改和新增文件。
+	repo.write("a.txt", "2\n")
+	repo.write("new.txt", "new\n")
+	files := []FileChange{{Path: "a.txt"}, {Path: "new.txt"}}
+	if err := GitStage(ctx, repo.dir, files); err != nil {
+		t.Fatal(err)
+	}
 	changes, err := GitLocalChanges(ctx, repo.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	unstaged := changeFor(t, changes, ScopeUnstaged, "a.txt")
-	diff, err := GitLocalFileDiff(ctx, repo.dir, unstaged, DiffOptions{})
-	if err != nil {
-		t.Fatalf("unstaged diff error = %v, want nil", err)
+	if len(changes) != 2 {
+		t.Fatalf("after stage len(changes) = %d (%+v), want 2", len(changes), changes)
 	}
-	if !strings.Contains(stripANSI(diff.Text), "+ 2") {
-		t.Errorf("unstaged diff = %q, want added line", stripANSI(diff.Text))
+	if got := changeFor(t, changes, ScopeStaged, "a.txt").Status; got != "M" {
+		t.Errorf("staged a.txt status = %q, want M", got)
+	}
+	if got := changeFor(t, changes, ScopeStaged, "new.txt").Status; got != "A" {
+		t.Errorf("staged new.txt status = %q, want A", got)
 	}
 
-	repo.write("new.txt", "hello\n")
+	// 移回工作区。
+	if err := GitUnstage(ctx, repo.dir, files); err != nil {
+		t.Fatal(err)
+	}
 	changes, err = GitLocalChanges(ctx, repo.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	untracked := changeFor(t, changes, ScopeUntracked, "new.txt")
-	diff, err = GitLocalFileDiff(ctx, repo.dir, untracked, DiffOptions{})
-	if err != nil {
-		t.Fatalf("untracked diff error = %v, want nil", err)
+	changeFor(t, changes, ScopeUnstaged, "a.txt")
+	changeFor(t, changes, ScopeUntracked, "new.txt")
+
+	// 丢弃未暂存改动和未跟踪文件。
+	if err := GitDiscard(ctx, repo.dir, changeFor(t, changes, ScopeUnstaged, "a.txt")); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(stripANSI(diff.Text), "+ hello") {
-		t.Errorf("untracked diff = %q, want added line", stripANSI(diff.Text))
+	if got := repo.read("a.txt"); got != "1\n" {
+		t.Errorf("a.txt = %q, want %q", got, "1\n")
+	}
+	if err := GitDiscard(ctx, repo.dir, changeFor(t, changes, ScopeUntracked, "new.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(repo.dir, "new.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("new.txt still exists, err = %v", err)
 	}
 
+	// 丢弃已暂存的修改，回到 HEAD。
+	repo.write("a.txt", "3\n")
 	repo.git("add", "a.txt")
+	if err := GitDiscard(ctx, repo.dir, FileChange{Status: "M", Path: "a.txt", Scope: ScopeStaged}); err != nil {
+		t.Fatal(err)
+	}
+	if got := repo.read("a.txt"); got != "1\n" {
+		t.Errorf("after staged discard a.txt = %q, want %q", got, "1\n")
+	}
+
+	// 丢弃已暂存的新文件，工作区文件也要删除。
+	repo.write("new.txt", "new\n")
+	repo.git("add", "new.txt")
+	if err := GitDiscard(ctx, repo.dir, FileChange{Status: "A", Path: "new.txt", Scope: ScopeStaged}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(repo.dir, "new.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("new.txt still exists after staged discard, err = %v", err)
+	}
+
 	changes, err = GitLocalChanges(ctx, repo.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	staged := changeFor(t, changes, ScopeStaged, "a.txt")
-	diff, err = GitLocalFileDiff(ctx, repo.dir, staged, DiffOptions{})
-	if err != nil {
-		t.Fatalf("staged diff error = %v, want nil", err)
-	}
-	if !strings.Contains(stripANSI(diff.Text), "+ 2") {
-		t.Errorf("staged diff = %q, want added line", stripANSI(diff.Text))
-	}
-
-	if _, err := GitLocalFileDiff(ctx, repo.dir, FileChange{Path: "a.txt"}, DiffOptions{}); err == nil {
-		t.Error("want error for unknown change scope")
+	if len(changes) != 0 {
+		t.Errorf("final changes = %+v, want none", changes)
 	}
 }
 
@@ -2169,85 +2099,150 @@ func TestGitDiscardLines(t *testing.T) {
 	})
 }
 
-func TestGitStageUnstageDiscard(t *testing.T) {
+func TestGitFileDiff(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "one\ntwo\n")
+	repo.commit("first")
+	repo.write("a.txt", "one\ntwo changed\n")
+	repo.commit("second")
+
+	commits, err := GitCommits(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := FileChange{Path: "a.txt"}
+
+	diff, err := GitFileDiff(ctx, repo.dir, commits[0], nil, change, DiffOptions{})
+	if err != nil {
+		t.Fatalf("diff error = %v, want nil", err)
+	}
+	plain := stripANSI(diff.Text)
+	if !strings.Contains(plain, "- two") || !strings.Contains(plain, "+ two changed") {
+		t.Errorf("diff = %q, want removed and added lines", plain)
+	}
+	if len(diff.Rows) == 0 || len(diff.Blocks) == 0 {
+		t.Errorf("diff rows = %d, blocks = %d, want non-empty structure", len(diff.Rows), len(diff.Blocks))
+	}
+
+	// 纯空白改动：忽略空白时 diff 为空。
+	repo.write("a.txt", "one \ntwo changed\n")
+	repo.commit("whitespace")
+	commits, err = GitCommits(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := commits[0]
+
+	diff, err = GitFileDiff(ctx, repo.dir, ws, nil, change, DiffOptions{IgnoreWhitespace: true})
+	if err != nil {
+		t.Fatalf("ignored whitespace diff error = %v, want nil", err)
+	}
+	if strings.TrimSpace(diff.Text) != "" {
+		t.Errorf("ignored whitespace diff = %q, want empty", diff.Text)
+	}
+	diff, err = GitFileDiff(ctx, repo.dir, ws, nil, change, DiffOptions{})
+	if err != nil {
+		t.Fatalf("whitespace diff error = %v, want nil", err)
+	}
+	if !strings.Contains(stripANSI(diff.Text), "+ one ") {
+		t.Errorf("diff = %q, want whitespace change", stripANSI(diff.Text))
+	}
+}
+
+func TestGitFileDiffContextSize(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	// 用唯一前缀的行号，避免 line-01 误匹配 line-010 之类。
+	lines := make([]string, 20)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("line-%02d", i+1)
+	}
+	repo.write("a.txt", strings.Join(lines, "\n")+"\n")
+	repo.commit("first")
+	lines[10] = "line-11 changed"
+	repo.write("a.txt", strings.Join(lines, "\n")+"\n")
+	repo.commit("second")
+
+	commits, err := GitCommits(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := FileChange{Path: "a.txt"}
+
+	// 默认上下文只保留改动附近的几行。
+	diff, _ := GitFileDiff(ctx, repo.dir, commits[0], nil, change, DiffOptions{})
+	plain := stripANSI(diff.Text)
+	if !strings.Contains(plain, "line-11 changed") {
+		t.Fatalf("default diff = %q, want changed line", plain)
+	}
+	if strings.Contains(plain, "line-01") || strings.Contains(plain, "line-20") {
+		t.Errorf("default diff = %q, want distant lines omitted", plain)
+	}
+
+	// 完整上下文把整个文件都带出来。
+	diff, _ = GitFileDiff(ctx, repo.dir, commits[0], nil, change, DiffOptions{ContextSize: FullDiffContextSize})
+	plain = stripANSI(diff.Text)
+	for _, want := range []string{"line-01", "line-11 changed", "line-20"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("full diff = %q, want %q", plain, want)
+		}
+	}
+}
+
+func TestGitLocalFileDiff(t *testing.T) {
 	repo := newTestRepo(t)
 	ctx := context.Background()
 
 	repo.write("a.txt", "1\n")
-	repo.commit("base")
-
-	// 暂存修改和新增文件。
+	repo.commit("first")
 	repo.write("a.txt", "2\n")
-	repo.write("new.txt", "new\n")
-	files := []FileChange{{Path: "a.txt"}, {Path: "new.txt"}}
-	if err := GitStage(ctx, repo.dir, files); err != nil {
-		t.Fatal(err)
-	}
+
 	changes, err := GitLocalChanges(ctx, repo.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(changes) != 2 {
-		t.Fatalf("after stage len(changes) = %d (%+v), want 2", len(changes), changes)
+	unstaged := changeFor(t, changes, ScopeUnstaged, "a.txt")
+	diff, err := GitLocalFileDiff(ctx, repo.dir, unstaged, DiffOptions{})
+	if err != nil {
+		t.Fatalf("unstaged diff error = %v, want nil", err)
 	}
-	if got := changeFor(t, changes, ScopeStaged, "a.txt").Status; got != "M" {
-		t.Errorf("staged a.txt status = %q, want M", got)
-	}
-	if got := changeFor(t, changes, ScopeStaged, "new.txt").Status; got != "A" {
-		t.Errorf("staged new.txt status = %q, want A", got)
+	if !strings.Contains(stripANSI(diff.Text), "+ 2") {
+		t.Errorf("unstaged diff = %q, want added line", stripANSI(diff.Text))
 	}
 
-	// 移回工作区。
-	if err := GitUnstage(ctx, repo.dir, files); err != nil {
-		t.Fatal(err)
-	}
+	repo.write("new.txt", "hello\n")
 	changes, err = GitLocalChanges(ctx, repo.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	changeFor(t, changes, ScopeUnstaged, "a.txt")
-	changeFor(t, changes, ScopeUntracked, "new.txt")
-
-	// 丢弃未暂存改动和未跟踪文件。
-	if err := GitDiscard(ctx, repo.dir, changeFor(t, changes, ScopeUnstaged, "a.txt")); err != nil {
-		t.Fatal(err)
+	untracked := changeFor(t, changes, ScopeUntracked, "new.txt")
+	diff, err = GitLocalFileDiff(ctx, repo.dir, untracked, DiffOptions{})
+	if err != nil {
+		t.Fatalf("untracked diff error = %v, want nil", err)
 	}
-	if got := repo.read("a.txt"); got != "1\n" {
-		t.Errorf("a.txt = %q, want %q", got, "1\n")
-	}
-	if err := GitDiscard(ctx, repo.dir, changeFor(t, changes, ScopeUntracked, "new.txt")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(repo.dir, "new.txt")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("new.txt still exists, err = %v", err)
+	if !strings.Contains(stripANSI(diff.Text), "+ hello") {
+		t.Errorf("untracked diff = %q, want added line", stripANSI(diff.Text))
 	}
 
-	// 丢弃已暂存的修改，回到 HEAD。
-	repo.write("a.txt", "3\n")
 	repo.git("add", "a.txt")
-	if err := GitDiscard(ctx, repo.dir, FileChange{Status: "M", Path: "a.txt", Scope: ScopeStaged}); err != nil {
-		t.Fatal(err)
-	}
-	if got := repo.read("a.txt"); got != "1\n" {
-		t.Errorf("after staged discard a.txt = %q, want %q", got, "1\n")
-	}
-
-	// 丢弃已暂存的新文件，工作区文件也要删除。
-	repo.write("new.txt", "new\n")
-	repo.git("add", "new.txt")
-	if err := GitDiscard(ctx, repo.dir, FileChange{Status: "A", Path: "new.txt", Scope: ScopeStaged}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(repo.dir, "new.txt")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("new.txt still exists after staged discard, err = %v", err)
-	}
-
 	changes, err = GitLocalChanges(ctx, repo.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(changes) != 0 {
-		t.Errorf("final changes = %+v, want none", changes)
+	staged := changeFor(t, changes, ScopeStaged, "a.txt")
+	diff, err = GitLocalFileDiff(ctx, repo.dir, staged, DiffOptions{})
+	if err != nil {
+		t.Fatalf("staged diff error = %v, want nil", err)
+	}
+	if !strings.Contains(stripANSI(diff.Text), "+ 2") {
+		t.Errorf("staged diff = %q, want added line", stripANSI(diff.Text))
+	}
+
+	if _, err := GitLocalFileDiff(ctx, repo.dir, FileChange{Path: "a.txt"}, DiffOptions{}); err == nil {
+		t.Error("want error for unknown change scope")
 	}
 }
 
