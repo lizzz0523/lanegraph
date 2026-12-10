@@ -52,6 +52,11 @@ type State struct {
 	CurrentCommit Commit
 	CompareCommit *Commit
 
+	// LocalChanges 是最近一次成功加载的本地变更；nil 表示尚未加载或加载失败。
+	LocalChanges []FileChange
+	// CurrentChange 是本地变更列表当前选中的文件；目录、分组或无选中时为零值。
+	CurrentChange FileChange
+
 	// IgnoreWhitespace 表示 diff 是否忽略纯空白改动。
 	IgnoreWhitespace bool
 	// SideBySide 表示 diff 是否使用左右对照布局。

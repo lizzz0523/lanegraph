@@ -33,6 +33,8 @@ func TestStateWithWorktree(t *testing.T) {
 		AllCommits:       []Commit{{Hash: "abc"}},
 		CurrentCommit:    Commit{Hash: "abc"},
 		CompareCommit:    &Commit{Hash: "abc"},
+		LocalChanges:     []FileChange{{Path: "main.go"}},
+		CurrentChange:    FileChange{Path: "main.go"},
 		IgnoreWhitespace: false,
 		SideBySide:       true,
 		ContextSize:      7,
@@ -65,7 +67,9 @@ func TestStateWithWorktree(t *testing.T) {
 		next.RefSelection != nil ||
 		next.Commits != nil || next.AllCommits != nil ||
 		!reflect.DeepEqual(next.CurrentCommit, Commit{}) ||
-		next.CompareCommit != nil {
+		next.CompareCommit != nil ||
+		next.LocalChanges != nil ||
+		!reflect.DeepEqual(next.CurrentChange, FileChange{}) {
 		t.Errorf("WithWorktree did not reset repo-specific state: %+v", next)
 	}
 
@@ -85,7 +89,8 @@ func TestStateWithWorktree(t *testing.T) {
 		!old.Rebasing || old.Snapshot != "snapshot" ||
 		old.Branches == nil || old.Tags == nil || old.Stashes == nil ||
 		old.RefSelection == nil || old.Commits == nil || old.AllCommits == nil ||
-		old.CompareCommit == nil {
+		old.CompareCommit == nil ||
+		old.LocalChanges == nil || old.CurrentChange.Path == "" {
 		t.Errorf("WithWorktree modified the old State: %+v", old)
 	}
 	if !old.Worktrees[0].Current || old.Worktrees[1].Current {

@@ -55,7 +55,7 @@ func compactFolders(node *tview.TreeNode) {
 			}
 
 			current = folder{
-				key:  current.key + "/" + sub.key,
+				key:  sub.key,
 				name: current.name + "/" + sub.name,
 			}
 			child.SetReference(current).

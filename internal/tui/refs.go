@@ -207,6 +207,7 @@ func buildRefTree(branches []core.Branch, tags []core.Tag, stashes []core.Stash,
 
 		// remote 目录已经体现了 remote 名，引用按去掉前缀后的名字建树。
 		ref.name = branch.LocalName()
+		ref.group = "remote"
 		if branch.RemoteName != "" {
 			ref.group = "remote/" + branch.RemoteName
 			if _, ok := remoteFolders[branch.RemoteName]; !ok {

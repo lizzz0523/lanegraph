@@ -42,7 +42,8 @@ func fileLabel(name string, status string) string {
 	return fmt.Sprintf("%s %s", changeColor(status).markup(changeLabel(status)), tview.Escape(name))
 }
 
-func buildFileTree(changes []core.FileChange, selectedStyle tcell.Style) *tview.TreeNode {
+// buildFileTree 按路径构建文件树；group 是目录 key 的前缀，用来区分不同分组下的同名目录，没有分组时传空串。
+func buildFileTree(changes []core.FileChange, group string, selectedStyle tcell.Style) *tview.TreeNode {
 	rootNode := tview.NewTreeNode("")
 
 	folders := map[string]*tview.TreeNode{"": rootNode}
@@ -60,7 +61,11 @@ func buildFileTree(changes []core.FileChange, selectedStyle tcell.Style) *tview.
 
 			folderNode, ok := folders[prefix]
 			if !ok {
-				folder := folder{key: name, name: name}
+				key := prefix
+				if group != "" {
+					key = group + "/" + key
+				}
+				folder := folder{key: key, name: name}
 				folderNode = tview.NewTreeNode(folderLabel(folder, true)).
 					SetReference(folder).
 					SetExpanded(true).
@@ -95,7 +100,8 @@ var localChangeGroups = []struct {
 
 // buildLocalTree 把本地变更分成暂存区和工作区两组，每组内部复用 buildFileTree 的目录树。
 // 分组标题只作为 header 展示：不可选中，因此无法被折叠；即使该组没有文件也会显示，计数为 0。
-func buildLocalTree(changes []core.FileChange, selectedStyle, headerStyle tcell.Style) *tview.TreeNode {
+// folderExpanded 记录用户手动切换过的目录，重建时按分组名和完整路径恢复。
+func buildLocalTree(changes []core.FileChange, folderExpanded map[string]bool, selectedStyle, headerStyle tcell.Style) *tview.TreeNode {
 	rootNode := tview.NewTreeNode("")
 
 	for _, group := range localChangeGroups {
@@ -113,11 +119,22 @@ func buildLocalTree(changes []core.FileChange, selectedStyle, headerStyle tcell.
 			SetSelectedTextStyle(headerStyle).
 			SetExpanded(true).
 			SetSelectable(false)
-		for _, child := range buildFileTree(files, selectedStyle).GetChildren() {
+		for _, child := range buildFileTree(files, group.name, selectedStyle).GetChildren() {
 			groupNode.AddChild(child)
 		}
 		rootNode.AddChild(groupNode)
 	}
+
+	rootNode.Walk(func(node, _ *tview.TreeNode) bool {
+		folder, ok := node.GetReference().(folder)
+		if !ok {
+			return true
+		}
+		if expanded, ok := folderExpanded[folder.key]; ok {
+			setFolderExpanded(node, expanded)
+		}
+		return true
+	})
 
 	return rootNode
 }

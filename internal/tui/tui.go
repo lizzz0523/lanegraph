@@ -114,19 +114,20 @@ type TUI struct {
 	borderColor         tcell.Color
 	borderFocusColor    tcell.Color
 
-	activeTab         string            // 当前显示的主面板 tab
-	infoWidth         int               // 当前 commit 信息渲染使用的面板内宽
-	diffWidth         int               // 主面板 diff 的内宽缓存，用于检测宽度变化
-	pendingRef        pending           // 下次 refs 刷新后要恢复的引用选中项
-	pendingCommit     pending           // 下次 commits 刷新后要恢复的提交选中项
-	refFilterText     string            // 引用过滤条件的真实状态；refFilter 控件只负责输入和展示
-	refFolderExpanded map[string]bool   // 用户手动展开过的引用树目录，按目录 key 记录
-	hoverMarquee      *hoverMarquee     // 树列表当前的跑马灯状态；nil 表示没有
-	hover             *hover            // 鼠标停稳后待启动的跑马灯；nil 表示没有
-	syncSpinner       syncSpinner       // 分支同步动画状态；未播放时 frame 返回空串
-	syncRef           string            // 当前播放同步动画的分支名
-	statusMsg         string            // 最近一次操作结果，进行中项清空后保留
-	statusBusy        map[string]string // statusBar 当前展示的进行中项，key 为槽位
+	activeTab            string            // 当前显示的主面板 tab
+	infoWidth            int               // 当前 commit 信息渲染使用的面板内宽
+	diffWidth            int               // 主面板 diff 的内宽缓存，用于检测宽度变化
+	pendingRef           pending           // 下次 refs 刷新后要恢复的引用选中项
+	pendingCommit        pending           // 下次 commits 刷新后要恢复的提交选中项
+	refFilterText        string            // 引用过滤条件的真实状态；refFilter 控件只负责输入和展示
+	refFolderExpanded    map[string]bool   // 用户手动展开过的引用树目录，按目录 key 记录
+	changeFolderExpanded map[string]bool   // 用户手动展开过的本地变更目录，按分组名和完整路径记录
+	hoverMarquee         *hoverMarquee     // 树列表当前的跑马灯状态；nil 表示没有
+	hover                *hover            // 鼠标停稳后待启动的跑马灯；nil 表示没有
+	syncSpinner          syncSpinner       // 分支同步动画状态；未播放时 frame 返回空串
+	syncRef              string            // 当前播放同步动画的分支名
+	statusMsg            string            // 最近一次操作结果，进行中项清空后保留
+	statusBusy           map[string]string // statusBar 当前展示的进行中项，key 为槽位
 
 	rebasePopup    *rebasePopup  // interactive rebase 的业务状态
 	rewordPopup    *rewordPopup  // 单条 commit reword 的业务状态
@@ -650,7 +651,7 @@ func (t *TUI) setupUI() tview.Primitive {
 	})
 
 	fileList := newTreeView()
-	fileList.SetRoot(buildFileTree(nil, selectedStyle))
+	fileList.SetRoot(buildFileTree(nil, "", selectedStyle))
 
 	fileList.SetTitle(" commit files ").
 		SetTitleAlign(tview.AlignLeft).
@@ -757,7 +758,7 @@ func (t *TUI) setupUI() tview.Primitive {
 		AddItem(commitDetail, 0, 1, false)
 
 	changeList := newTreeView()
-	changeList.SetRoot(buildLocalTree(nil, selectedStyle, headerStyle))
+	changeList.SetRoot(buildLocalTree(nil, nil, selectedStyle, headerStyle))
 
 	changeList.SetTitle(" local changes ").
 		SetTitleAlign(tview.AlignLeft).
@@ -804,7 +805,7 @@ func (t *TUI) setupUI() tview.Primitive {
 		if t.tasks.localFiles.Running() || len(node.GetChildren()) == 0 || node != changePrevCurrent {
 			return
 		}
-		setFolderExpanded(node, !node.IsExpanded())
+		t.toggleLocalFolder(node)
 	})
 
 	changeList.SetChangedFunc(func(node *tview.TreeNode) {
@@ -3089,11 +3090,21 @@ func (t *TUI) selectFile(node *tview.TreeNode) {
 }
 
 func (t *TUI) selectLocalFile(node *tview.TreeNode) {
+	t.setCurrentChange(node)
 	// 列表加载中时，旧树节点属于旧数据，不能拿来发起新的 diff 请求。
 	if t.tasks.localFiles.Running() {
 		return
 	}
 	t.requestLocalDiff(node)
+}
+
+// setCurrentChange 同步 State 中当前选中的本地文件；目录、分组和占位节点置零。
+func (t *TUI) setCurrentChange(node *tview.TreeNode) {
+	var change core.FileChange
+	if node != nil {
+		change, _ = node.GetReference().(core.FileChange)
+	}
+	t.CurrentChange = change
 }
 
 // openHistory 弹出文件历史窗口；目录、分组和占位节点忽略。
@@ -3179,6 +3190,20 @@ func (t *TUI) locateHistory() {
 	t.app.SetFocus(t.commitList)
 }
 
+// toggleLocalFolder 切换本地变更目录的展开状态，并记住用户的选择以便重建列表时恢复。
+func (t *TUI) toggleLocalFolder(node *tview.TreeNode) {
+	folder, ok := node.GetReference().(folder)
+	if !ok {
+		return
+	}
+	expanded := !node.IsExpanded()
+	setFolderExpanded(node, expanded)
+	if t.changeFolderExpanded == nil {
+		t.changeFolderExpanded = make(map[string]bool)
+	}
+	t.changeFolderExpanded[folder.key] = expanded
+}
+
 // toggleLocalChange 用空格暂存/取消暂存当前文件；目录节点处理目录内的全部变更。
 func (t *TUI) toggleLocalChange() {
 	if t.tasks.change == nil || t.tasks.localFiles.Running() || t.tasks.busy() {
@@ -3204,7 +3229,7 @@ func (t *TUI) toggleLocalChange() {
 	changes := folderChanges(node)
 	if len(changes) == 0 {
 		// 没有可操作的文件时保留展开/收起行为。
-		setFolderExpanded(node, !node.IsExpanded())
+		t.toggleLocalFolder(node)
 		return
 	}
 
@@ -3318,7 +3343,7 @@ func (t *TUI) discardLocalLines() {
 func (t *TUI) selectedLocalLines(action string) (core.FileChange, []core.LineRef, bool) {
 	view := t.changeDiff
 	change, isChange := view.GetReference().(core.FileChange)
-	current := t.localChange()
+	current := t.CurrentChange
 	switch {
 	case current.Path == "":
 		t.statusDone("change", "select a file")
@@ -3871,7 +3896,7 @@ func (t *TUI) showFiles(_ filesRequest, changes []core.FileChange, err error) {
 		fileRoot.AddChild(tview.NewTreeNode(colorMuted.markup("(no changes)")))
 	default:
 		title = fmt.Sprintf(" commit files (%d) ", len(changes))
-		fileRoot = buildFileTree(changes, t.selectedStyle)
+		fileRoot = buildFileTree(changes, "", t.selectedStyle)
 	}
 	t.fileList.SetTitle(title)
 	t.fileList.SetRoot(fileRoot)
@@ -3971,9 +3996,18 @@ func (t *TUI) showLocal(_ localFilesRequest, changes []core.FileChange, err erro
 		t.statusDone("local", "")
 		return
 	}
+	// 列表没有变化时只刷新当前文件的 diff：文件内容可能已经变化，
+	// 但重建 changeList 会丢掉目录折叠和选中状态。
+	if t.LocalChanges != nil && slices.Equal(t.LocalChanges, changes) {
+		if t.activeTab == tabChange {
+			t.refreshActiveDiff()
+		}
+		t.statusDone("local", "")
+		return
+	}
 	// 刷新后尽量恢复原来的选中项，避免每次切 tab 都跳回第一项。
 	// 目录节点按完整路径恢复，这样 stage/unstage 目录后光标会跟到另一组。
-	previous := t.localChange()
+	previous := t.CurrentChange
 	target := ""
 	if previous.Path == "" {
 		target = folderPath(t.changeList.GetPath(t.changeList.GetCurrentNode()))
@@ -3985,13 +4019,20 @@ func (t *TUI) showLocal(_ localFilesRequest, changes []core.FileChange, err erro
 // applyChanges 用 changes 重建本地变更列表；previous/target 用于恢复选中项，
 // 切换 worktree 时两者传空。只设置选中项，diff 由下一次 Draw 的 changed 回调发起。
 func (t *TUI) applyChanges(changes []core.FileChange, previous core.FileChange, target string) {
+	// 用空切片区分“加载成功但没有变更”和尚未加载/加载失败的 nil。
+	if changes == nil {
+		changes = []core.FileChange{}
+	}
+	t.LocalChanges = changes
+
 	// 即使没有变更也保留分组 header，和初始化时的占位树保持一致，
 	// 避免第一次切到本页时列表从两组 header 跳成一行占位文本。
-	changeRoot := buildLocalTree(changes, t.selectedStyle, t.headerStyle)
+	changeRoot := buildLocalTree(changes, t.changeFolderExpanded, t.selectedStyle, t.headerStyle)
 	t.changeList.SetTitle(fmt.Sprintf(" local changes (%d) ", len(changes)))
 	t.changeList.SetRoot(changeRoot)
 
 	if len(changes) == 0 {
+		t.setCurrentChange(nil)
 		t.clearLocalDiff("no changes")
 		return
 	}
@@ -4004,11 +4045,13 @@ func (t *TUI) applyChanges(changes []core.FileChange, previous core.FileChange, 
 		node = firstFileNode(changeRoot)
 	}
 	if node == nil {
+		t.setCurrentChange(nil)
 		t.clearLocalDiff("select a file")
 		return
 	}
 	// 只设置选中项；下一次 Draw 的 changed 回调会统一发起 diff 请求。
 	t.changeList.SetCurrentNode(node)
+	t.setCurrentChange(node)
 }
 
 // applyChangesError 在本地变更加载失败时显示错误节点并清空 diff。
@@ -4018,20 +4061,9 @@ func (t *TUI) applyChangesError(err error) {
 	t.changeList.SetTitle(" local changes ")
 	t.changeList.SetRoot(changeRoot)
 	// 失败由 Task 记录，下次请求本地变更时会重试。
+	t.LocalChanges = nil
+	t.setCurrentChange(nil)
 	t.clearLocalDiff("failed to load local changes")
-}
-
-// localChange 返回当前选中项对应的文件变更；目录/分组节点返回零值。
-func (t *TUI) localChange() core.FileChange {
-	if t.changeList == nil {
-		return core.FileChange{}
-	}
-	node := t.changeList.GetCurrentNode()
-	if node == nil {
-		return core.FileChange{}
-	}
-	change, _ := node.GetReference().(core.FileChange)
-	return change
 }
 
 // MARK: local diff
@@ -5089,6 +5121,7 @@ func (t *TUI) showWorktreeSwitch(req worktreeSwitchRequest, res worktreeSwitchRe
 	t.pendingRef = pendingNone()
 	t.pendingCommit = pendingNone()
 	t.refFolderExpanded = nil
+	t.changeFolderExpanded = nil
 
 	t.applyRefs(res.refs)
 
