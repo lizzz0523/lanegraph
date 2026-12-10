@@ -239,9 +239,17 @@ func commitLinks(commit Commit) []string {
 	return links
 }
 
-func assertFilterMine(t *testing.T, commits []Commit, want map[string][]string) {
+// filterUser 是过滤测试使用的用户；userCommit 返回的作者都属于它。
+var filterUser = User{Name: "me", Email: "me@corp.com"}
+
+// userCommit 返回一条属于 filterUser 的提交。
+func userCommit(hash string, parents ...string) Commit {
+	return Commit{Hash: hash, Author: filterUser.Name, Email: filterUser.Email, Parents: parents}
+}
+
+func assertFilterByUser(t *testing.T, commits []Commit, want map[string][]string) {
 	t.Helper()
-	got := FilterMyCommits(commits)
+	got := FilterCommitsByUser(commits, filterUser)
 	hashes := make([]string, 0, len(want))
 	for _, commit := range commits {
 		if _, ok := want[commit.Hash]; ok {
@@ -261,58 +269,111 @@ func assertFilterMine(t *testing.T, commits []Commit, want map[string][]string) 
 	}
 }
 
-func TestFilterMineLinear(t *testing.T) {
+func TestFilterByUserLinear(t *testing.T) {
 	commits := []Commit{
-		{Hash: "m1", Mine: true, Parents: []string{"o1"}},
+		userCommit("m1", "o1"),
 		{Hash: "o1", Parents: []string{"m2"}},
-		{Hash: "m2", Mine: true, Parents: []string{"m3"}},
-		{Hash: "m3", Mine: true},
+		userCommit("m2", "m3"),
+		userCommit("m3"),
 	}
 	// 隔着 o1 的连虚线，直接 parent 连实线；保留原 Parents 不变。
-	assertFilterMine(t, commits, map[string][]string{
+	assertFilterByUser(t, commits, map[string][]string{
 		"m1": {"m2?"},
 		"m2": {"m3"},
 		"m3": {},
 	})
-	got := FilterMyCommits(commits)
+	got := FilterCommitsByUser(commits, filterUser)
 	if !slices.Equal(got[0].Parents, []string{"o1"}) {
 		t.Errorf("m1.Parents = %v, want [o1]", got[0].Parents)
 	}
 }
 
-func TestFilterMineSkipRedundant(t *testing.T) {
+func TestFilterByUserSkipRedundant(t *testing.T) {
 	// x 经由隐藏的 h1 连到 u，u 再直连 v；x 经由 h1、h2 也能到 v，但不再重复连 x⇢v。
 	commits := []Commit{
-		{Hash: "x", Mine: true, Parents: []string{"h1"}},
+		userCommit("x", "h1"),
 		{Hash: "h1", Parents: []string{"u", "h2"}},
-		{Hash: "u", Mine: true, Parents: []string{"v"}},
+		userCommit("u", "v"),
 		{Hash: "h2", Parents: []string{"v"}},
-		{Hash: "v", Mine: true},
+		userCommit("v"),
 	}
-	assertFilterMine(t, commits, map[string][]string{
+	assertFilterByUser(t, commits, map[string][]string{
 		"x": {"u?"},
 		"u": {"v"},
 		"v": {},
 	})
 }
 
-func TestFilterMineBranches(t *testing.T) {
+func TestFilterByUserBranches(t *testing.T) {
 	// 两条隐藏分支在 base 汇合：a、b 各自虚线连到 base，互不相连。
 	commits := []Commit{
 		{Hash: "merge", Parents: []string{"h1", "h2"}},
 		{Hash: "h2", Parents: []string{"b"}},
-		{Hash: "b", Mine: true, Parents: []string{"h3"}},
+		userCommit("b", "h3"),
 		{Hash: "h1", Parents: []string{"a"}},
-		{Hash: "a", Mine: true, Parents: []string{"h4"}},
+		userCommit("a", "h4"),
 		{Hash: "h3", Parents: []string{"base"}},
 		{Hash: "h4", Parents: []string{"base"}},
-		{Hash: "base", Mine: true},
+		userCommit("base"),
 	}
-	assertFilterMine(t, commits, map[string][]string{
+	assertFilterByUser(t, commits, map[string][]string{
 		"b":    {"base?"},
 		"a":    {"base?"},
 		"base": {},
 	})
+}
+
+func TestFilterCommitsByUser(t *testing.T) {
+	commits := []Commit{
+		{Hash: "a", Author: "John Doe", Email: "jd@corp.com"},
+		{Hash: "b", Author: "jdoe", Email: "John.Doe@Corp.com"}, // 邮箱 @ 前部分归一化后是 john doe
+		{Hash: "c", Author: "Johnny", Email: "jd@corp.com"},     // 和 user.email 同前缀，且邮箱已出现过
+		{Hash: "d", Author: "Jane", Email: "jd@other.com"},      // 同前缀但邮箱没出现过
+		{Hash: "e", Author: "Other", Email: "x@corp.com"},
+	}
+	got := commitHashes(FilterCommitsByUser(commits, User{Name: "John Doe", Email: "jd@corp.com"}))
+	if want := []string{"a", "b", "c"}; !slices.Equal(got, want) {
+		t.Errorf("filtered = %v, want %v", got, want)
+	}
+}
+
+func TestFilterCommitsByUserByNameOnly(t *testing.T) {
+	// 没有名字对得上的作者时，邮箱完全相同也不算。
+	commits := []Commit{{Hash: "a", Author: "zhangsan", Email: "zs@corp.com"}}
+	if got := commitHashes(FilterCommitsByUser(commits, User{Name: "张三", Email: "zs@corp.com"})); len(got) != 0 {
+		t.Errorf("filtered = %v, want empty", got)
+	}
+
+	// 非 ASCII 名字按原样比较；名字对上后，同邮箱的其他名字也算。
+	commits = append(commits,
+		Commit{Hash: "b", Author: "张三", Email: "zs@corp.com"},
+		Commit{Hash: "c", Author: "Zhang San", Email: "san@corp.com"},
+	)
+	got := commitHashes(FilterCommitsByUser(commits, User{Name: "张三", Email: "zs@corp.com"}))
+	if want := []string{"a", "b"}; !slices.Equal(got, want) {
+		t.Errorf("filtered = %v, want %v", got, want)
+	}
+
+	// user 为空时匹配不到任何作者。
+	if got := commitHashes(FilterCommitsByUser(commits, User{})); len(got) != 0 {
+		t.Errorf("empty user filtered = %v, want empty", got)
+	}
+}
+
+func TestUserKey(t *testing.T) {
+	tests := []struct{ name, want string }{
+		{"John Doe", "john doe"},
+		{"john.doe", "john doe"},
+		{"john_doe", "john doe"},
+		{"JDoe", "jdoe"},
+		{"John Q Doe", "john q doe"},
+		{"张三", "张三"},
+	}
+	for _, tt := range tests {
+		if got := userKey(tt.name); got != tt.want {
+			t.Errorf("userKey(%q) = %q, want %q", tt.name, got, tt.want)
+		}
+	}
 }
 
 func TestFreeSlot(t *testing.T) {

@@ -2,7 +2,9 @@ package core
 
 import (
 	"math"
+	"regexp"
 	"slices"
+	"strings"
 )
 
 type GraphRow struct {
@@ -65,7 +67,7 @@ func ComputeGraph(commits []Commit) Graph {
 		}
 
 		parentCols := []int{}
-		for i, link := range commit.ParentLinks() {
+		for i, link := range commit.links() {
 			parent := link.Parent
 			// 第一个 parent 始终沿用节点所在 lane，保持主线连续；
 			// 若该 parent 已在其他 lane 中，会在它自己那一行汇合
@@ -164,11 +166,12 @@ func FilterCommits(commits []Commit, included, excluded []string) []Commit {
 	return filtered
 }
 
-// FilterMyCommits 返回 Mine 为 true 的提交，保持输入顺序，并为它们设置 graph 用的 Links。
+// FilterCommitsByUser 返回作者属于 user 的提交，保持输入顺序，并为它们设置 graph 用的 Links。
 // 连线规则同 IntelliJ VCS Log 的 DottedFilterEdgesGenerator：直接 parent 仍可见时连实线；
 // 隔着被隐藏的提交时，每个提交最多向上、向下各连一条虚线到最近的可见提交，
 // 已能经由相邻的可见提交连到同一个提交时不再重复连。
-func FilterMyCommits(commits []Commit) []Commit {
+func FilterCommitsByUser(commits []Commit, user User) []Commit {
+	matched := matchingAuthors(commitAuthors(commits), user)
 	rows := make(map[string]int, len(commits))
 	for i, commit := range commits {
 		rows[commit.Hash] = i
@@ -177,7 +180,7 @@ func FilterMyCommits(commits []Commit) []Commit {
 	ups := make([][]int, len(commits))   // 列表中的 child 行
 	downs := make([][]int, len(commits)) // 列表中的 parent 行
 	for i, commit := range commits {
-		visible[i] = commit.Mine
+		visible[i] = matched[commit.author()]
 		for _, parent := range commit.Parents {
 			if j, ok := rows[parent]; ok {
 				downs[i] = append(downs[i], j)
@@ -259,6 +262,81 @@ func FilterMyCommits(commits []Commit) []Commit {
 		filtered = append(filtered, commit)
 	}
 	return filtered
+}
+
+// commitAuthors 返回 commits 中出现过的作者身份，按首次出现顺序去重。
+func commitAuthors(commits []Commit) []User {
+	seen := make(map[User]bool)
+	authors := make([]User, 0, len(commits))
+	for _, commit := range commits {
+		author := commit.author()
+		if !seen[author] {
+			seen[author] = true
+			authors = append(authors, author)
+		}
+	}
+	return authors
+}
+
+// userNamePattern 和 printablePattern 与 IntelliJ VcsUserUtil 一致：
+// 两段式名字（John Doe、john.doe 等）统一成 "john doe"，其余可打印 ASCII 名字只转小写。
+var (
+	userNamePattern  = regexp.MustCompile(`^(\w+)[[:punct:]\s](\w+)$`)
+	printablePattern = regexp.MustCompile(`^[ -~]*$`)
+)
+
+// userKey 按 IntelliJ VcsUserUtil.getNameInStandardForm 归一化名字。
+func userKey(name string) string {
+	if m := userNamePattern.FindStringSubmatch(name); m != nil {
+		return strings.ToLower(m[1]) + " " + strings.ToLower(m[2])
+	}
+	if printablePattern.MatchString(name) {
+		return strings.ToLower(name)
+	}
+	return name
+}
+
+// emailName 返回邮箱 @ 前的部分；没有 @ 或 @ 在开头时返回 false。
+func emailName(email string) (string, bool) {
+	at := strings.Index(email, "@")
+	if at <= 0 {
+		return "", false
+	}
+	return email[:at], true
+}
+
+// matchingAuthors 返回 authors 中属于 user 的作者集合，规则同 Android Studio 的 User: me：
+// 名字或邮箱 @ 前部分归一化后与 user.Name 相同的作者；
+// 以及邮箱 @ 前部分与 user.Email 的相同、且邮箱已在前一组作者中出现过的作者。
+// 作者按名字和小写邮箱区分。
+func matchingAuthors(authors []User, user User) map[User]bool {
+	resolve := func(name string) []User {
+		key := userKey(name)
+		var users []User
+		for _, author := range authors {
+			local, ok := emailName(author.Email)
+			if (author.Name != "" && userKey(author.Name) == key) || (ok && userKey(local) == key) {
+				users = append(users, author)
+			}
+		}
+		return users
+	}
+
+	matched := make(map[User]bool)
+	emails := make(map[string]bool)
+	for _, author := range resolve(user.Name) {
+		matched[author] = true
+		emails[author.Email] = true
+	}
+	// 只按邮箱 @ 前部分会把 ivan@a.com 和 ivan@b.com 当成同一个人，所以要求邮箱已经出现过。
+	if local, ok := emailName(user.Email); ok {
+		for _, author := range resolve(local) {
+			if emails[author.Email] {
+				matched[author] = true
+			}
+		}
+	}
+	return matched
 }
 
 func freeSlot(lanes []string) int {

@@ -16,6 +16,14 @@ import (
 
 // MARK: repo info
 
+// shortHash 返回 7 位短 hash。
+func shortHash(hash string) string {
+	if len(hash) > 7 {
+		return hash[:7]
+	}
+	return hash
+}
+
 // GitRoot 返回仓库根目录；repo 不在 git 仓库内时返回原路径。
 // 路径类 git 命令都以仓库根目录为基准，从子目录启动时也要统一到根目录。
 func GitRoot(ctx context.Context, repo string) string {
@@ -717,7 +725,6 @@ type Commit struct {
 	Refs    []CommitRef // %D（--decorate=full）解析出的引用
 	Author  string
 	Email   string // 作者邮箱
-	Mine    bool   // 作者是当前用户，由 State.History 标记
 	Date    time.Time
 	Subject string
 	Body    string
@@ -740,27 +747,21 @@ type CommitLink struct {
 	Dotted bool
 }
 
-// IsStash 返回 commit 是否是提交列表中的 stash 行。
-func (c Commit) IsStash() bool {
-	for _, ref := range c.Refs {
-		if ref.Stash {
-			return true
-		}
+// links 返回提交在 graph 中的 parent 边；没有 Links 时按 Parents 连实线，返回的切片只读。
+func (c Commit) links() []CommitLink {
+	if c.Links != nil {
+		return c.Links
 	}
-	return false
+	links := make([]CommitLink, len(c.Parents))
+	for i, parent := range c.Parents {
+		links[i] = CommitLink{Parent: parent}
+	}
+	return links
 }
 
-// shortHash 返回 7 位短 hash。
-func shortHash(hash string) string {
-	if len(hash) > 7 {
-		return hash[:7]
-	}
-	return hash
-}
-
-// ShortHash 返回提交的 7 位短 hash。
-func (c Commit) ShortHash() string {
-	return shortHash(c.Hash)
+// author 返回提交作者的归一化身份：名字原样、邮箱小写。
+func (c Commit) author() User {
+	return User{Name: c.Author, Email: strings.ToLower(c.Email)}
 }
 
 // diffBase 返回 diff 的基准提交：优先使用显式 compare，其次第一个 parent。
@@ -775,19 +776,22 @@ func (c Commit) diffBase(compare *Commit) string {
 	return ""
 }
 
-// ParentLinks 返回提交在 graph 中的 parent 边；没有 Links 时按 Parents 连实线，返回的切片只读。
-func (c Commit) ParentLinks() []CommitLink {
-	if c.Links != nil {
-		return c.Links
+// IsStash 返回 commit 是否是提交列表中的 stash 行。
+func (c Commit) IsStash() bool {
+	for _, ref := range c.Refs {
+		if ref.Stash {
+			return true
+		}
 	}
-	links := make([]CommitLink, len(c.Parents))
-	for i, parent := range c.Parents {
-		links[i] = CommitLink{Parent: parent}
-	}
-	return links
+	return false
 }
 
-// LinkedParent 返回提交在当前视图第一条连线上的 parent，即 ParentLinks 的第一条，不分配切片。
+// ShortHash 返回提交的 7 位短 hash。
+func (c Commit) ShortHash() string {
+	return shortHash(c.Hash)
+}
+
+// LinkedParent 返回提交在当前视图第一条连线上的 parent，即 links 的第一条，不分配切片。
 // 按作者过滤后的提交可能带虚线段，此时是跳过隐藏提交后的最近可见祖先；没有连线时返回空。
 func (c Commit) LinkedParent() string {
 	if c.Links == nil {

@@ -3666,7 +3666,7 @@ func (t *TUI) filteredCommits() []core.Commit {
 		commits = core.FilterCommits(t.AllCommits, included, excluded)
 	}
 	if t.OnlyMine {
-		commits = core.FilterMyCommits(commits)
+		commits = core.FilterCommitsByUser(commits, t.User)
 	}
 	return commits
 }
