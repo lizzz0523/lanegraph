@@ -2,12 +2,76 @@ package core
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
 
+func TestNewSession(t *testing.T) {
+	plain := NewSession(false)
+	if !plain.IgnoreWhitespace || plain.ContextSize != DefaultDiffContextSize {
+		t.Errorf("NewSession defaults = %+v, want ignore whitespace and default context", plain)
+	}
+	if plain.Debug || plain.DebugLog != nil || plain.Repaint != nil {
+		t.Errorf("NewSession(false) = %+v, want no debug data", plain)
+	}
+
+	debug := NewSession(true)
+	if !debug.Debug || debug.DebugLog == nil || debug.Repaint == nil {
+		t.Errorf("NewSession(true) = %+v, want debug data initialized", debug)
+	}
+}
+
+func TestSessionSelectHead(t *testing.T) {
+	session := NewSession(false)
+	session.SelectHead(Refs{
+		HeadBranch: "main",
+		Branches: []Branch{
+			{Name: "main", Remote: true},
+			{Name: "main"},
+		},
+	})
+	if got := session.RefSelection["main"]; got != RefSelectInclude || len(session.RefSelection) != 1 {
+		t.Errorf("RefSelection = %+v, want {main: RefSelectInclude}", session.RefSelection)
+	}
+
+	detached := NewSession(false)
+	detached.SelectHead(Refs{
+		Branches: []Branch{{Name: "main"}},
+	})
+	if detached.RefSelection != nil {
+		t.Errorf("detached RefSelection = %+v, want nil", detached.RefSelection)
+	}
+
+	missing := NewSession(false)
+	missing.SelectHead(Refs{
+		HeadBranch: "feat",
+		Branches:   []Branch{{Name: "feat", Remote: true}, {Name: "main"}},
+	})
+	if missing.RefSelection != nil {
+		t.Errorf("missing local head RefSelection = %+v, want nil", missing.RefSelection)
+	}
+}
+
+func TestSessionOpenFileInvalid(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	session := NewSession(false)
+	if err := session.OpenFile(dir, "missing.txt"); err == nil {
+		t.Error("OpenFile(missing) = nil, want error")
+	}
+	if err := session.OpenFile(dir, "sub"); err == nil {
+		t.Error("OpenFile(dir) = nil, want error")
+	}
+}
+
 func TestAppendDebugLog(t *testing.T) {
-	disabled := &State{}
+	disabled := &Session{}
 	disabled.AppendDebugLog("ignored")
 	if disabled.DebugLog != nil {
 		t.Fatalf("disabled DebugLog = %v, want nil", disabled.DebugLog)
@@ -18,19 +82,19 @@ func TestAppendDebugLog(t *testing.T) {
 		t.Fatalf("nil DebugLog Entries = %v, want nil", entries)
 	}
 
-	state := &State{Debug: true}
-	state.AppendDebugLog("")
-	if state.DebugLog == nil {
+	session := &Session{Debug: true}
+	session.AppendDebugLog("")
+	if session.DebugLog == nil {
 		t.Fatal("DebugLog is nil after first AppendDebugLog")
 	}
-	if entries := state.DebugLog.Entries(); len(entries) != 0 {
+	if entries := session.DebugLog.Entries(); len(entries) != 0 {
 		t.Fatalf("empty log length = %d, want 0", len(entries))
 	}
 
 	for i := 0; i < debugLogLimit+5; i++ {
-		state.AppendDebugLog(fmt.Sprintf("m%d", i))
+		session.AppendDebugLog(fmt.Sprintf("m%d", i))
 	}
-	entries := state.DebugLog.Entries()
+	entries := session.DebugLog.Entries()
 	if len(entries) != debugLogLimit {
 		t.Fatalf("len(Entries) = %d, want %d", len(entries), debugLogLimit)
 	}
@@ -43,26 +107,26 @@ func TestAppendDebugLog(t *testing.T) {
 }
 
 func TestRecordRepaintDisabled(t *testing.T) {
-	state := &State{}
+	session := &Session{}
 	at := time.Unix(1700000000, 0)
-	state.RecordRepaintRequest(at, false)
-	state.RecordRepaintFrame(at, at.Add(time.Millisecond), at.Add(2*time.Millisecond))
-	if state.Repaint != nil {
-		t.Fatalf("Repaint = %v, want nil", state.Repaint)
+	session.RecordRepaintRequest(at, false)
+	session.RecordRepaintFrame(at, at.Add(time.Millisecond), at.Add(2*time.Millisecond))
+	if session.Repaint != nil {
+		t.Fatalf("Repaint = %v, want nil", session.Repaint)
 	}
 }
 
 func TestRecordRepaint(t *testing.T) {
-	state := &State{Debug: true}
+	session := &Session{Debug: true}
 	at := time.Unix(1700000000, 0)
-	state.RecordRepaintFrame(at, at.Add(2*time.Millisecond), at.Add(3*time.Millisecond))
-	state.RecordRepaintRequest(at, false)
-	state.RecordRepaintRequest(at.Add(100*time.Millisecond), true)
+	session.RecordRepaintFrame(at, at.Add(2*time.Millisecond), at.Add(3*time.Millisecond))
+	session.RecordRepaintRequest(at, false)
+	session.RecordRepaintRequest(at.Add(100*time.Millisecond), true)
 
-	if state.Repaint == nil {
+	if session.Repaint == nil {
 		t.Fatal("Repaint is nil after RecordRepaint")
 	}
-	columns := state.Repaint.Columns(at, 1)
+	columns := session.Repaint.Columns(at, 1)
 	if len(columns) != 1 {
 		t.Fatalf("len(Columns) = %d, want 1", len(columns))
 	}

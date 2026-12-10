@@ -64,6 +64,9 @@ func pendingValue(value string) pending {
 type TUI struct {
 	*core.State
 
+	// Session 是 TUI 与后续 GUI 共用的展示偏好和调试信息。
+	*core.Session
+
 	app *tview.Application
 
 	// root 包住整个界面，弹窗作为独立页面叠在 main 上，从而覆盖全屏。
@@ -151,8 +154,8 @@ type TUI struct {
 	clipboard *clipboard
 }
 
-func New(st *core.State) *TUI {
-	return &TUI{State: st}
+func New(state *core.State, session *core.Session) *TUI {
+	return &TUI{State: state, Session: session}
 }
 
 // MARK: run
@@ -434,7 +437,7 @@ type tuiScreen struct {
 	skipped bool      // 本次绘制被跳过，紧接着的 Show 也要跳过
 	last    time.Time // 上次整屏绘制的时间，同时作为本帧耗时起点
 
-	// 重绘统计回调；tuiScreen 只上报原始时间，不做聚合，非 Debug 模式下由 State 直接返回。
+	// 重绘统计回调；tuiScreen 只上报原始时间，不做聚合，非 Debug 模式下由 Session 直接返回。
 	onRequest func(at time.Time, skipped bool)
 	onFrame   func(start, drawn, flushed time.Time)
 	// onFocus 接收终端窗口的焦点变化，在 tview 的事件 goroutine 调用。
@@ -616,6 +619,7 @@ func (t *TUI) setupUI() tview.Primitive {
 		return event
 	})
 
+	// tasks 尚未就绪，初始化时直接填充列表，不走 setCommits。
 	t.Commits = t.displayCommits()
 	commitList.SetLines(renderGraph(t.Commits, core.ComputeGraph(t.Commits), true))
 
@@ -1090,7 +1094,7 @@ func (t *TUI) setupUI() tview.Primitive {
 		AddItem(commitTab, 1, 0, false).
 		AddItem(changeTab, 1, 0, false)
 
-	mainTabs.SetTitle(" "+t.RepoName+" ").
+	mainTabs.SetTitle(" "+t.Name+" ").
 		SetTitleAlign(tview.AlignLeft).
 		SetBorder(true).
 		SetBorderPadding(0, 0, 1, 1)
@@ -1251,7 +1255,7 @@ func (t *TUI) setupTasks() {
 	t.tasks.refs = async.New(async.Config[core.Refs, refsRequest]{
 		Key: func(refsRequest) string { return "refs" },
 		Run: func(ctx context.Context, req refsRequest) (core.Refs, error) {
-			return req.state.Refs(ctx)
+			return core.LoadRefs(ctx, req.repo)
 		},
 		Post:      post,
 		OnRunning: t.showRefsRunning,
@@ -1262,7 +1266,7 @@ func (t *TUI) setupTasks() {
 	t.tasks.commits = async.New(async.Config[[]core.Commit, commitsRequest]{
 		Key: func(commitsRequest) string { return "commits" },
 		Run: func(ctx context.Context, req commitsRequest) ([]core.Commit, error) {
-			return req.state.History(ctx)
+			return core.GitCommits(ctx, req.repo.Path)
 		},
 		Post:      post,
 		OnRunning: t.showCommitsRunning,
@@ -1275,7 +1279,7 @@ func (t *TUI) setupTasks() {
 			return fmt.Sprintf("%s\x00%s", req.commit.Hash, compareKey(req.compare))
 		},
 		Run: func(ctx context.Context, req filesRequest) ([]core.FileChange, error) {
-			return req.state.Files(ctx, req.commit, req.compare)
+			return core.GitCommitFiles(ctx, req.repo.Path, req.commit, req.compare)
 		},
 		Post:      post,
 		OnRunning: t.showFilesRunning,
@@ -1287,7 +1291,7 @@ func (t *TUI) setupTasks() {
 			return fmt.Sprintf("%s\x00%s\x00%s\x00%s", req.commit.Hash, compareKey(req.compare), req.change.Path, req.options)
 		},
 		Run: func(ctx context.Context, req diffRequest) (core.Diff, error) {
-			return renderDiff(req.state.Diff(ctx, req.commit, req.compare, req.change, req.options))
+			return renderDiff(core.GitFileDiff(ctx, req.repo.Path, req.commit, req.compare, req.change, req.options))
 		},
 		Post:      post,
 		OnRunning: t.showFileDiffRunning,
@@ -1297,7 +1301,7 @@ func (t *TUI) setupTasks() {
 	t.tasks.localFiles = async.New(async.Config[[]core.FileChange, localFilesRequest]{
 		Key: func(localFilesRequest) string { return "local" },
 		Run: func(ctx context.Context, req localFilesRequest) ([]core.FileChange, error) {
-			return req.state.LocalFiles(ctx)
+			return core.GitLocalChanges(ctx, req.repo.Path)
 		},
 		Post:      post,
 		OnRunning: t.showLocalRunning,
@@ -1310,7 +1314,7 @@ func (t *TUI) setupTasks() {
 			return fmt.Sprintf("%d\x00%s\x00%s", req.change.Scope, req.change.Path, req.options)
 		},
 		Run: func(ctx context.Context, req localDiffRequest) (core.Diff, error) {
-			return renderDiff(req.state.LocalDiff(ctx, req.change, req.options))
+			return renderDiff(core.GitLocalFileDiff(ctx, req.repo.Path, req.change, req.options))
 		},
 		Post:      post,
 		OnRunning: t.showLocalDiffRunning,
@@ -1320,7 +1324,7 @@ func (t *TUI) setupTasks() {
 	t.tasks.fileHistory = async.New(async.Config[[]core.Commit, historyRequest]{
 		Key: func(req historyRequest) string { return req.path },
 		Run: func(ctx context.Context, req historyRequest) ([]core.Commit, error) {
-			return req.state.FileHistory(ctx, req.path)
+			return core.GitFileHistory(ctx, req.repo.Path, req.path)
 		},
 		Post:      post,
 		OnRunning: t.showHistoryRunning,
@@ -1332,7 +1336,7 @@ func (t *TUI) setupTasks() {
 			return fmt.Sprintf("%s\x00%s\x00%s", req.commit.Hash, req.change.Path, req.options)
 		},
 		Run: func(ctx context.Context, req historyDiffRequest) (core.Diff, error) {
-			return renderDiff(req.state.Diff(ctx, req.commit, nil, req.change, req.options))
+			return renderDiff(core.GitFileDiff(ctx, req.repo.Path, req.commit, nil, req.change, req.options))
 		},
 		Post:      post,
 		OnRunning: t.showHistoryDiffRunning,
@@ -1342,11 +1346,10 @@ func (t *TUI) setupTasks() {
 	t.tasks.checkout = async.New(async.Config[string, checkoutRequest]{
 		Key: func(req checkoutRequest) string { return req.name() },
 		Run: func(ctx context.Context, req checkoutRequest) (string, error) {
-			state := req.state
 			if req.tag.Name != "" {
-				return state.CheckoutTag(ctx, req.tag)
+				return core.GitCheckout(ctx, req.repo.Path, req.tag.Name)
 			}
-			return state.CheckoutBranch(ctx, req.branch)
+			return core.GitCheckoutBranch(ctx, req.repo.Path, req.branch)
 		},
 		Post:      post,
 		OnRunning: t.showCheckoutRunning,
@@ -1360,14 +1363,21 @@ func (t *TUI) setupTasks() {
 			return fmt.Sprintf("%d\x00%s", req.op, req.name)
 		},
 		Run: func(ctx context.Context, req createRequest) (string, error) {
-			state := req.state
 			switch req.op {
 			case opCreateWorktree:
-				return state.CreateWorktree(ctx, req.path, req.name, req.newBranch)
+				return core.GitCreateWorktree(ctx, req.repo.Path, req.path, req.name, req.newBranch)
 			case opCreateBranch:
-				return state.CreateBranch(ctx, req.name, req.commit)
+				startPoint := ""
+				if req.commit != nil {
+					startPoint = req.commit.Hash
+				}
+				return core.GitCreateBranch(ctx, req.repo.Path, req.name, startPoint)
 			case opCreateTag:
-				return state.CreateTag(ctx, req.name, req.commit)
+				startPoint := ""
+				if req.commit != nil {
+					startPoint = req.commit.Hash
+				}
+				return core.GitCreateTag(ctx, req.repo.Path, req.name, startPoint)
 			default:
 				return "", fmt.Errorf("unknown create operation")
 			}
@@ -1387,18 +1397,17 @@ func (t *TUI) setupTasks() {
 			return fmt.Sprintf("%t\x00%s", req.force, req.name())
 		},
 		Run: func(ctx context.Context, req deleteRequest) (string, error) {
-			state := req.state
 			switch {
 			case req.worktree.Path != "":
-				return req.name(), state.DeleteWorktree(ctx, req.worktree, req.force)
+				return req.name(), core.GitDeleteWorktree(ctx, req.repo.Path, req.worktree.Path, req.force)
 			case req.tag.Name != "":
-				return req.name(), state.DeleteTag(ctx, req.tag)
+				return req.name(), core.GitDeleteTag(ctx, req.repo.Path, req.tag)
 			case req.stash.Name != "":
-				return req.name(), state.DeleteStash(ctx, req.stash)
+				return req.name(), core.GitDeleteStash(ctx, req.repo.Path, req.stash)
 			case req.branch.Remote:
-				return req.name(), state.DeleteRemoteBranch(ctx, req.branch)
+				return req.name(), core.GitDeleteRemoteBranch(ctx, req.repo.Path, req.branch)
 			default:
-				return req.name(), state.DeleteBranch(ctx, req.branch, req.force)
+				return req.name(), core.GitDeleteBranch(ctx, req.repo.Path, req.branch, req.force)
 			}
 		},
 		Post:      post,
@@ -1413,7 +1422,7 @@ func (t *TUI) setupTasks() {
 			return fmt.Sprintf("%t\x00%s", req.includeUntracked, req.subject)
 		},
 		Run: func(ctx context.Context, req stashRequest) (string, error) {
-			return req.state.Stash(ctx, req.subject, req.includeUntracked)
+			return core.GitStashPush(ctx, req.repo.Path, req.subject, req.includeUntracked)
 		},
 		Post:      post,
 		OnRunning: t.showStashRunning,
@@ -1425,7 +1434,7 @@ func (t *TUI) setupTasks() {
 	t.tasks.apply = async.New(async.Config[string, applyRequest]{
 		Key: func(req applyRequest) string { return req.name() },
 		Run: func(ctx context.Context, req applyRequest) (string, error) {
-			return req.state.ApplyStash(ctx, req.stash)
+			return core.GitApplyStash(ctx, req.repo.Path, req.stash)
 		},
 		Post:      post,
 		OnRunning: t.showApplyRunning,
@@ -1439,18 +1448,17 @@ func (t *TUI) setupTasks() {
 			return fmt.Sprintf("%d\x00%t\x00%s", req.op, req.track, req.branch.Name)
 		},
 		Run: func(ctx context.Context, req syncOpRequest) (string, error) {
-			state := req.state
 			switch req.op {
 			case opFastForward:
-				return req.branch.Name, state.FastForwardBranch(ctx, req.branch)
+				return req.branch.Name, core.GitFastForwardBranch(ctx, req.repo.Path, req.branch)
 			case opPull:
-				return state.Pull(ctx)
+				return core.GitPull(ctx, req.repo.Path)
 			case opPush:
-				return state.Push(ctx, false, req.track)
+				return core.GitPush(ctx, req.repo.Path, false, req.track)
 			case opPushForce:
-				return state.Push(ctx, true, req.track)
+				return core.GitPush(ctx, req.repo.Path, true, req.track)
 			default:
-				return state.Fetch(ctx)
+				return core.GitFetch(ctx, req.repo.Path)
 			}
 		},
 		Post:      post,
@@ -1465,44 +1473,44 @@ func (t *TUI) setupTasks() {
 			return fmt.Sprintf("%d\x00%s\x00%d\x00%d", req.op, req.commit.Hash, req.resetMode, req.mergeMode)
 		},
 		Run: func(ctx context.Context, req commitOpRequest) (string, error) {
-			state := req.state
+			path := req.repo.Path
 			switch req.op {
 			case opReset:
-				return state.Reset(ctx, req.commit, req.resetMode)
+				return core.GitReset(ctx, path, req.commit, req.resetMode)
 			case opRebase:
-				return state.Rebase(ctx, req.commit)
+				return core.GitRebase(ctx, path, req.commit)
 			case opRebaseInteractive:
-				return state.RebaseInteractive(ctx, req.commit, req.rebaseActions, req.rebaseOrder)
+				return core.GitRebaseInteractive(ctx, path, req.commit, req.rebaseActions, req.rebaseOrder)
 			case opReword:
-				return state.Reword(ctx, req.commit, req.subject, req.description)
+				return core.GitReword(ctx, path, req.commit, req.subject, req.description)
 			case opRebaseContinue:
-				return state.RebaseContinue(ctx)
+				return core.GitRebaseContinue(ctx, path)
 			case opRebaseAbort:
-				return state.RebaseAbort(ctx)
+				return core.GitRebaseAbort(ctx, path)
 			case opMerge:
-				return state.Merge(ctx, req.commit, req.mergeMode)
+				return core.GitMerge(ctx, path, req.commit, req.mergeMode)
 			case opMergeContinue:
-				return state.MergeContinue(ctx)
+				return core.GitMergeContinue(ctx, path)
 			case opMergeAbort:
-				return state.MergeAbort(ctx)
+				return core.GitMergeAbort(ctx, path)
 			case opSquashContinue:
-				return state.SquashContinue(ctx)
+				return core.GitSquashContinue(ctx, path)
 			case opSquashAbort:
-				return state.SquashAbort(ctx)
+				return core.GitSquashAbort(ctx, path)
 			case opRevert:
-				return state.Revert(ctx, req.commit)
+				return core.GitRevert(ctx, path, req.commit)
 			case opRevertContinue:
-				return state.RevertContinue(ctx)
+				return core.GitRevertContinue(ctx, path)
 			case opRevertAbort:
-				return state.RevertAbort(ctx)
+				return core.GitRevertAbort(ctx, path)
 			case opCherryPick:
-				return state.CherryPick(ctx, req.commit)
+				return core.GitCherryPick(ctx, path, req.commit)
 			case opCherryPickContinue:
-				return state.CherryPickContinue(ctx)
+				return core.GitCherryPickContinue(ctx, path)
 			case opCherryPickAbort:
-				return state.CherryPickAbort(ctx)
+				return core.GitCherryPickAbort(ctx, path)
 			default:
-				return state.Commit(ctx, req.subject, req.description, req.amend)
+				return core.GitCommit(ctx, path, req.subject, req.description, req.amend)
 			}
 		},
 		Post:      post,
@@ -1517,27 +1525,27 @@ func (t *TUI) setupTasks() {
 			return fmt.Sprintf("%d\x00%s", req.op, req.path)
 		},
 		Run: func(ctx context.Context, req changeOpRequest) (string, error) {
-			state := req.state
+			path := req.repo.Path
 			switch req.op {
 			case opStage:
-				return req.path, state.Stage(ctx, req.changes)
+				return req.path, core.GitStage(ctx, path, req.changes)
 			case opUnstage:
-				return req.path, state.Unstage(ctx, req.changes)
+				return req.path, core.GitUnstage(ctx, path, req.changes)
 			case opStageLines, opUnstageLines:
 				if len(req.changes) == 0 {
 					return req.path, nil
 				}
-				return req.path, state.ApplyLines(ctx, req.changes[0], req.lines)
+				return req.path, core.GitApplyLines(ctx, path, req.changes[0], req.lines)
 			case opDiscardLines:
 				if len(req.changes) == 0 {
 					return req.path, nil
 				}
-				return req.path, state.DiscardLines(ctx, req.changes[0], req.lines)
+				return req.path, core.GitDiscardLines(ctx, path, req.changes[0], req.lines)
 			default:
 				if len(req.changes) == 0 {
 					return req.path, nil
 				}
-				return req.path, state.Discard(ctx, req.changes[0])
+				return req.path, core.GitDiscard(ctx, path, req.changes[0])
 			}
 		},
 		Post:      post,
@@ -1552,7 +1560,7 @@ func (t *TUI) setupTasks() {
 			return fmt.Sprintf("%t\x00%s", req.locked, req.worktree.Path)
 		},
 		Run: func(ctx context.Context, req worktreeLockRequest) (string, error) {
-			return req.name(), req.state.SetWorktreeLock(ctx, req.worktree, req.locked)
+			return req.name(), core.GitSetWorktreeLock(ctx, req.repo.Path, req.worktree.Path, req.locked)
 		},
 		Post:      post,
 		OnRunning: t.showWorktreeLockRunning,
@@ -1566,13 +1574,13 @@ func (t *TUI) setupTasks() {
 	t.tasks.worktreeSwitch = async.New(async.Config[worktreeSwitchResult, worktreeSwitchRequest]{
 		Key: func(worktreeSwitchRequest) string { return "worktree-switch" },
 		Run: func(ctx context.Context, req worktreeSwitchRequest) (worktreeSwitchResult, error) {
-			refs, err := req.state.Refs(ctx)
+			refs, err := core.LoadRefs(ctx, req.repo)
 			if err != nil {
 				return worktreeSwitchResult{}, err
 			}
 			// commits / changes 加载失败不影响切换本身，各自在对应面板提示。
-			commits, commitsErr := req.state.History(ctx)
-			changes, changesErr := req.state.LocalFiles(ctx)
+			commits, commitsErr := core.GitCommits(ctx, req.repo.Path)
+			changes, changesErr := core.GitLocalChanges(ctx, req.repo.Path)
 			res := worktreeSwitchResult{
 				refs:       refs,
 				commits:    commits,
@@ -1583,7 +1591,7 @@ func (t *TUI) setupTasks() {
 			// 删除放在上屏之前：删除只影响 worktree 列表，不重新读 refs/commits，
 			// 这样 showWorktreeSwitch 只需要重绘一次，不会先画出“主工作区 + 待删 worktree”。
 			if req.deleteWorktree.Path != "" {
-				if err := req.state.DeleteWorktree(ctx, req.deleteWorktree, false); err != nil {
+				if err := core.GitDeleteWorktree(ctx, req.repo.Path, req.deleteWorktree.Path, false); err != nil {
 					res.deleteErr = err
 				} else {
 					res.refs.Worktrees = slices.DeleteFunc(res.refs.Worktrees, func(worktree core.Worktree) bool {
@@ -1605,7 +1613,7 @@ func (t *TUI) setupTasks() {
 func (t *TUI) setupNotify(screen *tuiScreen) {
 	notify := &notify{
 		app:           t.app,
-		state:         t.State,
+		repo:          t.Repo,
 		refsInterval:  notifyRefsInterval,
 		localInterval: notifyLocalInterval,
 		focused:       true,
@@ -1875,12 +1883,12 @@ func (t *TUI) refreshIfNeeded(ev notifyEvent) {
 	// 目录被外部删除后所有 git 命令都会失败，直接退出；文件监听、兜底轮询和
 	// 终端重新聚焦都会走到这里，统一在入口检查。
 	if t.RepoGone() {
-		t.quitForReason("repository directory no longer exists: " + t.Repo)
+		t.quitForReason("repository directory no longer exists: " + t.Path)
 		return
 	}
 	if ev.kind == notifyLocal {
 		if t.activeTab == tabChange {
-			t.reloadLocal()
+			t.reload(scopeLocal)
 		}
 		return
 	}
@@ -1928,14 +1936,42 @@ func (t *TUI) switchTab(tag string) {
 	}
 }
 
-// refreshTab 刷新仓库级 refs 和当前 tab 的数据。
-func (t *TUI) refreshTab(tag string) {
-	t.reloadRefs()
-	if tag == tabChange {
-		t.reloadLocal()
-	} else {
+// scope 是一次重新加载覆盖的数据范围，可以组合。
+type scope uint8
+
+const (
+	scopeRefs scope = 1 << iota
+	scopeCommits
+	scopeLocal
+)
+
+// tabScopes 是每个主面板依赖的数据范围：仓库级 refs 之外，各自加载自己的列表。
+var tabScopes = map[string]scope{
+	tabChange: scopeRefs | scopeLocal,
+	tabCommit: scopeRefs | scopeCommits,
+}
+
+// reload 按范围重新加载数据。
+func (t *TUI) reload(scopes scope) {
+	if scopes&scopeRefs != 0 {
+		t.reloadRefs()
+	}
+	if scopes&scopeCommits != 0 {
 		t.reloadCommits()
 	}
+	if scopes&scopeLocal != 0 {
+		t.reloadLocal()
+	}
+}
+
+// refreshTab 刷新仓库级 refs 和指定 tab 的数据。
+func (t *TUI) refreshTab(tag string) {
+	scopes, ok := tabScopes[tag]
+	if !ok {
+		// 未知 tab 按提交页处理，与旧行为保持一致。
+		scopes = scopeRefs | scopeCommits
+	}
+	t.reload(scopes)
 }
 
 func (t *TUI) refreshTabStyles() {
@@ -3000,7 +3036,7 @@ func (t *TUI) refreshHeadLabel() {
 	if t.headLabel == nil {
 		return
 	}
-	path := t.Repo
+	path := t.Path
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		if path == home {
 			path = "~"
@@ -3073,7 +3109,7 @@ func (t *TUI) openFile(node *tview.TreeNode) {
 	if !ok {
 		return
 	}
-	if err := t.OpenFile(change.Path); err != nil {
+	if err := t.OpenFile(t.Path, change.Path); err != nil {
 		message := strings.Join(strings.Fields(err.Error()), " ")
 		t.statusDone("open", "open failed: "+change.Path+": "+message)
 		return
@@ -3185,7 +3221,7 @@ func (t *TUI) locateHistory() {
 		t.pendingCommit = pendingNone()
 		t.commitList.SetCurrentItem(row)
 	} else {
-		t.reloadCommits()
+		t.reload(scopeCommits)
 	}
 	t.app.SetFocus(t.commitList)
 }
@@ -3531,7 +3567,7 @@ func (t *TUI) closeConsole() {
 
 // reloadRefs 重新读取仓库级 refs（分支、标签、stash 和 HEAD）。
 func (t *TUI) reloadRefs() {
-	t.tasks.refs.Execute(refsRequest{state: t.State})
+	t.tasks.refs.Execute(refsRequest{repo: t.Repo})
 }
 
 func (t *TUI) showRefsRunning(_ refsRequest) {
@@ -3557,7 +3593,7 @@ func (t *TUI) showRefs(_ refsRequest, refs core.Refs, err error) {
 
 	stashesChanged := !sameStashes(t.Stashes, refs.Stashes)
 
-	t.applyRefs(refs)
+	t.Refs = refs
 
 	// 分支删除后清掉残留的过滤条件，提交列表也立即恢复完整。
 	// stash 增删后同样要重建列表，才能同步 stash 行；commits 正在刷新时交给 showCommits，
@@ -3581,23 +3617,6 @@ func (t *TUI) showRefs(_ refsRequest, refs core.Refs, err error) {
 			t.pendingCommit = pendingValue(t.HeadHash)
 		}
 	}
-}
-
-// applyRefs 把 refs 快照写入 State。
-func (t *TUI) applyRefs(refs core.Refs) {
-	t.Snapshot = refs.Snapshot
-	t.Worktrees = refs.Worktrees
-	t.Branches = refs.Branches
-	t.Tags = refs.Tags
-	t.Stashes = refs.Stashes
-	t.HeadRef = refs.HeadRef
-	t.HeadHash = refs.HeadHash
-	t.HeadBranch = refs.HeadBranch
-	t.Rebasing = refs.Rebasing
-	t.Merging = refs.Merging
-	t.Squashing = refs.Squashing
-	t.Reverting = refs.Reverting
-	t.CherryPicking = refs.CherryPicking
 }
 
 // refNode 返回引用 name 对应的节点，分支和标签都会匹配；name 为空或不存在时返回 nil。
@@ -3643,7 +3662,7 @@ func (t *TUI) pruneRefSelection() bool {
 
 // reloadCommits 重新读取 git log；加载期间保留旧列表，避免切 tab 时闪空。
 func (t *TUI) reloadCommits() {
-	t.tasks.commits.Execute(commitsRequest{state: t.State})
+	t.tasks.commits.Execute(commitsRequest{repo: t.Repo})
 }
 
 func (t *TUI) showCommitsRunning(_ commitsRequest) {
@@ -3867,7 +3886,7 @@ func (t *TUI) syncCommitInfoWidth(view *tview.TextView) {
 
 // requestFiles 请求 commit 相对 compare 的文件列表；相同 commit+compare 的重复请求由 Task 去重。
 func (t *TUI) requestFiles(commit core.Commit, compare *core.Commit) {
-	t.tasks.files.Execute(filesRequest{state: t.State, commit: commit, compare: compare})
+	t.tasks.files.Execute(filesRequest{repo: t.Repo, commit: commit, compare: compare})
 	// 命中缓存时文件树可能不重建，树的 changed 不会发 diff，按当前选项补一次。
 	if t.activeTab == tabCommit && !t.tasks.files.Running() {
 		t.refreshActiveDiff()
@@ -3940,7 +3959,7 @@ func (t *TUI) requestFileDiff(commit core.Commit, compare *core.Commit, node *tv
 		t.diffWidth = options.Width
 	}
 	t.tasks.diff.Execute(diffRequest{
-		state:   t.State,
+		repo:    t.Repo,
 		commit:  commit,
 		change:  change,
 		compare: compare,
@@ -3977,7 +3996,7 @@ func (t *TUI) clearFileDiff(message string) {
 
 // reloadLocal 重新读取本地变更；加载期间保留旧列表，避免切 tab 时闪空。
 func (t *TUI) reloadLocal() {
-	t.tasks.localFiles.Execute(localFilesRequest{state: t.State})
+	t.tasks.localFiles.Execute(localFilesRequest{repo: t.Repo})
 }
 
 // showLocalRunning 保留旧变更树，只通过 statusBar 提示加载。
@@ -4084,7 +4103,7 @@ func (t *TUI) requestLocalDiff(node *tview.TreeNode) {
 		t.diffWidth = options.Width
 	}
 	t.tasks.localDiff.Execute(localDiffRequest{
-		state:   t.State,
+		repo:    t.Repo,
 		change:  change,
 		options: options,
 	})
@@ -4119,7 +4138,7 @@ func (t *TUI) clearLocalDiff(message string) {
 
 // requestHistory 请求 path 的文件历史；相同路径的重复请求由 Task 去重。
 func (t *TUI) requestHistory(path string) {
-	t.tasks.fileHistory.Execute(historyRequest{state: t.State, path: path})
+	t.tasks.fileHistory.Execute(historyRequest{repo: t.Repo, path: path})
 }
 
 // showHistoryRunning 保留弹窗内容，只通过 statusBar 提示加载。
@@ -4165,7 +4184,7 @@ func (t *TUI) requestHistoryDiff(commit core.Commit) {
 		return
 	}
 	t.tasks.fileHistoryDiff.Execute(historyDiffRequest{
-		state:   t.State,
+		repo:    t.Repo,
 		commit:  commit,
 		change:  core.FileChange{Path: t.historyPopup.change.Path},
 		options: options,
@@ -4317,9 +4336,9 @@ func (t *TUI) syncDiffViewWidth(view *diffView) {
 func (t *TUI) executeCheckout(node *tview.TreeNode) {
 	switch ref := node.GetReference().(type) {
 	case core.Branch:
-		t.tasks.checkout.Execute(checkoutRequest{state: t.State, branch: ref})
+		t.tasks.checkout.Execute(checkoutRequest{repo: t.Repo, branch: ref})
 	case core.Tag:
-		t.tasks.checkout.Execute(checkoutRequest{state: t.State, tag: ref})
+		t.tasks.checkout.Execute(checkoutRequest{repo: t.Repo, tag: ref})
 	}
 }
 
@@ -4343,8 +4362,7 @@ func (t *TUI) showCheckout(_ checkoutRequest, ref string, err error) {
 	if t.activeTab != tabCommit {
 		t.switchTab(tabCommit)
 	} else {
-		t.reloadRefs()
-		t.reloadCommits()
+		t.reload(scopeRefs | scopeCommits)
 	}
 	t.app.SetFocus(t.commitList)
 }
@@ -4353,7 +4371,7 @@ func (t *TUI) showCheckout(_ checkoutRequest, ref string, err error) {
 
 // executeCreate 通过 Execute 强制执行，保证每次创建都真正执行 git 命令。
 func (t *TUI) executeCreate(op createOp, name string, commit *core.Commit) {
-	t.tasks.create.Execute(createRequest{state: t.State, op: op, name: name, commit: commit})
+	t.tasks.create.Execute(createRequest{repo: t.Repo, op: op, name: name, commit: commit})
 }
 
 // executeWorktreeCreate 通过 create task 创建工作区；newBranch 为 true 时从 HEAD 新建分支。
@@ -4361,7 +4379,7 @@ func (t *TUI) executeWorktreeCreate(branch string, newBranch bool) {
 	main := t.Worktrees[0].Path
 	name := strings.ReplaceAll(branch, "/", "-")
 	t.tasks.create.Execute(createRequest{
-		state:     t.State,
+		repo:      t.Repo,
 		op:        opCreateWorktree,
 		name:      branch,
 		path:      filepath.Join(filepath.Dir(main), filepath.Base(main)+"-"+name),
@@ -4400,8 +4418,7 @@ func (t *TUI) showCreate(req createRequest, ref string, err error) {
 
 	// refs 刷新后选中刚创建的引用；commit 列表里的 HEAD 标记也随 checkout 变化。
 	t.pendingRef = pendingValue(ref)
-	t.reloadRefs()
-	t.reloadCommits()
+	t.reload(scopeRefs | scopeCommits)
 }
 
 // createOpLabel 返回创建操作的进行中/完成文案。
@@ -4427,13 +4444,13 @@ func (t *TUI) createOpLabel(req createRequest, done bool) string {
 func (t *TUI) executeDelete(node *tview.TreeNode, force bool) {
 	switch ref := node.GetReference().(type) {
 	case core.Worktree:
-		t.tasks.delete.Execute(deleteRequest{state: t.State, worktree: ref, force: force})
+		t.tasks.delete.Execute(deleteRequest{repo: t.Repo, worktree: ref, force: force})
 	case core.Branch:
-		t.tasks.delete.Execute(deleteRequest{state: t.State, branch: ref, force: force})
+		t.tasks.delete.Execute(deleteRequest{repo: t.Repo, branch: ref, force: force})
 	case core.Tag:
-		t.tasks.delete.Execute(deleteRequest{state: t.State, tag: ref})
+		t.tasks.delete.Execute(deleteRequest{repo: t.Repo, tag: ref})
 	case core.Stash:
-		t.tasks.delete.Execute(deleteRequest{state: t.State, stash: ref})
+		t.tasks.delete.Execute(deleteRequest{repo: t.Repo, stash: ref})
 	}
 }
 
@@ -4469,8 +4486,7 @@ func (t *TUI) showDelete(req deleteRequest, _ string, err error) {
 	t.statusDone("delete", t.deleteOpLabel(req, true))
 
 	// 删除引用后分支/标签列表和 commit 图都可能变化。
-	t.reloadRefs()
-	t.reloadCommits()
+	t.reload(scopeRefs | scopeCommits)
 }
 
 // deleteOpLabel 返回删除操作的进行中/完成文案。
@@ -4496,7 +4512,7 @@ func (t *TUI) deleteOpLabel(req deleteRequest, done bool) string {
 
 // executeStash 通过 Execute 强制执行，保证每次 stash 都真正执行 git 命令。
 func (t *TUI) executeStash(subject string, includeUntracked bool, files int) {
-	t.tasks.stash.Execute(stashRequest{state: t.State, subject: subject, includeUntracked: includeUntracked, files: files})
+	t.tasks.stash.Execute(stashRequest{repo: t.Repo, subject: subject, includeUntracked: includeUntracked, files: files})
 }
 
 func (t *TUI) showStashRunning(_ stashRequest) {
@@ -4514,7 +4530,7 @@ func (t *TUI) showStash(req stashRequest, name string, err error) {
 	// 没有本地改动时 git 不会生成新的 stash，只刷新列表即可。
 	if name == "" {
 		t.statusDone("stash", "no local changes to stash")
-		t.reloadLocal()
+		t.reload(scopeLocal)
 		return
 	}
 	message := "stashed local changes as " + name
@@ -4522,15 +4538,14 @@ func (t *TUI) showStash(req stashRequest, name string, err error) {
 		message = fmt.Sprintf("stashed %d files as %s", req.files, name)
 	}
 	t.statusDone("stash", message)
-	t.reloadRefs()
-	t.reloadLocal()
+	t.reload(scopeRefs | scopeLocal)
 }
 
 // MARK: apply
 
 // executeApply 通过 Execute 强制执行，保证每次应用 stash 都真正执行 git 命令。
 func (t *TUI) executeApply(stash core.Stash) {
-	t.tasks.apply.Execute(applyRequest{state: t.State, stash: stash})
+	t.tasks.apply.Execute(applyRequest{repo: t.Repo, stash: stash})
 }
 
 func (t *TUI) showApplyRunning(req applyRequest) {
@@ -4550,8 +4565,7 @@ func (t *TUI) showApply(req applyRequest, _ string, err error) {
 	if t.activeTab != tabChange {
 		t.switchTab(tabChange)
 	} else {
-		t.reloadRefs()
-		t.reloadLocal()
+		t.reload(scopeRefs | scopeLocal)
 	}
 	t.app.SetFocus(t.changeList)
 }
@@ -4561,12 +4575,12 @@ func (t *TUI) showApply(req applyRequest, _ string, err error) {
 // executeSync 通过 Execute 强制执行，保证每次按键都真正执行 git 命令。
 // track 仅对 push 生效，表示同时把远端分支设为 upstream。
 func (t *TUI) executeSync(op syncOp, track bool) {
-	t.tasks.sync.Execute(syncOpRequest{state: t.State, op: op, track: track})
+	t.tasks.sync.Execute(syncOpRequest{repo: t.Repo, op: op, track: track})
 }
 
 // executeFastForward 把指定本地分支快进到它的 upstream。
 func (t *TUI) executeFastForward(branch core.Branch) {
-	t.tasks.sync.Execute(syncOpRequest{state: t.State, op: opFastForward, branch: branch})
+	t.tasks.sync.Execute(syncOpRequest{repo: t.Repo, op: opFastForward, branch: branch})
 }
 
 func (t *TUI) showSyncRunning(req syncOpRequest) {
@@ -4735,43 +4749,43 @@ func (t *TUI) renderSyncIndicator() {
 
 // executeReset 通过 Execute 强制执行，把当前分支重置到 commit。
 func (t *TUI) executeReset(commit core.Commit, mode core.ResetMode) {
-	t.tasks.commit.Execute(commitOpRequest{state: t.State, op: opReset, commit: commit, resetMode: mode})
+	t.tasks.commit.Execute(commitOpRequest{repo: t.Repo, op: opReset, commit: commit, resetMode: mode})
 }
 
 // executeRebase 通过 Execute 强制执行，把当前分支 rebase 到 commit。
 func (t *TUI) executeRebase(commit core.Commit) {
-	t.tasks.commit.Execute(commitOpRequest{state: t.State, op: opRebase, commit: commit})
+	t.tasks.commit.Execute(commitOpRequest{repo: t.Repo, op: opRebase, commit: commit})
 }
 
 // executeRebaseInteractive 通过 Execute 强制执行 interactive rebase。
 func (t *TUI) executeRebaseInteractive(commit core.Commit, actions map[string]core.RebaseAction, order []string) {
-	t.tasks.commit.Execute(commitOpRequest{state: t.State, op: opRebaseInteractive, commit: commit, rebaseActions: actions, rebaseOrder: order})
+	t.tasks.commit.Execute(commitOpRequest{repo: t.Repo, op: opRebaseInteractive, commit: commit, rebaseActions: actions, rebaseOrder: order})
 }
 
 // executeReword 通过 Execute 强制执行，改写 commit 的提交信息。
 func (t *TUI) executeReword(commit core.Commit, subject, description string) {
-	t.tasks.commit.Execute(commitOpRequest{state: t.State, op: opReword, commit: commit, subject: subject, description: description})
+	t.tasks.commit.Execute(commitOpRequest{repo: t.Repo, op: opReword, commit: commit, subject: subject, description: description})
 }
 
 // executeMerge 通过 Execute 强制执行，把 commit 合入当前分支。
 func (t *TUI) executeMerge(commit core.Commit, mode core.MergeMode) {
-	t.tasks.commit.Execute(commitOpRequest{state: t.State, op: opMerge, commit: commit, mergeMode: mode})
+	t.tasks.commit.Execute(commitOpRequest{repo: t.Repo, op: opMerge, commit: commit, mergeMode: mode})
 }
 
 // executeRevert 通过 Execute 强制执行，生成一条撤销 commit 的新提交。
 func (t *TUI) executeRevert(commit core.Commit) {
-	t.tasks.commit.Execute(commitOpRequest{state: t.State, op: opRevert, commit: commit})
+	t.tasks.commit.Execute(commitOpRequest{repo: t.Repo, op: opRevert, commit: commit})
 }
 
 // executeCherryPick 通过 Execute 强制执行，把 commit cherry-pick 到当前分支。
 func (t *TUI) executeCherryPick(commit core.Commit) {
-	t.tasks.commit.Execute(commitOpRequest{state: t.State, op: opCherryPick, commit: commit})
+	t.tasks.commit.Execute(commitOpRequest{repo: t.Repo, op: opCherryPick, commit: commit})
 }
 
 // executeCommit 通过 Execute 强制执行，用表单内容提交暂存区改动。
 func (t *TUI) executeCommit(subject, description string, amend bool) {
 	t.tasks.commit.Execute(commitOpRequest{
-		state:       t.State,
+		repo:        t.Repo,
 		op:          opCommit,
 		subject:     subject,
 		description: description,
@@ -4781,7 +4795,7 @@ func (t *TUI) executeCommit(subject, description string, amend bool) {
 
 // executeCommitOp 执行只带操作类型的 continue / abort。
 func (t *TUI) executeCommitOp(op commitOp) {
-	t.tasks.commit.Execute(commitOpRequest{state: t.State, op: op})
+	t.tasks.commit.Execute(commitOpRequest{repo: t.Repo, op: op})
 }
 
 func (t *TUI) showCommitOpRunning(req commitOpRequest) {
@@ -4970,7 +4984,7 @@ func (t *TUI) commitOpLabel(req commitOpRequest, done bool) string {
 
 func (t *TUI) executeChangeOp(op changeOp, changes []core.FileChange, path string, lines []core.LineRef) {
 	t.tasks.change.Execute(changeOpRequest{
-		state:   t.State,
+		repo:    t.Repo,
 		op:      op,
 		changes: changes,
 		path:    path,
@@ -4991,7 +5005,7 @@ func (t *TUI) showChangeOp(req changeOpRequest, _ string, err error) {
 		return
 	}
 	t.statusDone("change", message)
-	t.reloadLocal()
+	t.reload(scopeLocal)
 }
 
 // changeOpLabel 返回本地变更操作的进行中/完成文案。
@@ -5038,7 +5052,7 @@ func (t *TUI) changeOpLabel(req changeOpRequest, done bool) string {
 
 // executeWorktreeLock 通过 Execute 强制执行锁定/解锁，保证每次操作都真正执行 git 命令。
 func (t *TUI) executeWorktreeLock(worktree core.Worktree, locked bool) {
-	t.tasks.worktreeLock.Execute(worktreeLockRequest{state: t.State, worktree: worktree, locked: locked})
+	t.tasks.worktreeLock.Execute(worktreeLockRequest{repo: t.Repo, worktree: worktree, locked: locked})
 }
 
 func (t *TUI) showWorktreeLockRunning(req worktreeLockRequest) {
@@ -5064,7 +5078,7 @@ func (t *TUI) showWorktreeLock(req worktreeLockRequest, _ string, err error) {
 	t.refreshWorktrees("")
 
 	// 再用 git 的真实数据覆盖，确保状态最终一致。
-	t.reloadRefs()
+	t.reload(scopeRefs)
 }
 
 // worktreeLockLabel 返回锁定/解锁操作的进行中/完成文案。
@@ -5084,17 +5098,17 @@ func (t *TUI) worktreeLockLabel(req worktreeLockRequest, done bool) string {
 // executeWorktreeSwitch 预加载 path 对应的新 worktree；完成前保留旧界面，成功后再一次性替换。
 // deleteWorktree.Path 非空时在后台先删除该 worktree，删除和切换一起上屏。
 func (t *TUI) executeWorktreeSwitch(path string, deleteWorktree core.Worktree) {
-	next := t.State.WithWorktree(path)
+	repo := core.Repo{Path: path, Name: filepath.Base(path), User: t.User}
 	// 取消旧 worktree 的在途请求并清掉对应状态，避免它们继续回写旧界面。
 	t.tasks.reset()
 	t.statusBusy = make(map[string]string)
 	t.statusMsg = ""
-	t.tasks.worktreeSwitch.Execute(worktreeSwitchRequest{state: next, deleteWorktree: deleteWorktree})
+	t.tasks.worktreeSwitch.Execute(worktreeSwitchRequest{repo: repo, deleteWorktree: deleteWorktree})
 }
 
 func (t *TUI) showWorktreeSwitchRunning(req worktreeSwitchRequest) {
 	t.switching = true
-	message := "switching to " + req.state.RepoName
+	message := "switching to " + req.repo.Name
 	if req.deleteWorktree.Path != "" {
 		message += " and deleting " + filepath.Base(req.deleteWorktree.Path)
 	}
@@ -5106,7 +5120,7 @@ func (t *TUI) showWorktreeSwitch(req worktreeSwitchRequest, res worktreeSwitchRe
 	t.switching = false
 	if err != nil {
 		message := strings.Join(strings.Fields(err.Error()), " ")
-		t.statusDone("worktree", "cannot switch to "+req.state.RepoName+": "+message)
+		t.statusDone("worktree", "cannot switch to "+req.repo.Name+": "+message)
 		// executeWorktreeSwitch 取消了旧 worktree 的在途请求，重新加载当前 worktree。
 		t.refreshTab(t.activeTab)
 		return
@@ -5115,22 +5129,24 @@ func (t *TUI) showWorktreeSwitch(req worktreeSwitchRequest, res worktreeSwitchRe
 	t.stopSyncSpinner()
 	t.stopMarquee()
 
-	// 旧任务持有旧的 State 指针；WithWorktree 返回新 State，旧 State 保持不变。
-	t.State = req.state
+	// WithWorktree 返回新 State，清空旧 worktree 的仓库数据。
+	t.State = t.State.WithWorktree(req.repo.Path)
+	// 分支过滤按分支名记录，属于旧 worktree 的会话设置，切换后必须清掉。
+	t.RefSelection = nil
 	t.setCompare(nil)
 	t.pendingRef = pendingNone()
 	t.pendingCommit = pendingNone()
 	t.refFolderExpanded = nil
 	t.changeFolderExpanded = nil
 
-	t.applyRefs(res.refs)
+	t.Refs = res.refs
 
 	if t.mainTabs != nil {
-		t.mainTabs.SetTitle(" " + t.RepoName + " ")
+		t.mainTabs.SetTitle(" " + t.Name + " ")
 	}
 	t.setRefFilter("")
 	t.refreshRefs(t.HeadRef)
-	t.refreshWorktrees(t.Repo)
+	t.refreshWorktrees(t.Path)
 	t.refreshHeadLabel()
 	t.renderInProgressActions()
 
@@ -5154,7 +5170,7 @@ func (t *TUI) showWorktreeSwitch(req worktreeSwitchRequest, res worktreeSwitchRe
 
 	t.statusBusy = make(map[string]string)
 	t.statusMsg = ""
-	message := "switched to " + t.RepoName
+	message := "switched to " + t.Name
 	if res.commitsErr != nil {
 		message += "; commits: " + strings.Join(strings.Fields(res.commitsErr.Error()), " ")
 	}
@@ -5169,7 +5185,7 @@ func (t *TUI) showWorktreeSwitch(req worktreeSwitchRequest, res worktreeSwitchRe
 	t.statusDone("worktree", message)
 
 	if t.notify != nil {
-		t.notify.setState(t.State)
+		t.notify.setRepo(t.Repo)
 	}
 
 	// 删除因本地改动没有执行时，切换已经完成，继续在主工作区上确认强制删除。

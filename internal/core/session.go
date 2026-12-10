@@ -1,8 +1,123 @@
 package core
 
-import "time"
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"time"
+)
 
-/** DEBUG */
+// MARK: session
+
+// Session 是 TUI 与后续 GUI 共用的会话状态：展示偏好和调试信息。
+// 它不依赖任何终端或 UI 框架，前端按需持有同一个 Session。
+type Session struct {
+	// OnlyMine 表示提交列表是否只显示当前用户的提交。
+	OnlyMine bool
+	// RefSelection 记录各分支参与提交过滤的方式，key 为分支名；未出现表示不过滤。
+	RefSelection map[string]RefSelectMode
+	// IgnoreWhitespace 表示 diff 是否忽略纯空白改动。
+	IgnoreWhitespace bool
+	// SideBySide 表示 diff 是否使用左右对照布局。
+	SideBySide bool
+	// ContextSize 是 diff 的 hunk 上下文行数。
+	ContextSize int
+
+	// Debug 表示是否开启了调试模式；DebugLog / Repaint 是控制台的数据源。
+	Debug    bool
+	DebugLog *DebugLog
+	Repaint  *RepaintStats
+}
+
+// NewSession 返回带默认展示偏好的会话状态；debug 为 true 时初始化调试数据源。
+func NewSession(debug bool) Session {
+	s := Session{
+		IgnoreWhitespace: true,
+		ContextSize:      DefaultDiffContextSize,
+		Debug:            debug,
+	}
+	if debug {
+		s.DebugLog = &DebugLog{}
+		s.Repaint = &RepaintStats{}
+	}
+	return s
+}
+
+// SelectHead 把当前检出的本地分支设为仅包含过滤，等同于在当前分支上按 y；
+// detached HEAD 时没有对应的本地分支，不修改过滤条件。
+func (s *Session) SelectHead(refs Refs) {
+	if refs.HeadBranch == "" {
+		return
+	}
+	for _, branch := range refs.Branches {
+		if !branch.Remote && branch.Name == refs.HeadBranch {
+			s.RefSelection = map[string]RefSelectMode{branch.Name: RefSelectInclude}
+			return
+		}
+	}
+}
+
+// OpenFile 使用系统默认应用打开仓库内的文件（仅支持 macOS）。
+// 文件不存在或不是普通文件时直接返回错误，避免把目录交给 open。
+func (s *Session) OpenFile(repo, path string) error {
+	abs, err := filepath.Abs(filepath.Join(repo, path))
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("not a regular file: %s", path)
+	}
+
+	cmd := exec.Command("open", abs)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	// open 会立即交给 LaunchServices；单独回收进程，避免阻塞事件循环或留下僵尸进程。
+	go cmd.Wait()
+	return nil
+}
+
+// AppendDebugLog 记录一条调试信息；仅在 Debug 为 true 时保留最近 debugLogLimit 条。
+func (s *Session) AppendDebugLog(message string) {
+	if !s.Debug {
+		return
+	}
+	if s.DebugLog == nil {
+		s.DebugLog = &DebugLog{}
+	}
+	s.DebugLog.Append(message)
+}
+
+// RecordRepaintRequest 记录一次绘制请求；仅在 Debug 为 true 时生效。
+func (s *Session) RecordRepaintRequest(at time.Time, skipped bool) {
+	if !s.Debug {
+		return
+	}
+	s.repaintStats().Request(at, skipped)
+}
+
+// RecordRepaintFrame 记录一帧实际绘制；仅在 Debug 为 true 时生效。
+func (s *Session) RecordRepaintFrame(start, drawn, flushed time.Time) {
+	if !s.Debug {
+		return
+	}
+	s.repaintStats().Frame(start, drawn, flushed)
+}
+
+// repaintStats 返回重绘统计，未初始化时补上。
+func (s *Session) repaintStats() *RepaintStats {
+	if s.Repaint == nil {
+		s.Repaint = &RepaintStats{}
+	}
+	return s.Repaint
+}
+
+// MARK: debug
 
 // DebugLogEntry 是带时间的一条调试信息。
 type DebugLogEntry struct {
@@ -37,7 +152,7 @@ func (l *DebugLog) Entries() []DebugLogEntry {
 	return l.entries
 }
 
-/** REPAINT */
+// MARK: repaint
 
 // repaintWindow 是重绘统计保留的秒数。
 const repaintWindow = 60
@@ -50,7 +165,7 @@ type RepaintBucket struct {
 	Skipped  int           // 被节流跳过的请求数
 	Frames   int           // 实际绘制并刷新的帧数
 	Draw     time.Duration // 实际绘制的累计耗时
-	Flush    time.Duration // 终端刷新的累计耗时
+	Flush    time.Duration // 绘制完成后呈现（终端刷新）的累计耗时
 	Peak     time.Duration // 单帧最长耗时，含绘制和刷新
 }
 
@@ -81,8 +196,8 @@ func (s *RepaintStats) Request(at time.Time, skipped bool) {
 	}
 }
 
-// Frame 记录一帧实际绘制。start 是 beforeDraw 的时间，
-// drawn 是画完整棵树的时间，flushed 是终端刷新完成的时间。
+// Frame 记录一帧实际绘制。start 是绘制开始的时间，
+// drawn 是画完的时间，flushed 是呈现完成（终端刷新）的时间。
 func (s *RepaintStats) Frame(start, drawn, flushed time.Time) {
 	if s.start.IsZero() {
 		s.start = start
