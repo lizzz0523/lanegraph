@@ -208,7 +208,7 @@ var keyBindings = []struct {
 		{keyLabel(keymap.commitOnlyMine), "Show only my commits"},
 		{keyLabel(keymap.copy), "Copy short hash and subject"},
 	}},
-	{"Interative Rebase", []keyBinding{
+	{"Interactive Rebase", []keyBinding{
 		{"← / " + keyLabel(keymap.rebasePrev), "Previous rebase action"},
 		{"→ / " + keyLabel(keymap.rebaseNext), "Next rebase action"},
 		{keyLabel(keymap.rebaseMoveUp) + " / " + keyLabel(keymap.rebaseMoveDown), "Move selected commit up or down"},

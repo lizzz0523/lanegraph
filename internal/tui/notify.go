@@ -33,7 +33,7 @@ type notifyEvent struct {
 // 是否刷新由 onEvent 决定。stop 可重复调用；一律以指针方式使用。
 type notify struct {
 	app           *tview.Application
-	state         *core.State // 启动时固定的仓库上下文
+	repo          core.Repo // 启动时固定的仓库上下文
 	refsInterval  time.Duration
 	localInterval time.Duration
 	onEvent       func(notifyEvent) // UI 线程
@@ -52,11 +52,11 @@ func (n *notify) start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	n.cancel = cancel
 
-	// 启动时把 state 固定给每个 goroutine，避免它运行期间读取会被 setState 替换的仓库上下文。
-	state := n.state
-	go n.pollRefs(ctx, state)
+	// 启动时把 repo 固定给每个 goroutine，避免它运行期间读取会被 setRepo 替换的仓库上下文。
+	repo := n.repo
+	go n.pollRefs(ctx, repo)
 	go n.pollLocal(ctx)
-	go n.watchLocal(ctx, state.Repo)
+	go n.watchLocal(ctx, repo.Path)
 }
 
 // stop 停止轮询和文件监听，可重复调用。
@@ -67,15 +67,15 @@ func (n *notify) stop() {
 	}
 }
 
-// setState 切换监听的仓库上下文：停止旧的轮询和文件监听，再按新 State 重启。
-func (n *notify) setState(state *core.State) {
+// setRepo 切换监听的仓库上下文：停止旧的轮询和文件监听，再按新仓库重启。
+func (n *notify) setRepo(repo core.Repo) {
 	n.stop()
-	n.state = state
+	n.repo = repo
 	n.start()
 }
 
 // pollRefs 轮询 refs 指纹；每轮都投递结果、不在这里去重，onEvent 跳过的变化下一轮还能收到。
-func (n *notify) pollRefs(ctx context.Context, state *core.State) {
+func (n *notify) pollRefs(ctx context.Context, repo core.Repo) {
 	ticker := time.NewTicker(n.refsInterval)
 	defer ticker.Stop()
 	for {
@@ -83,7 +83,7 @@ func (n *notify) pollRefs(ctx context.Context, state *core.State) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			snapshot, err := state.RefsSnapshot(ctx)
+			snapshot, err := core.GitRefsSnapshot(ctx, repo.Path)
 			if err != nil {
 				continue
 			}

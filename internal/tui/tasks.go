@@ -7,48 +7,48 @@ import (
 	"github.com/lizzz0523/lanegraph/internal/core"
 )
 
-// 每个请求都带上调度时的 State 快照：后台执行时使用快照里的仓库，
-// 不读取会随 worktree 切换变化的 t.State。切换时旧 State 保持不变。
-type refsRequest struct{ state *core.State }
+// 每个请求都带上调度时的仓库上下文（按值复制）：后台执行时只使用快照里的仓库路径，
+// 不读取会随 worktree 切换变化的 t.State。
+type refsRequest struct{ repo core.Repo }
 
-type commitsRequest struct{ state *core.State }
+type commitsRequest struct{ repo core.Repo }
 
 type filesRequest struct {
-	state   *core.State
+	repo    core.Repo
 	commit  core.Commit
 	compare *core.Commit
 }
 
 type diffRequest struct {
-	state   *core.State
+	repo    core.Repo
 	commit  core.Commit
 	change  core.FileChange
 	compare *core.Commit
 	options core.DiffOptions
 }
 
-type localFilesRequest struct{ state *core.State }
+type localFilesRequest struct{ repo core.Repo }
 
 type localDiffRequest struct {
-	state   *core.State
+	repo    core.Repo
 	change  core.FileChange
 	options core.DiffOptions
 }
 
 type historyRequest struct {
-	state *core.State
-	path  string
+	repo core.Repo
+	path string
 }
 
 type historyDiffRequest struct {
-	state   *core.State
+	repo    core.Repo
 	commit  core.Commit
 	change  core.FileChange
 	options core.DiffOptions
 }
 
 type checkoutRequest struct {
-	state  *core.State
+	repo   core.Repo
 	branch core.Branch
 	tag    core.Tag
 }
@@ -71,7 +71,7 @@ const (
 )
 
 type createRequest struct {
-	state     *core.State
+	repo      core.Repo
 	op        createOp
 	name      string
 	commit    *core.Commit // nil 表示从 HEAD 创建
@@ -81,7 +81,7 @@ type createRequest struct {
 
 // deleteRequest 是一次删除引用操作；force 仅对本地分支生效。
 type deleteRequest struct {
-	state    *core.State
+	repo     core.Repo
 	worktree core.Worktree
 	branch   core.Branch
 	tag      core.Tag
@@ -105,7 +105,7 @@ func (r deleteRequest) name() string {
 
 // stashRequest 是一次创建 stash 操作；subject 留空时使用 git 默认说明。
 type stashRequest struct {
-	state            *core.State
+	repo             core.Repo
 	subject          string
 	includeUntracked bool
 	files            int // 状态栏提示用：本次 stash 的文件数
@@ -113,7 +113,7 @@ type stashRequest struct {
 
 // applyRequest 是一次应用 stash 操作；stash 应用后仍保留。
 type applyRequest struct {
-	state *core.State
+	repo  core.Repo
 	stash core.Stash
 }
 
@@ -134,7 +134,7 @@ const (
 )
 
 type syncOpRequest struct {
-	state  *core.State
+	repo   core.Repo
 	op     syncOp
 	track  bool        // 仅 push 使用：同时把远端分支设为 upstream
 	branch core.Branch // 仅 fast-forward 使用：要快进的本地分支
@@ -165,7 +165,7 @@ const (
 )
 
 type commitOpRequest struct {
-	state         *core.State
+	repo          core.Repo
 	op            commitOp
 	commit        core.Commit
 	resetMode     core.ResetMode               // 仅 reset 使用
@@ -193,7 +193,7 @@ const (
 // stageLines/unstageLines/discardLines 只处理单个文件，lines 是选中的改动行，
 // discard 只对单个文件生效（changes 长度为 1）。
 type changeOpRequest struct {
-	state   *core.State
+	repo    core.Repo
 	op      changeOp
 	changes []core.FileChange
 	path    string         // 状态栏文案：单文件为文件路径，目录为目录路径
@@ -202,7 +202,7 @@ type changeOpRequest struct {
 
 // worktreeLockRequest 是一次锁定/解锁 worktree 操作。
 type worktreeLockRequest struct {
-	state    *core.State
+	repo     core.Repo
 	worktree core.Worktree
 	locked   bool
 }
@@ -212,10 +212,10 @@ func (r worktreeLockRequest) name() string {
 	return filepath.Base(r.worktree.Path)
 }
 
-// worktreeSwitchRequest 是一次 worktree 切换：用 state 在后台读取新 worktree 的数据。
+// worktreeSwitchRequest 是一次 worktree 切换：用 repo 在后台读取新 worktree 的数据。
 // deleteWorktree.Path 非空时表示数据就绪后先删除该 worktree，再一次性上屏。
 type worktreeSwitchRequest struct {
-	state          *core.State
+	repo           core.Repo
 	deleteWorktree core.Worktree
 }
 

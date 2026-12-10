@@ -15,12 +15,17 @@ func main() {
 		log.Fatal(err)
 	}
 
-	s, err := core.NewState(context.Background(), a)
+	state, err := core.NewState(context.Background(), a.Path)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	if err := tui.New(&s).Run(); err != nil {
+	session := core.NewSession(a.Debug)
+	if a.HeadOnly {
+		session.SelectHead(state.Refs)
+	}
+
+	if err := tui.New(&state, &session).Run(); err != nil {
 		log.Fatal(err)
 	}
 }
