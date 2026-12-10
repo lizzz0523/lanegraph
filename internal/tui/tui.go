@@ -757,9 +757,9 @@ func (t *TUI) setupUI() tview.Primitive {
 
 	commitPanel := tview.NewFlex().
 		SetDirection(tview.FlexRow).
-		AddItem(commitList, 18, 0, true).
+		AddItem(commitList, 0, 1, true).
 		AddItem(commitInfo, 4, 0, false).
-		AddItem(commitDetail, 0, 1, false)
+		AddItem(commitDetail, 0, 2, false)
 
 	changeList := newTreeView()
 	changeList.SetRoot(buildLocalTree(nil, nil, selectedStyle, headerStyle))
