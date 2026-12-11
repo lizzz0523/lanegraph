@@ -168,8 +168,10 @@ func GitWorktrees(ctx context.Context, repo string) ([]Worktree, error) {
 		return nil, fmt.Errorf("git worktree list error: %w", gitStderr(err))
 	}
 
-	// 路径可能带符号链接（macOS 的 /var 与 /private/var），比较前先解析。
+	// 路径可能带符号链接（macOS 的 /var 与 /private/var）或在大小写不敏感文件系统上
+	// 大小写不同，优先用 os.SameFile 比较，目录不存在时退回规范路径字符串比较。
 	current := filepath.Clean(resolveSymlinks(repo))
+	currentInfo, currentErr := os.Stat(repo)
 
 	var worktrees []Worktree
 	for line := range strings.Lines(output) {
@@ -178,9 +180,15 @@ func GitWorktrees(ctx context.Context, repo string) ([]Worktree, error) {
 			if path == "" {
 				continue
 			}
+			isCurrent := filepath.Clean(resolveSymlinks(path)) == current
+			if currentErr == nil {
+				if info, err := os.Stat(path); err == nil {
+					isCurrent = os.SameFile(currentInfo, info)
+				}
+			}
 			worktrees = append(worktrees, Worktree{
 				Path:    path,
-				Current: filepath.Clean(resolveSymlinks(path)) == current,
+				Current: isCurrent,
 			})
 			continue
 		}
@@ -414,7 +422,10 @@ func GitCheckoutBranch(ctx context.Context, repo string, branch Branch) (string,
 		}
 	}
 
-	return GitCheckout(ctx, repo, local)
+	if _, err := gitOutput(ctx, repo, nil, "checkout", local); err != nil {
+		return "", fmt.Errorf("git checkout error: %w", gitStderr(err))
+	}
+	return local, nil
 }
 
 // MARK: tag
@@ -565,12 +576,13 @@ func GitRenameTag(ctx context.Context, repo string, tag Tag, newName string) (st
 	return newName, nil
 }
 
-// GitCheckout 检出 ref；标签、提交或远端分支会让 HEAD 进入 detached 状态。返回 ref 名。
-func GitCheckout(ctx context.Context, repo, ref string) (string, error) {
-	if _, err := gitOutput(ctx, repo, nil, "checkout", ref); err != nil {
+// GitCheckoutTag 检出标签，使 HEAD 进入 detached 状态；返回标签名。
+// 使用完整的 refs/tags/<name>，避免命中同名或在大小写不敏感文件系统上仅大小写不同的本地分支。
+func GitCheckoutTag(ctx context.Context, repo string, tag Tag) (string, error) {
+	if _, err := gitOutput(ctx, repo, nil, "checkout", "refs/tags/"+tag.Name); err != nil {
 		return "", fmt.Errorf("git checkout error: %w", gitStderr(err))
 	}
-	return ref, nil
+	return tag.Name, nil
 }
 
 // MARK: stash
@@ -1847,8 +1859,25 @@ func GitDiscard(ctx context.Context, repo string, change FileChange) error {
 }
 
 // discardWorktree 丢弃工作区改动；重命名需要恢复旧路径并删除新路径。
+// 纯大小写重命名在大小写不敏感文件系统上新旧路径指向同一文件，
+// 需先删除新路径及可能变空的旧大小写父目录再恢复旧路径，避免删掉刚恢复的文件。
 func discardWorktree(ctx context.Context, repo string, change FileChange) error {
 	if change.OldPath != "" {
+		if strings.EqualFold(change.OldPath, change.Path) {
+			if err := removeWorktree(repo, change.Path); err != nil {
+				return err
+			}
+			newDir := filepath.Dir(filepath.FromSlash(change.Path))
+			oldDir := filepath.Dir(filepath.FromSlash(change.OldPath))
+			for newDir != "." && newDir != oldDir {
+				if err := os.Remove(filepath.Join(repo, newDir)); err != nil {
+					break
+				}
+				newDir = filepath.Dir(newDir)
+				oldDir = filepath.Dir(oldDir)
+			}
+			return restoreWorktree(ctx, repo, change.OldPath)
+		}
 		if err := restoreWorktree(ctx, repo, change.OldPath); err != nil {
 			return err
 		}
@@ -1876,18 +1905,11 @@ func discardStaged(ctx context.Context, repo string, change FileChange) error {
 		return fmt.Errorf("git discard error: %w", gitStderr(err))
 	}
 
-	switch {
-	case change.OldPath != "":
-		if err := restoreWorktree(ctx, repo, change.OldPath); err != nil {
-			return err
-		}
-		return removeWorktree(repo, change.Path)
-	case change.Status != "" && change.Status[0] == 'A':
+	if change.Status != "" && change.Status[0] == 'A' {
 		// 已暂存的新文件在 HEAD 里不存在，重置索引后还要删掉工作区文件。
 		return removeWorktree(repo, change.Path)
-	default:
-		return restoreWorktree(ctx, repo, change.Path)
 	}
+	return discardWorktree(ctx, repo, change)
 }
 
 // restoreWorktree 用索引里的版本覆盖工作区文件。

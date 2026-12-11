@@ -1350,7 +1350,7 @@ func (t *TUI) setupTasks() {
 		Key: func(req checkoutRequest) string { return req.name() },
 		Run: func(ctx context.Context, req checkoutRequest) (string, error) {
 			if req.tag.Name != "" {
-				return core.GitCheckout(ctx, req.repo.Path, req.tag.Name)
+				return core.GitCheckoutTag(ctx, req.repo.Path, req.tag)
 			}
 			return core.GitCheckoutBranch(ctx, req.repo.Path, req.branch)
 		},
