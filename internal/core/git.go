@@ -399,6 +399,22 @@ func GitRenameBranch(ctx context.Context, repo string, branch Branch, newName st
 	if _, err := gitOutput(ctx, repo, nil, "branch", flag, "--", branch.Name, newName); err != nil {
 		return "", fmt.Errorf("git branch rename error: %w", gitStderr(err))
 	}
+
+	// 大小写不敏感文件系统上，已有仅大小写不同的目录（如 feat/ 之于 Feat/x）时，
+	// 新松散引用会落进该目录，读回的分支名与 newName 不一致；此时改回原名并报错。
+	// 校验与回滚不随 ctx 取消，避免停在半完成状态。
+	cleanupCtx := context.WithoutCancel(ctx)
+	exists, err := gitRefExists(cleanupCtx, repo, "refs/heads/"+newName)
+	if err != nil {
+		return "", fmt.Errorf("git branch rename error: %w", err)
+	}
+	if !exists {
+		err := fmt.Errorf("git branch rename error: %q conflicts with an existing directory that differs only in case", newName)
+		if _, rbErr := gitOutput(cleanupCtx, repo, nil, "branch", "-M", "--", newName, branch.Name); rbErr != nil {
+			return "", fmt.Errorf("%w; restore branch %s failed: %w", err, branch.Name, gitStderr(rbErr))
+		}
+		return "", err
+	}
 	return newName, nil
 }
 
@@ -511,12 +527,34 @@ func GitRenameTag(ctx context.Context, repo string, tag Tag, newName string) (st
 	taggerName, taggerEmail, taggerDate := parts[4], parts[5], parts[6]
 	message := strings.TrimSuffix(parts[7], parts[8])
 
+	// 校验与回滚不随 ctx 取消，避免旧标签已删、新标签未建时无法恢复。
+	cleanupCtx := context.WithoutCancel(ctx)
+
+	// 大小写不敏感文件系统上，已有仅大小写不同的目录（如 rel/ 之于 Rel/x）时，
+	// 新松散引用会落进该目录，读回的标签名与 newName 不一致；此时删除新引用并报错。
+	verifyTag := func() error {
+		exists, err := gitRefExists(cleanupCtx, repo, "refs/tags/"+newName)
+		if err != nil {
+			return fmt.Errorf("git tag rename error: %w", err)
+		}
+		if exists {
+			return nil
+		}
+		err = fmt.Errorf("git tag rename error: %q conflicts with an existing directory that differs only in case", newName)
+		if _, delErr := gitOutput(cleanupCtx, repo, nil, "tag", "-d", "--", newName); delErr != nil {
+			return fmt.Errorf("%w; delete tag %s failed: %w", err, newName, gitStderr(delErr))
+		}
+		return err
+	}
+
+	// 禁用自动 GPG 签名：tag.gpgSign 会让轻量标签也变成需要 message 的签名标签，
+	// 附注标签则会在 TUI 独占终端时触发交互式 pinentry 阻塞。
 	createTag := func() error {
 		if objectType != "tag" {
-			if _, err := gitOutput(ctx, repo, nil, "tag", "--", newName, objectName); err != nil {
+			if _, err := gitOutput(ctx, repo, nil, "-c", "tag.gpgSign=false", "tag", "--", newName, objectName); err != nil {
 				return fmt.Errorf("git tag rename error: %w", gitStderr(err))
 			}
-			return nil
+			return verifyTag()
 		}
 
 		target := deref
@@ -536,11 +574,10 @@ func GitRenameTag(ctx context.Context, repo string, tag Tag, newName string) (st
 				env = append(env, "GIT_COMMITTER_DATE="+taggerDate)
 			}
 		}
-		// 禁用自动 GPG 签名，避免在 TUI 独占终端时触发交互式 pinentry 阻塞。
 		if _, err := gitOutput(ctx, repo, env, "-c", "tag.gpgSign=false", "tag", "-a", "--cleanup=verbatim", "-m", message, "--", newName, target); err != nil {
 			return fmt.Errorf("git tag rename error: %w", gitStderr(err))
 		}
-		return nil
+		return verifyTag()
 	}
 
 	// 大小写不敏感文件系统上，仅大小写不同的旧/新松散引用共用同一路径，
@@ -561,7 +598,9 @@ func GitRenameTag(ctx context.Context, repo string, tag Tag, newName string) (st
 			return "", fmt.Errorf("git tag rename error: %w", gitStderr(err))
 		}
 		if err := createTag(); err != nil {
-			_, _ = gitOutput(ctx, repo, nil, "update-ref", "refs/tags/"+tag.Name, objectName)
+			if _, rbErr := gitOutput(cleanupCtx, repo, nil, "update-ref", "refs/tags/"+tag.Name, objectName); rbErr != nil {
+				return "", fmt.Errorf("%w; restore tag %s to %s failed: %w", err, tag.Name, objectName, gitStderr(rbErr))
+			}
 			return "", err
 		}
 		return newName, nil

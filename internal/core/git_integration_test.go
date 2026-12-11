@@ -1004,6 +1004,85 @@ func TestGitRenameTag(t *testing.T) {
 		t.Error("want error renaming missing tag")
 	}
 	checkAnnotated("V1.0")
+
+	// tag.gpgSign 开启时，轻量标签重命名后仍是轻量标签，不触发签名。
+	repo.git("config", "tag.gpgSign", "true")
+	if got, err := GitRenameTag(ctx, repo.dir, Tag{Name: "V0.1"}, "v0.2"); err != nil || got != "v0.2" {
+		t.Fatalf("GitRenameTag with tag.gpgSign = %q, %v", got, err)
+	}
+	if objType := strings.TrimSpace(repo.git("cat-file", "-t", "refs/tags/v0.2")); objType != "commit" {
+		t.Errorf("lightweight tag object type with tag.gpgSign = %q, want commit", objType)
+	}
+}
+
+func TestGitRenameCaseDirConflict(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "1\n")
+	first := repo.commit("first")
+
+	// 仅在大小写不敏感文件系统上，新引用会落进已有的仅大小写不同的目录。
+	info1, err1 := os.Stat(filepath.Join(repo.dir, ".git"))
+	info2, err2 := os.Stat(filepath.Join(repo.dir, ".GIT"))
+	if err1 != nil || err2 != nil || !os.SameFile(info1, info2) {
+		t.Skip("case-sensitive filesystem")
+	}
+
+	// 当前分支 feat/a 改名为 Feat/a，而 feat/ 下还有 feat/b：报错并恢复分支名和 HEAD。
+	repo.git("branch", "feat/b")
+	repo.git("checkout", "-q", "-b", "feat/a")
+	if _, err := GitRenameBranch(ctx, repo.dir, Branch{Name: "feat/a"}, "Feat/a"); err == nil {
+		t.Error("want error renaming into case-conflicting directory")
+	}
+	branches, err := GitBranches(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if branch, ok := findBranch(branches, "feat/a"); !ok || branch.Hash != first {
+		t.Errorf("feat/a = %+v, ok=%v, want hash %s", branch, ok, first)
+	}
+	if current := strings.TrimSpace(repo.git("symbolic-ref", "HEAD")); current != "refs/heads/feat/a" {
+		t.Errorf("HEAD = %q, want refs/heads/feat/a", current)
+	}
+
+	// 非纯大小写重命名落进冲突目录同样报错，原分支保留。
+	repo.git("branch", "other")
+	if _, err := GitRenameBranch(ctx, repo.dir, Branch{Name: "other"}, "Feat/c"); err == nil {
+		t.Error("want error renaming other into case-conflicting directory")
+	}
+	if exists, err := gitRefExists(ctx, repo.dir, "refs/heads/other"); err != nil || !exists {
+		t.Errorf("refs/heads/other exists = %v, %v, want true, nil", exists, err)
+	}
+	if _, err := repo.tryGit("show-ref", "--verify", "--quiet", "refs/heads/feat/c"); err == nil {
+		t.Error("misplaced branch feat/c still exists")
+	}
+
+	// 附注标签纯大小写重命名落进冲突目录：报错并恢复原标签对象。
+	repo.git("tag", "-a", "rel/a", "-m", "release a")
+	repo.git("tag", "rel/b")
+	tagObject := strings.TrimSpace(repo.git("rev-parse", "refs/tags/rel/a"))
+	if _, err := GitRenameTag(ctx, repo.dir, Tag{Name: "rel/a"}, "Rel/a"); err == nil {
+		t.Error("want error renaming tag into case-conflicting directory")
+	}
+	if exists, err := gitRefExists(ctx, repo.dir, "refs/tags/rel/a"); err != nil || !exists {
+		t.Fatalf("refs/tags/rel/a exists = %v, %v, want true, nil", exists, err)
+	}
+	if got := strings.TrimSpace(repo.git("rev-parse", "refs/tags/rel/a")); got != tagObject {
+		t.Errorf("rel/a object = %q, want %q", got, tagObject)
+	}
+
+	// 非纯大小写重命名落进冲突目录：报错，原标签保留且不残留新标签。
+	repo.git("tag", "light")
+	if _, err := GitRenameTag(ctx, repo.dir, Tag{Name: "light"}, "Rel/c"); err == nil {
+		t.Error("want error renaming light into case-conflicting directory")
+	}
+	if exists, err := gitRefExists(ctx, repo.dir, "refs/tags/light"); err != nil || !exists {
+		t.Errorf("refs/tags/light exists = %v, %v, want true, nil", exists, err)
+	}
+	if _, err := repo.tryGit("show-ref", "--verify", "--quiet", "refs/tags/rel/c"); err == nil {
+		t.Error("misplaced tag rel/c still exists")
+	}
 }
 
 func TestGitRefExists(t *testing.T) {
