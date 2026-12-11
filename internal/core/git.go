@@ -168,8 +168,10 @@ func GitWorktrees(ctx context.Context, repo string) ([]Worktree, error) {
 		return nil, fmt.Errorf("git worktree list error: %w", gitStderr(err))
 	}
 
-	// 路径可能带符号链接（macOS 的 /var 与 /private/var），比较前先解析。
+	// 路径可能带符号链接（macOS 的 /var 与 /private/var）或在大小写不敏感文件系统上
+	// 大小写不同，优先用 os.SameFile 比较，目录不存在时退回规范路径字符串比较。
 	current := filepath.Clean(resolveSymlinks(repo))
+	currentInfo, currentErr := os.Stat(repo)
 
 	var worktrees []Worktree
 	for line := range strings.Lines(output) {
@@ -178,9 +180,15 @@ func GitWorktrees(ctx context.Context, repo string) ([]Worktree, error) {
 			if path == "" {
 				continue
 			}
+			isCurrent := filepath.Clean(resolveSymlinks(path)) == current
+			if currentErr == nil {
+				if info, err := os.Stat(path); err == nil {
+					isCurrent = os.SameFile(currentInfo, info)
+				}
+			}
 			worktrees = append(worktrees, Worktree{
 				Path:    path,
-				Current: filepath.Clean(resolveSymlinks(path)) == current,
+				Current: isCurrent,
 			})
 			continue
 		}
@@ -367,6 +375,49 @@ func GitDeleteRemoteBranch(ctx context.Context, repo string, branch Branch) erro
 	return nil
 }
 
+// GitRenameBranch 重命名本地分支；目标分支已存在时报错而不覆盖。返回新分支名。
+func GitRenameBranch(ctx context.Context, repo string, branch Branch, newName string) (string, error) {
+	if branch.Remote {
+		return "", fmt.Errorf("cannot rename remote branch: %s", branch.Name)
+	}
+	if branch.Name == newName {
+		return newName, nil
+	}
+	flag := "-m"
+	// 大小写不敏感文件系统上，仅大小写不同的旧/新松散引用共用同一路径，
+	// git branch -m 会误判目标已存在；先精确确认无同名分支，再使用 -M 完成重命名。
+	if strings.EqualFold(branch.Name, newName) {
+		exists, err := gitRefExists(ctx, repo, "refs/heads/"+newName)
+		if err != nil {
+			return "", fmt.Errorf("git branch rename error: %w", err)
+		}
+		if exists {
+			return "", fmt.Errorf("git branch rename error: a branch named %q already exists", newName)
+		}
+		flag = "-M"
+	}
+	if _, err := gitOutput(ctx, repo, nil, "branch", flag, "--", branch.Name, newName); err != nil {
+		return "", fmt.Errorf("git branch rename error: %w", gitStderr(err))
+	}
+
+	// 大小写不敏感文件系统上，已有仅大小写不同的目录（如 feat/ 之于 Feat/x）时，
+	// 新松散引用会落进该目录，读回的分支名与 newName 不一致；此时改回原名并报错。
+	// 校验与回滚不随 ctx 取消，避免停在半完成状态。
+	cleanupCtx := context.WithoutCancel(ctx)
+	exists, err := gitRefExists(cleanupCtx, repo, "refs/heads/"+newName)
+	if err != nil {
+		return "", fmt.Errorf("git branch rename error: %w", err)
+	}
+	if !exists {
+		err := fmt.Errorf("git branch rename error: %q conflicts with an existing directory that differs only in case", newName)
+		if _, rbErr := gitOutput(cleanupCtx, repo, nil, "branch", "-M", "--", newName, branch.Name); rbErr != nil {
+			return "", fmt.Errorf("%w; restore branch %s failed: %w", err, branch.Name, gitStderr(rbErr))
+		}
+		return "", err
+	}
+	return newName, nil
+}
+
 // GitCheckoutBranch 切换到 branch 对应的本地分支。
 // 本地分支直接 checkout；远端分支切换到同名本地分支，
 // 本地分支不存在时从该远端分支创建跟踪分支。返回实际检出的本地分支名。
@@ -374,14 +425,23 @@ func GitCheckoutBranch(ctx context.Context, repo string, branch Branch) (string,
 	local := branch.LocalName()
 
 	// 远端分支对应的本地分支已存在时直接切换，不重置、不改 upstream。
-	if branch.Remote && !gitRefExists(ctx, repo, "refs/heads/"+local) {
-		if _, err := gitOutput(ctx, repo, nil, "checkout", "-b", local, "--track", branch.Name); err != nil {
-			return "", fmt.Errorf("git checkout error: %w", gitStderr(err))
+	if branch.Remote {
+		exists, err := gitRefExists(ctx, repo, "refs/heads/"+local)
+		if err != nil {
+			return "", fmt.Errorf("git checkout error: %w", err)
 		}
-		return local, nil
+		if !exists {
+			if _, err := gitOutput(ctx, repo, nil, "checkout", "-b", local, "--track", branch.Name); err != nil {
+				return "", fmt.Errorf("git checkout error: %w", gitStderr(err))
+			}
+			return local, nil
+		}
 	}
 
-	return GitCheckout(ctx, repo, local)
+	if _, err := gitOutput(ctx, repo, nil, "checkout", local); err != nil {
+		return "", fmt.Errorf("git checkout error: %w", gitStderr(err))
+	}
+	return local, nil
 }
 
 // MARK: tag
@@ -444,12 +504,124 @@ func GitDeleteTag(ctx context.Context, repo string, tag Tag) error {
 	return nil
 }
 
-// GitCheckout 检出 ref；标签、提交或远端分支会让 HEAD 进入 detached 状态。返回 ref 名。
-func GitCheckout(ctx context.Context, repo, ref string) (string, error) {
-	if _, err := gitOutput(ctx, repo, nil, "checkout", ref); err != nil {
+// GitRenameTag 本地重命名标签：轻量标签保持轻量标签，附注标签重建并保留原 message 与 tagger 信息。
+// 目标标签已存在时报错而不覆盖；返回新标签名。
+func GitRenameTag(ctx context.Context, repo string, tag Tag, newName string) (string, error) {
+	if tag.Name == newName {
+		return newName, nil
+	}
+
+	info, err := gitOutput(ctx, repo, nil, "for-each-ref",
+		"--format=%(refname)%00%(objecttype)%00%(objectname)%00%(*objectname)%00%(taggername)%00%(taggeremail:trim)%00%(taggerdate:raw)%00%(contents)%00%(contents:signature)",
+		"refs/tags/"+tag.Name)
+	if err != nil {
+		return "", fmt.Errorf("git tag rename error: %w", gitStderr(err))
+	}
+	info = strings.TrimSuffix(strings.TrimSuffix(info, "\n"), "\r")
+	parts := strings.Split(info, "\x00")
+	if len(parts) != 9 || parts[0] != "refs/tags/"+tag.Name {
+		return "", fmt.Errorf("git tag rename error: tag %q not found", tag.Name)
+	}
+
+	objectType, objectName, deref := parts[1], parts[2], parts[3]
+	taggerName, taggerEmail, taggerDate := parts[4], parts[5], parts[6]
+	message := strings.TrimSuffix(parts[7], parts[8])
+
+	// 校验与回滚不随 ctx 取消，避免旧标签已删、新标签未建时无法恢复。
+	cleanupCtx := context.WithoutCancel(ctx)
+
+	// 大小写不敏感文件系统上，已有仅大小写不同的目录（如 rel/ 之于 Rel/x）时，
+	// 新松散引用会落进该目录，读回的标签名与 newName 不一致；此时删除新引用并报错。
+	verifyTag := func() error {
+		exists, err := gitRefExists(cleanupCtx, repo, "refs/tags/"+newName)
+		if err != nil {
+			return fmt.Errorf("git tag rename error: %w", err)
+		}
+		if exists {
+			return nil
+		}
+		err = fmt.Errorf("git tag rename error: %q conflicts with an existing directory that differs only in case", newName)
+		if _, delErr := gitOutput(cleanupCtx, repo, nil, "tag", "-d", "--", newName); delErr != nil {
+			return fmt.Errorf("%w; delete tag %s failed: %w", err, newName, gitStderr(delErr))
+		}
+		return err
+	}
+
+	// 禁用自动 GPG 签名：tag.gpgSign 会让轻量标签也变成需要 message 的签名标签，
+	// 附注标签则会在 TUI 独占终端时触发交互式 pinentry 阻塞。
+	createTag := func() error {
+		if objectType != "tag" {
+			if _, err := gitOutput(ctx, repo, nil, "-c", "tag.gpgSign=false", "tag", "--", newName, objectName); err != nil {
+				return fmt.Errorf("git tag rename error: %w", gitStderr(err))
+			}
+			return verifyTag()
+		}
+
+		target := deref
+		if target == "" {
+			target = objectName
+		}
+		var env []string
+		if taggerName != "" || taggerEmail != "" || taggerDate != "" {
+			env = append([]string(nil), os.Environ()...)
+			if taggerName != "" {
+				env = append(env, "GIT_COMMITTER_NAME="+taggerName)
+			}
+			if taggerEmail != "" {
+				env = append(env, "GIT_COMMITTER_EMAIL="+taggerEmail)
+			}
+			if taggerDate != "" {
+				env = append(env, "GIT_COMMITTER_DATE="+taggerDate)
+			}
+		}
+		if _, err := gitOutput(ctx, repo, env, "-c", "tag.gpgSign=false", "tag", "-a", "--cleanup=verbatim", "-m", message, "--", newName, target); err != nil {
+			return fmt.Errorf("git tag rename error: %w", gitStderr(err))
+		}
+		return verifyTag()
+	}
+
+	// 大小写不敏感文件系统上，仅大小写不同的旧/新松散引用共用同一路径，
+	// 需先校验合法性与冲突，再删除旧引用并创建新引用；失败时用原对象 hash 回滚恢复。
+	if strings.EqualFold(tag.Name, newName) {
+		targetRef := "refs/tags/" + newName
+		exists, err := gitRefExists(ctx, repo, targetRef)
+		if err != nil {
+			return "", fmt.Errorf("git tag rename error: %w", err)
+		}
+		if exists {
+			return "", fmt.Errorf("git tag rename error: tag %q already exists", newName)
+		}
+		if _, err := gitOutput(ctx, repo, nil, "check-ref-format", targetRef); err != nil {
+			return "", fmt.Errorf("git tag rename error: invalid tag name %q", newName)
+		}
+		if _, err := gitOutput(ctx, repo, nil, "tag", "-d", "--", tag.Name); err != nil {
+			return "", fmt.Errorf("git tag rename error: %w", gitStderr(err))
+		}
+		if err := createTag(); err != nil {
+			if _, rbErr := gitOutput(cleanupCtx, repo, nil, "update-ref", "refs/tags/"+tag.Name, objectName); rbErr != nil {
+				return "", fmt.Errorf("%w; restore tag %s to %s failed: %w", err, tag.Name, objectName, gitStderr(rbErr))
+			}
+			return "", err
+		}
+		return newName, nil
+	}
+
+	if err := createTag(); err != nil {
+		return "", err
+	}
+	if _, err := gitOutput(ctx, repo, nil, "tag", "-d", "--", tag.Name); err != nil {
+		return "", fmt.Errorf("git tag rename error: %w", gitStderr(err))
+	}
+	return newName, nil
+}
+
+// GitCheckoutTag 检出标签，使 HEAD 进入 detached 状态；返回标签名。
+// 使用完整的 refs/tags/<name>，避免命中同名或在大小写不敏感文件系统上仅大小写不同的本地分支。
+func GitCheckoutTag(ctx context.Context, repo string, tag Tag) (string, error) {
+	if _, err := gitOutput(ctx, repo, nil, "checkout", "refs/tags/"+tag.Name); err != nil {
 		return "", fmt.Errorf("git checkout error: %w", gitStderr(err))
 	}
-	return ref, nil
+	return tag.Name, nil
 }
 
 // MARK: stash
@@ -1676,7 +1848,11 @@ func GitUnstage(ctx context.Context, repo string, changes []FileChange) error {
 	}
 
 	// 空仓库还没有 HEAD，reset 无法执行，只能把文件从索引里移除。
-	if !gitRefExists(ctx, repo, "HEAD") {
+	hasHead, err := gitRefExists(ctx, repo, "HEAD")
+	if err != nil {
+		return fmt.Errorf("git unstage error: %w", err)
+	}
+	if !hasHead {
 		args := append([]string{"rm", "-r", "--cached", "-q", "--"}, paths...)
 		if _, err := gitOutput(ctx, repo, nil, args...); err != nil {
 			return fmt.Errorf("git unstage error: %w", gitStderr(err))
@@ -1722,8 +1898,25 @@ func GitDiscard(ctx context.Context, repo string, change FileChange) error {
 }
 
 // discardWorktree 丢弃工作区改动；重命名需要恢复旧路径并删除新路径。
+// 纯大小写重命名在大小写不敏感文件系统上新旧路径指向同一文件，
+// 需先删除新路径及可能变空的旧大小写父目录再恢复旧路径，避免删掉刚恢复的文件。
 func discardWorktree(ctx context.Context, repo string, change FileChange) error {
 	if change.OldPath != "" {
+		if strings.EqualFold(change.OldPath, change.Path) {
+			if err := removeWorktree(repo, change.Path); err != nil {
+				return err
+			}
+			newDir := filepath.Dir(filepath.FromSlash(change.Path))
+			oldDir := filepath.Dir(filepath.FromSlash(change.OldPath))
+			for newDir != "." && newDir != oldDir {
+				if err := os.Remove(filepath.Join(repo, newDir)); err != nil {
+					break
+				}
+				newDir = filepath.Dir(newDir)
+				oldDir = filepath.Dir(oldDir)
+			}
+			return restoreWorktree(ctx, repo, change.OldPath)
+		}
 		if err := restoreWorktree(ctx, repo, change.OldPath); err != nil {
 			return err
 		}
@@ -1734,7 +1927,11 @@ func discardWorktree(ctx context.Context, repo string, change FileChange) error 
 
 // discardStaged 把文件重置回 HEAD：先重置索引，再按状态恢复或删除工作区文件。
 func discardStaged(ctx context.Context, repo string, change FileChange) error {
-	if !gitRefExists(ctx, repo, "HEAD") {
+	hasHead, err := gitRefExists(ctx, repo, "HEAD")
+	if err != nil {
+		return fmt.Errorf("git discard error: %w", err)
+	}
+	if !hasHead {
 		args := append([]string{"rm", "-r", "--cached", "-q", "--"}, change.paths()...)
 		if _, err := gitOutput(ctx, repo, nil, args...); err != nil {
 			return fmt.Errorf("git discard error: %w", gitStderr(err))
@@ -1747,18 +1944,11 @@ func discardStaged(ctx context.Context, repo string, change FileChange) error {
 		return fmt.Errorf("git discard error: %w", gitStderr(err))
 	}
 
-	switch {
-	case change.OldPath != "":
-		if err := restoreWorktree(ctx, repo, change.OldPath); err != nil {
-			return err
-		}
-		return removeWorktree(repo, change.Path)
-	case change.Status != "" && change.Status[0] == 'A':
+	if change.Status != "" && change.Status[0] == 'A' {
 		// 已暂存的新文件在 HEAD 里不存在，重置索引后还要删掉工作区文件。
 		return removeWorktree(repo, change.Path)
-	default:
-		return restoreWorktree(ctx, repo, change.Path)
 	}
+	return discardWorktree(ctx, repo, change)
 }
 
 // restoreWorktree 用索引里的版本覆盖工作区文件。
@@ -1779,9 +1969,38 @@ func removeWorktree(repo, path string) error {
 	return nil
 }
 
-func gitRefExists(ctx context.Context, repo, ref string) bool {
+// gitRefExists 精确判断引用是否存在。
+// refs/ 命名空间走 for-each-ref 做大小写敏感比对，避免大小写不敏感文件系统上
+// show-ref 对松散引用忽略大小写；HEAD 等顶层引用走 show-ref --verify。
+func gitRefExists(ctx context.Context, repo, ref string) (bool, error) {
+	if rest, ok := strings.CutPrefix(ref, "refs/"); ok {
+		// 取 refs/<namespace>（如 refs/heads、refs/tags）作为枚举根目录，
+		// 避免多级目录前缀在大小写不敏感文件系统上失真。
+		prefix := "refs"
+		if ns, _, ok := strings.Cut(rest, "/"); ok && ns != "" {
+			prefix = "refs/" + ns
+		}
+		refs, err := gitOutput(ctx, repo, nil, "for-each-ref", "--format=%(refname)", prefix)
+		if err != nil {
+			return false, gitStderr(err)
+		}
+		for line := range strings.Lines(refs) {
+			if strings.TrimRight(line, "\r\n") == ref {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+
 	_, err := gitOutputTrimmed(ctx, repo, "show-ref", "--verify", "--quiet", ref)
-	return err == nil
+	if err == nil {
+		return true, nil
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return false, nil
+	}
+	return false, gitStderr(err)
 }
 
 // MARK: partial-stage

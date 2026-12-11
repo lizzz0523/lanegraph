@@ -225,7 +225,7 @@ func TestGitHead(t *testing.T) {
 	}
 
 	// detached 时优先显示指向该提交的 tag，且没有检出分支。
-	if _, err := GitCheckout(ctx, repo.dir, "v1"); err != nil {
+	if _, err := GitCheckoutTag(ctx, repo.dir, Tag{Name: "v1"}); err != nil {
 		t.Fatal(err)
 	}
 	ref, branch, hash = GitHead(ctx, repo.dir)
@@ -425,6 +425,14 @@ func TestGitWorktrees(t *testing.T) {
 
 	check(repo.dir, repo.dir)
 	check(linked, linked)
+
+	// 大小写不敏感文件系统上，传入大小写不同的路径仍能识别当前工作区。
+	altLinked := filepath.Join(filepath.Dir(linked), "LINKED")
+	if info1, err1 := os.Stat(linked); err1 == nil {
+		if info2, err2 := os.Stat(altLinked); err2 == nil && os.SameFile(info1, info2) {
+			check(altLinked, linked)
+		}
+	}
 
 	// branch 行用于判断分支是否已在某个工作区检出。
 	worktrees, err := GitWorktrees(ctx, repo.dir)
@@ -642,6 +650,77 @@ func TestGitCreateDeleteBranch(t *testing.T) {
 	}
 }
 
+func TestGitRenameBranch(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "1\n")
+	first := repo.commit("first")
+	repo.git("branch", "feature")
+
+	// 重命名非当前分支。
+	got, err := GitRenameBranch(ctx, repo.dir, Branch{Name: "feature"}, "feat/renamed")
+	if err != nil || got != "feat/renamed" {
+		t.Fatalf("GitRenameBranch = %q, %v", got, err)
+	}
+	branches, err := GitBranches(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := findBranch(branches, "feature"); ok {
+		t.Error("old branch feature still exists")
+	}
+	renamed, ok := findBranch(branches, "feat/renamed")
+	if !ok || renamed.Hash != first {
+		t.Fatalf("renamed branch = %+v, ok=%v, want hash %s", renamed, ok, first)
+	}
+
+	// 纯大小写重命名（兼容大小写不敏感文件系统），含叶子名和目录前缀大小写变更。
+	if got, err := GitRenameBranch(ctx, repo.dir, Branch{Name: "feat/renamed"}, "feat/Renamed"); err != nil || got != "feat/Renamed" {
+		t.Fatalf("case-only GitRenameBranch = %q, %v", got, err)
+	}
+	branches, err = GitBranches(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := findBranch(branches, "feat/Renamed"); !ok {
+		t.Errorf("feat/Renamed not found in %+v", branches)
+	}
+	if got, err := GitRenameBranch(ctx, repo.dir, Branch{Name: "feat/Renamed"}, "Feat/Renamed"); err != nil || got != "Feat/Renamed" {
+		t.Fatalf("dir-prefix case-only GitRenameBranch = %q, %v", got, err)
+	}
+	branches, err = GitBranches(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := findBranch(branches, "Feat/Renamed"); !ok {
+		t.Errorf("Feat/Renamed not found in %+v", branches)
+	}
+
+	// 重命名当前检出的 HEAD 分支。
+	if got, err := GitRenameBranch(ctx, repo.dir, Branch{Name: "main"}, "trunk"); err != nil || got != "trunk" {
+		t.Fatalf("GitRenameBranch(HEAD) = %q, %v", got, err)
+	}
+	if current := strings.TrimSpace(repo.git("symbolic-ref", "--short", "HEAD")); current != "trunk" {
+		t.Errorf("current branch = %q, want trunk", current)
+	}
+
+	// 重命名为同名直接返回，不做修改。
+	if got, err := GitRenameBranch(ctx, repo.dir, Branch{Name: "trunk"}, "trunk"); err != nil || got != "trunk" {
+		t.Fatalf("same-name GitRenameBranch = %q, %v", got, err)
+	}
+
+	// 目标分支已存在时报错且不覆盖。
+	if _, err := GitRenameBranch(ctx, repo.dir, Branch{Name: "trunk"}, "Feat/Renamed"); err == nil {
+		t.Error("want error renaming to existing branch")
+	}
+
+	// 远端分支拒绝重命名。
+	if _, err := GitRenameBranch(ctx, repo.dir, Branch{Name: "origin/main", Remote: true, RemoteName: "origin"}, "origin/other"); err == nil {
+		t.Error("want error renaming remote branch")
+	}
+}
+
 func TestGitCheckoutBranch(t *testing.T) {
 	ctx := context.Background()
 
@@ -719,6 +798,42 @@ func TestGitCheckoutBranch(t *testing.T) {
 	})
 }
 
+func TestGitCheckoutTag(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "1\n")
+	first := repo.commit("first")
+	repo.write("a.txt", "2\n")
+	second := repo.commit("second")
+
+	// 本地分支 foo 指向 second；标签 Foo（仅大小写不同）和 foo（同名）指向 first。
+	repo.git("branch", "foo", second)
+	repo.git("tag", "Foo", first)
+
+	got, err := GitCheckoutTag(ctx, repo.dir, Tag{Name: "Foo"})
+	if err != nil || got != "Foo" {
+		t.Fatalf("GitCheckoutTag(Foo) = %q, %v", got, err)
+	}
+	_, headBranch, headHash := GitHead(ctx, repo.dir)
+	if headBranch != "" || headHash != first {
+		t.Errorf("after checkout Foo: headBranch=%q headHash=%q, want detached at %q", headBranch, headHash, first)
+	}
+
+	// 与本地分支同名时同样检出 tag（detached），不切到分支。
+	repo.git("tag", "-d", "Foo")
+	repo.git("tag", "foo", first)
+	repo.checkout("main")
+	got, err = GitCheckoutTag(ctx, repo.dir, Tag{Name: "foo"})
+	if err != nil || got != "foo" {
+		t.Fatalf("GitCheckoutTag(foo) = %q, %v", got, err)
+	}
+	_, headBranch, headHash = GitHead(ctx, repo.dir)
+	if headBranch != "" || headHash != first {
+		t.Errorf("after checkout foo: headBranch=%q headHash=%q, want detached at %q", headBranch, headHash, first)
+	}
+}
+
 func TestGitTags(t *testing.T) {
 	repo := newTestRepo(t)
 	ctx := context.Background()
@@ -775,6 +890,223 @@ func TestGitTags(t *testing.T) {
 
 	if err := GitDeleteTag(ctx, repo.dir, Tag{Name: "missing"}); err == nil {
 		t.Error("want error deleting a missing tag")
+	}
+}
+
+func TestGitRenameTag(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "1\n")
+	first := repo.commit("first")
+	repo.write("a.txt", "2\n")
+	second := repo.commit("second")
+
+	repo.git("tag", "light", first)
+
+	// 创建带有自定义 tagger 与多行消息的附注标签。
+	annotatedMsg := "Release v1.0\n\nSecond paragraph line 1\nSecond paragraph line 2\n"
+	cmd := exec.Command("git", "tag", "-a", "annotated", "-m", annotatedMsg, second)
+	cmd.Dir = repo.dir
+	cmd.Env = append(os.Environ(),
+		"GIT_COMMITTER_NAME=Alice",
+		"GIT_COMMITTER_EMAIL=alice@example.com",
+		"GIT_COMMITTER_DATE=1700000000 +0800",
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("create annotated tag: %v: %s", err, out)
+	}
+
+	// 重命名轻量标签：保持轻量标签并指向原提交。
+	got, err := GitRenameTag(ctx, repo.dir, Tag{Name: "light"}, "v0.1")
+	if err != nil || got != "v0.1" {
+		t.Fatalf("GitRenameTag(light) = %q, %v", got, err)
+	}
+	if objType := strings.TrimSpace(repo.git("cat-file", "-t", "refs/tags/v0.1")); objType != "commit" {
+		t.Errorf("lightweight tag object type = %q, want commit", objType)
+	}
+	if hash := strings.TrimSpace(repo.git("rev-parse", "refs/tags/v0.1^{}")); hash != first {
+		t.Errorf("v0.1 hash = %q, want %q", hash, first)
+	}
+	if _, err := repo.tryGit("show-ref", "--verify", "--quiet", "refs/tags/light"); err == nil {
+		t.Error("old lightweight tag still exists")
+	}
+
+	// 轻量标签纯大小写重命名。
+	if got, err := GitRenameTag(ctx, repo.dir, Tag{Name: "v0.1"}, "V0.1"); err != nil || got != "V0.1" {
+		t.Fatalf("case-only GitRenameTag(light) = %q, %v", got, err)
+	}
+	tags, err := GitTags(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundUpper := false
+	for _, tag := range tags {
+		if tag.Name == "V0.1" && tag.Hash == first {
+			foundUpper = true
+		}
+	}
+	if !foundUpper {
+		t.Fatalf("V0.1 not found in tags %+v", tags)
+	}
+
+	// 重命名附注标签：保持附注标签，保留原 message 和 tagger 信息。
+	if got, err := GitRenameTag(ctx, repo.dir, Tag{Name: "annotated"}, "v1.0"); err != nil || got != "v1.0" {
+		t.Fatalf("GitRenameTag(annotated) = %q, %v", got, err)
+	}
+	checkAnnotated := func(name string) {
+		t.Helper()
+		meta := repo.git("for-each-ref",
+			"--format=%(objecttype)%00%(*objectname)%00%(taggername)%00%(taggeremail:trim)%00%(taggerdate:raw)%00%(contents)",
+			"refs/tags/"+name)
+		meta = strings.TrimSuffix(strings.TrimSuffix(meta, "\n"), "\r")
+		parts := strings.Split(meta, "\x00")
+		if len(parts) != 6 {
+			t.Fatalf("unexpected tag meta for %q: %q", name, meta)
+		}
+		if parts[0] != "tag" {
+			t.Errorf("%s objecttype = %q, want tag", name, parts[0])
+		}
+		if parts[1] != second {
+			t.Errorf("%s target = %q, want %q", name, parts[1], second)
+		}
+		if parts[2] != "Alice" || parts[3] != "alice@example.com" || parts[4] != "1700000000 +0800" {
+			t.Errorf("%s tagger = (%q, %q, %q), want (Alice, alice@example.com, 1700000000 +0800)", name, parts[2], parts[3], parts[4])
+		}
+		if parts[5] != annotatedMsg {
+			t.Errorf("%s contents = %q, want %q", name, parts[5], annotatedMsg)
+		}
+	}
+	checkAnnotated("v1.0")
+	if _, err := repo.tryGit("show-ref", "--verify", "--quiet", "refs/tags/annotated"); err == nil {
+		t.Error("old annotated tag still exists")
+	}
+
+	// 附注标签纯大小写重命名，依然保留全部附注信息。
+	if got, err := GitRenameTag(ctx, repo.dir, Tag{Name: "v1.0"}, "V1.0"); err != nil || got != "V1.0" {
+		t.Fatalf("case-only GitRenameTag(annotated) = %q, %v", got, err)
+	}
+	checkAnnotated("V1.0")
+
+	// 重命名为同名直接返回。
+	if got, err := GitRenameTag(ctx, repo.dir, Tag{Name: "V1.0"}, "V1.0"); err != nil || got != "V1.0" {
+		t.Fatalf("same-name GitRenameTag = %q, %v", got, err)
+	}
+
+	// 重命名为已存在标签、非法名称、以及不存在的原标签均报错且不破坏现有标签。
+	if _, err := GitRenameTag(ctx, repo.dir, Tag{Name: "V1.0"}, "V0.1"); err == nil {
+		t.Error("want error renaming to existing tag")
+	}
+	if _, err := GitRenameTag(ctx, repo.dir, Tag{Name: "V1.0"}, "bad name"); err == nil {
+		t.Error("want error renaming to invalid tag name")
+	}
+	if _, err := GitRenameTag(ctx, repo.dir, Tag{Name: "missing"}, "newtag"); err == nil {
+		t.Error("want error renaming missing tag")
+	}
+	checkAnnotated("V1.0")
+
+	// tag.gpgSign 开启时，轻量标签重命名后仍是轻量标签，不触发签名。
+	repo.git("config", "tag.gpgSign", "true")
+	if got, err := GitRenameTag(ctx, repo.dir, Tag{Name: "V0.1"}, "v0.2"); err != nil || got != "v0.2" {
+		t.Fatalf("GitRenameTag with tag.gpgSign = %q, %v", got, err)
+	}
+	if objType := strings.TrimSpace(repo.git("cat-file", "-t", "refs/tags/v0.2")); objType != "commit" {
+		t.Errorf("lightweight tag object type with tag.gpgSign = %q, want commit", objType)
+	}
+}
+
+func TestGitRenameCaseDirConflict(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("a.txt", "1\n")
+	first := repo.commit("first")
+
+	// 仅在大小写不敏感文件系统上，新引用会落进已有的仅大小写不同的目录。
+	info1, err1 := os.Stat(filepath.Join(repo.dir, ".git"))
+	info2, err2 := os.Stat(filepath.Join(repo.dir, ".GIT"))
+	if err1 != nil || err2 != nil || !os.SameFile(info1, info2) {
+		t.Skip("case-sensitive filesystem")
+	}
+
+	// 当前分支 feat/a 改名为 Feat/a，而 feat/ 下还有 feat/b：报错并恢复分支名和 HEAD。
+	repo.git("branch", "feat/b")
+	repo.git("checkout", "-q", "-b", "feat/a")
+	if _, err := GitRenameBranch(ctx, repo.dir, Branch{Name: "feat/a"}, "Feat/a"); err == nil {
+		t.Error("want error renaming into case-conflicting directory")
+	}
+	branches, err := GitBranches(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if branch, ok := findBranch(branches, "feat/a"); !ok || branch.Hash != first {
+		t.Errorf("feat/a = %+v, ok=%v, want hash %s", branch, ok, first)
+	}
+	if current := strings.TrimSpace(repo.git("symbolic-ref", "HEAD")); current != "refs/heads/feat/a" {
+		t.Errorf("HEAD = %q, want refs/heads/feat/a", current)
+	}
+
+	// 非纯大小写重命名落进冲突目录同样报错，原分支保留。
+	repo.git("branch", "other")
+	if _, err := GitRenameBranch(ctx, repo.dir, Branch{Name: "other"}, "Feat/c"); err == nil {
+		t.Error("want error renaming other into case-conflicting directory")
+	}
+	if exists, err := gitRefExists(ctx, repo.dir, "refs/heads/other"); err != nil || !exists {
+		t.Errorf("refs/heads/other exists = %v, %v, want true, nil", exists, err)
+	}
+	if _, err := repo.tryGit("show-ref", "--verify", "--quiet", "refs/heads/feat/c"); err == nil {
+		t.Error("misplaced branch feat/c still exists")
+	}
+
+	// 附注标签纯大小写重命名落进冲突目录：报错并恢复原标签对象。
+	repo.git("tag", "-a", "rel/a", "-m", "release a")
+	repo.git("tag", "rel/b")
+	tagObject := strings.TrimSpace(repo.git("rev-parse", "refs/tags/rel/a"))
+	if _, err := GitRenameTag(ctx, repo.dir, Tag{Name: "rel/a"}, "Rel/a"); err == nil {
+		t.Error("want error renaming tag into case-conflicting directory")
+	}
+	if exists, err := gitRefExists(ctx, repo.dir, "refs/tags/rel/a"); err != nil || !exists {
+		t.Fatalf("refs/tags/rel/a exists = %v, %v, want true, nil", exists, err)
+	}
+	if got := strings.TrimSpace(repo.git("rev-parse", "refs/tags/rel/a")); got != tagObject {
+		t.Errorf("rel/a object = %q, want %q", got, tagObject)
+	}
+
+	// 非纯大小写重命名落进冲突目录：报错，原标签保留且不残留新标签。
+	repo.git("tag", "light")
+	if _, err := GitRenameTag(ctx, repo.dir, Tag{Name: "light"}, "Rel/c"); err == nil {
+		t.Error("want error renaming light into case-conflicting directory")
+	}
+	if exists, err := gitRefExists(ctx, repo.dir, "refs/tags/light"); err != nil || !exists {
+		t.Errorf("refs/tags/light exists = %v, %v, want true, nil", exists, err)
+	}
+	if _, err := repo.tryGit("show-ref", "--verify", "--quiet", "refs/tags/rel/c"); err == nil {
+		t.Error("misplaced tag rel/c still exists")
+	}
+}
+
+func TestGitRefExists(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	// 空仓库还没有 HEAD。
+	if exists, err := gitRefExists(ctx, repo.dir, "HEAD"); err != nil || exists {
+		t.Fatalf("empty repo HEAD exists = %v, %v, want false, nil", exists, err)
+	}
+
+	repo.write("a.txt", "1\n")
+	repo.commit("first")
+	repo.git("branch", "feature")
+
+	if exists, err := gitRefExists(ctx, repo.dir, "HEAD"); err != nil || !exists {
+		t.Fatalf("HEAD exists = %v, %v, want true, nil", exists, err)
+	}
+	if exists, err := gitRefExists(ctx, repo.dir, "refs/heads/feature"); err != nil || !exists {
+		t.Fatalf("refs/heads/feature exists = %v, %v, want true, nil", exists, err)
+	}
+	// 大小写敏感：即使在大小写不敏感文件系统上也不能把 feature 误判成 Feature。
+	if exists, err := gitRefExists(ctx, repo.dir, "refs/heads/Feature"); err != nil || exists {
+		t.Fatalf("refs/heads/Feature exists = %v, %v, want false, nil", exists, err)
 	}
 }
 
@@ -1690,6 +2022,74 @@ func TestGitStageUnstageDiscard(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(repo.dir, "new.txt")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("new.txt still exists after staged discard, err = %v", err)
+	}
+
+	changes, err = GitLocalChanges(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(changes) != 0 {
+		t.Errorf("final changes = %+v, want none", changes)
+	}
+}
+
+func TestGitDiscardCaseOnlyRename(t *testing.T) {
+	repo := newTestRepo(t)
+	ctx := context.Background()
+
+	repo.write("foo.txt", "hello\n")
+	repo.write("dir/a.txt", "nested\n")
+	repo.commit("base")
+
+	hasEntry := func(dir, name string) bool {
+		t.Helper()
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			if entry.Name() == name {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 同目录纯大小写重命名后丢弃，不能把文件删掉，且文件名恢复为原大小写。
+	repo.git("mv", "foo.txt", "Foo.txt")
+	changes, err := GitLocalChanges(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := changeFor(t, changes, ScopeStaged, "Foo.txt")
+	if change.OldPath != "foo.txt" {
+		t.Fatalf("staged rename = %+v, want OldPath foo.txt", change)
+	}
+	if err := GitDiscard(ctx, repo.dir, change); err != nil {
+		t.Fatal(err)
+	}
+	if !hasEntry(repo.dir, "foo.txt") {
+		t.Error("foo.txt missing or wrong case after discard")
+	}
+	if got := repo.read("foo.txt"); got != "hello\n" {
+		t.Errorf("foo.txt = %q, want %q", got, "hello\n")
+	}
+
+	// 目录前缀纯大小写重命名后丢弃，目录名与文件均恢复为原大小写。
+	repo.git("mv", "dir/a.txt", "Dir/a.txt")
+	changes, err = GitLocalChanges(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change = changeFor(t, changes, ScopeStaged, "Dir/a.txt")
+	if change.OldPath != "dir/a.txt" {
+		t.Fatalf("staged dir rename = %+v, want OldPath dir/a.txt", change)
+	}
+	if err := GitDiscard(ctx, repo.dir, change); err != nil {
+		t.Fatal(err)
+	}
+	if !hasEntry(repo.dir, "dir") || !hasEntry(filepath.Join(repo.dir, "dir"), "a.txt") {
+		t.Error("dir/a.txt missing or wrong case after discard")
 	}
 
 	changes, err = GitLocalChanges(ctx, repo.dir)

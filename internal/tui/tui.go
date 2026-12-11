@@ -967,7 +967,7 @@ func (t *TUI) setupUI() tview.Primitive {
 		SetFocusFunc(func() { t.setFocusBorder(refList.Box, true) }).
 		SetBlurFunc(func() { t.setFocusBorder(refList.Box, false) })
 
-	// 空格 checkout 分支或标签、应用 stash，d 删除引用，目录切换展开状态。
+	// 空格 checkout 分支或标签、应用 stash，d 删除引用，r 重命名本地分支或标签，目录切换展开状态。
 	// TreeView 默认把空格当选中，必须在这里先截获。
 	refList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		if event.Key() != tcell.KeyRune {
@@ -993,6 +993,9 @@ func (t *TUI) setupUI() tview.Primitive {
 			return nil
 		case keymap.refDelete:
 			t.deleteRef(node)
+			return nil
+		case keymap.refRename:
+			t.renameRef(node)
 			return nil
 		case keymap.refInclude:
 			t.toggleRefInclude(node)
@@ -1347,7 +1350,7 @@ func (t *TUI) setupTasks() {
 		Key: func(req checkoutRequest) string { return req.name() },
 		Run: func(ctx context.Context, req checkoutRequest) (string, error) {
 			if req.tag.Name != "" {
-				return core.GitCheckout(ctx, req.repo.Path, req.tag.Name)
+				return core.GitCheckoutTag(ctx, req.repo.Path, req.tag)
 			}
 			return core.GitCheckoutBranch(ctx, req.repo.Path, req.branch)
 		},
@@ -1413,6 +1416,27 @@ func (t *TUI) setupTasks() {
 		Post:      post,
 		OnRunning: t.showDeleteRunning,
 		OnResult:  t.showDelete,
+		NoCache:   true,
+		Exclusive: true,
+	})
+
+	t.tasks.rename = async.New(async.Config[string, renameRequest]{
+		Key: func(req renameRequest) string {
+			kind := "branch"
+			if req.tag.Name != "" {
+				kind = "tag"
+			}
+			return kind + "\x00" + req.name() + "\x00" + req.newName
+		},
+		Run: func(ctx context.Context, req renameRequest) (string, error) {
+			if req.tag.Name != "" {
+				return core.GitRenameTag(ctx, req.repo.Path, req.tag, req.newName)
+			}
+			return core.GitRenameBranch(ctx, req.repo.Path, req.branch, req.newName)
+		},
+		Post:      post,
+		OnRunning: t.showRenameRunning,
+		OnResult:  t.showRename,
 		NoCache:   true,
 		Exclusive: true,
 	})
@@ -2444,6 +2468,57 @@ func (t *TUI) deleteRef(node *tview.TreeNode) {
 		})
 
 	t.setupPrompt(page, prompt)
+}
+
+// renameRef 弹出输入框，重命名选中的本地分支或标签。
+func (t *TUI) renameRef(node *tview.TreeNode) {
+	if t.tasks.rename == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
+		return
+	}
+
+	var label, message, oldName string
+	switch ref := node.GetReference().(type) {
+	case core.Branch:
+		if ref.Remote {
+			t.statusDone("rename", "cannot rename remote branch: "+ref.Name)
+			return
+		}
+		label = "Branch name "
+		message = "Rename branch " + ref.Name
+		oldName = ref.Name
+	case core.Tag:
+		label = "Tag name "
+		message = "Rename tag " + ref.Name
+		oldName = ref.Name
+	default:
+		return
+	}
+
+	const page = "rename-ref"
+
+	prompt := newModalForm(80).
+		SetText(message).
+		SetLabel(label).
+		SetInputText(oldName).
+		SetButtons([]string{"Cancel", "Rename"})
+
+	prompt.SetDoneFunc(func(buttonIndex int, _ string) {
+		name := ""
+		if buttonIndex == 1 {
+			name = strings.TrimSpace(prompt.GetInputText())
+			if name == "" {
+				return
+			}
+		}
+		t.promptVisible = false
+		t.closePopup(page)
+		if buttonIndex == 1 && name != oldName {
+			t.executeRename(node, name)
+		}
+	})
+
+	t.promptVisible = true
+	t.openPopup(page, prompt, prompt)
 }
 
 // refreshCommit 刷新选中 commit 的信息，并异步请求文件列表。
@@ -4506,6 +4581,61 @@ func (t *TUI) deleteOpLabel(req deleteRequest, done bool) string {
 		return "deleted " + noun + req.name()
 	}
 	return "deleting " + noun + req.name()
+}
+
+// MARK: rename
+
+// executeRename 通过节点引用取分支或标签并强制执行，保证每次重命名都真正执行 git 命令。
+func (t *TUI) executeRename(node *tview.TreeNode, newName string) {
+	switch ref := node.GetReference().(type) {
+	case core.Branch:
+		t.tasks.rename.Execute(renameRequest{repo: t.Repo, branch: ref, newName: newName})
+	case core.Tag:
+		t.tasks.rename.Execute(renameRequest{repo: t.Repo, tag: ref, newName: newName})
+	}
+}
+
+func (t *TUI) showRenameRunning(req renameRequest) {
+	t.statusStart("rename", t.renameOpLabel(req, false))
+}
+
+func (t *TUI) showRename(req renameRequest, ref string, err error) {
+	if err != nil {
+		// git 的错误可能是多行，压成一行避免撑坏单行 statusBar。
+		message := strings.Join(strings.Fields(err.Error()), " ")
+		prefix := "rename branch failed: "
+		if req.tag.Name != "" {
+			prefix = "rename tag failed: "
+		}
+		t.statusDone("rename", prefix+message)
+		return
+	}
+
+	// 本地分支若参与提交过滤，将过滤状态迁移到新分支名，避免刷新时被 prune 清掉。
+	if req.branch.Name != "" {
+		if mode, ok := t.RefSelection[req.branch.Name]; ok {
+			delete(t.RefSelection, req.branch.Name)
+			t.RefSelection[ref] = mode
+		}
+	}
+
+	t.statusDone("rename", t.renameOpLabel(req, true))
+
+	// refs 刷新后选中重命名后的引用；commit 列表里的引用装饰和 HEAD 标记也随之更新。
+	t.pendingRef = pendingValue(ref)
+	t.reload(scopeRefs | scopeCommits)
+}
+
+// renameOpLabel 返回重命名操作的进行中/完成文案。
+func (t *TUI) renameOpLabel(req renameRequest, done bool) string {
+	noun := "branch "
+	if req.tag.Name != "" {
+		noun = "tag "
+	}
+	if done {
+		return "renamed " + noun + req.name() + " to " + req.newName
+	}
+	return "renaming " + noun + req.name() + " to " + req.newName
 }
 
 // MARK: stash

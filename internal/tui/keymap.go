@@ -25,6 +25,7 @@ var keymap = struct {
 
 	refPrimary     rune
 	refDelete      rune
+	refRename      rune
 	refFastForward rune
 	refInclude     rune
 	refExclude     rune
@@ -92,6 +93,7 @@ var keymap = struct {
 
 	refPrimary:     ' ',
 	refDelete:      'd',
+	refRename:      'r',
 	refFastForward: 'F',
 	refInclude:     'm',
 	refExclude:     'M',
@@ -181,6 +183,7 @@ var keyBindings = []struct {
 	{"Sidebar", []keyBinding{
 		{keyLabel(keymap.refPrimary), "Checkout branch or tag, apply stash"},
 		{keyLabel(keymap.refDelete), "Delete branch, tag or stash"},
+		{keyLabel(keymap.refRename), "Rename local branch or tag"},
 		{keyLabel(keymap.refFastForward), "Fast-forward local branch from its upstream"},
 		{keyLabel(keymap.refInclude), "Show only commits of branch"},
 		{keyLabel(keymap.refExclude), "Hide commits of branch"},

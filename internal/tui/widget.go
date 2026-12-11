@@ -1084,6 +1084,14 @@ func (f *modalForm) SetLabel(label string) *modalForm {
 	return f
 }
 
+// SetInputText 设置输入框的初始内容；需在 SetLabel 之后调用。
+func (f *modalForm) SetInputText(text string) *modalForm {
+	if f.input != nil {
+		f.input.SetText(text)
+	}
+	return f
+}
+
 // GetInputText 返回输入框当前内容。
 func (f *modalForm) GetInputText() string {
 	if f.input == nil {
