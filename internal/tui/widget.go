@@ -1298,9 +1298,9 @@ func (f *modalForm) SetText(text string) *modalForm {
 }
 
 func (f *modalForm) SetLabel(label string) *modalForm {
+	// FieldWidth 保持默认的 0，让输入框自动占满弹窗右侧剩余宽度。
 	f.input = tview.NewInputField().
-		SetLabel(label).
-		SetFieldWidth(30)
+		SetLabel(label)
 	f.input.SetBackgroundColor(colorPopup.cell)
 	f.input.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		switch event.Key() {
