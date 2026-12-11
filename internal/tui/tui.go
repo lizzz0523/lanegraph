@@ -858,16 +858,18 @@ func (t *TUI) setupUI() tview.Primitive {
 		SetBadgeFunc(t.diffBadge).
 		SetContent(changeDiff)
 
-	commitSubject := tview.NewTextArea()
+	commitSubject := tview.NewTextArea().
+		SetPlaceholder("commit subject").
+		SetPlaceholderStyle(defaultStyle)
 
 	commitSubjectPanel := newPanelView().
-		SetTitle("commit subject").
 		SetContent(commitSubject)
 
-	commitDescription := tview.NewTextArea()
+	commitDescription := tview.NewTextArea().
+		SetPlaceholder("description").
+		SetPlaceholderStyle(defaultStyle)
 
 	commitDescriptionPanel := newPanelView().
-		SetTitle("description").
 		SetContent(commitDescription)
 
 	commitButton := tview.NewButton("Commit").
@@ -922,7 +924,9 @@ func (t *TUI) setupUI() tview.Primitive {
 		AddItem(changeListPanel, 40, 1, true).
 		AddItem(changeInfo, 0, 1, false)
 
-	refFilter := tview.NewTextArea()
+	refFilter := tview.NewTextArea().
+		SetPlaceholder("filter").
+		SetPlaceholderStyle(defaultStyle)
 
 	refFilter.SetChangedFunc(func() {
 		text := refFilter.GetText()
@@ -935,7 +939,6 @@ func (t *TUI) setupUI() tview.Primitive {
 	})
 
 	refFilterPanel := newPanelView().
-		SetTitle("filter").
 		SetContent(refFilter)
 
 	refList := newRefTree()

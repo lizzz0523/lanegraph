@@ -1715,15 +1715,19 @@ func newRewordForm(
 		SetBackgroundColor(colorPopup.cell).
 		SetContent(header)
 
-	newTextArea := func(title, text string, cursorAtTheEnd bool) (*tview.TextArea, *panelView) {
-		area := tview.NewTextArea().SetText(text, cursorAtTheEnd)
+	newTextArea := func(placeholder, text string, cursorAtTheEnd bool) (*tview.TextArea, *panelView) {
+		area := tview.NewTextArea().
+			SetText(text, cursorAtTheEnd).
+			SetPlaceholder(placeholder).
+			SetPlaceholderStyle(tcell.StyleDefault.
+				Foreground(colorMuted.cell).
+				Background(colorPopup.cell)).
+			SetTextStyle(tcell.StyleDefault.
+				Foreground(colorText.cell).
+				Background(colorPopup.cell)).
+			SetSelectedStyle(selectedStyle)
 		area.SetBackgroundColor(colorPopup.cell)
-		area.SetTextStyle(tcell.StyleDefault.
-			Foreground(colorText.cell).
-			Background(colorPopup.cell))
-		area.SetSelectedStyle(selectedStyle)
 		panel := newPanelView().
-			SetTitle(title).
 			SetBackgroundColor(colorPopup.cell).
 			SetContent(area)
 		return area, panel
