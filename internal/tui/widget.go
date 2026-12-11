@@ -1191,6 +1191,45 @@ func (v *refTree) offscreen(node *tview.TreeNode) bool {
 	return row < offset || row >= offset+height
 }
 
+// MARK: backdrop view
+
+// backdropView 垫在弹窗下方：把背后主界面的颜色压成统一暗灰，并吞掉非移动的鼠标事件，
+// 防止点击或滚轮穿透到下面的主界面。
+type backdropView struct {
+	*tview.Box
+}
+
+func newBackdropView() *backdropView {
+	return &backdropView{Box: tview.NewBox()}
+}
+
+func (b *backdropView) Draw(screen tcell.Screen) {
+	x, y, width, height := b.GetRect()
+	if width <= 0 || height <= 0 {
+		return
+	}
+
+	dimStyle := tcell.StyleDefault.
+		Foreground(colorMuted.cell).
+		Background(colorBackground.cell)
+	for row := y; row < y+height; row++ {
+		for col := x; col < x+width; col++ {
+			mainc, combc, _, _ := screen.GetContent(col, row)
+			screen.SetContent(col, row, mainc, combc, dimStyle)
+		}
+	}
+}
+
+func (b *backdropView) MouseHandler() func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(p tview.Primitive)) (consumed bool, capture tview.Primitive) {
+	return func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(p tview.Primitive)) (consumed bool, capture tview.Primitive) {
+		// 返回 consumed 会触发 tview 整屏重绘，鼠标移动不能在这里消费，改由主界面忽略。
+		if action == tview.MouseMove {
+			return false, nil
+		}
+		return true, nil
+	}
+}
+
 // MARK: modal form
 
 // modalForm 是居中的输入弹窗，布局和交互方式类似 tview.Modal。

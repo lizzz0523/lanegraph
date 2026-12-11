@@ -1635,24 +1635,14 @@ func (t *TUI) setupPrompt(name string, prompt *tview.Modal) {
 
 // openPopup 记录打开前的焦点，并把弹窗页面覆盖到主界面上。
 // page 是添加到 Pages 的容器，focus 是实际接收键盘的控件；两者相同时传同一个值。
-// 弹窗下面先垫一层透明挡板：鼠标事件先交给弹窗，弹窗内部没消费的事件由挡板吞掉，
-// 不会再落到主界面；否则 MouseLeftUp / MouseLeftClick 会穿透到下面的列表。
+// 弹窗下面先垫一层 backdropView：把背后主界面压暗，并吞掉弹窗未消费的鼠标事件，
+// 防止 MouseLeftUp / MouseLeftClick 等穿透到下面的列表。
 func (t *TUI) openPopup(name string, page, focus tview.Primitive) {
 	if t.returnFocus == nil {
 		t.returnFocus = t.app.GetFocus()
 	}
 
-	// 空 Flex 不清背景，挡板对绘制完全透明；Box 会铺满自己的背景色，不能用。
-	blocker := tview.NewFlex()
-	blocker.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
-		// MouseConsumed 会让 tview 整屏重绘，鼠标移动不能走这里，改由主界面忽略。
-		if action == tview.MouseMove {
-			return action, nil
-		}
-		return tview.MouseConsumed, nil
-	})
-
-	t.root.AddPage(name+"-blocker", blocker, true, true)
+	t.root.AddPage(name+"-backdrop", newBackdropView(), true, true)
 	t.root.AddPage(name, page, true, true)
 	t.app.SetFocus(focus)
 }
@@ -1661,7 +1651,7 @@ func (t *TUI) openPopup(name string, page, focus tview.Primitive) {
 // 打开时焦点为空时，回到当前 tab 的列表。
 func (t *TUI) closePopup(name string) {
 	t.root.RemovePage(name)
-	t.root.RemovePage(name + "-blocker")
+	t.root.RemovePage(name + "-backdrop")
 	if t.returnFocus != nil {
 		t.app.SetFocus(t.returnFocus)
 		t.returnFocus = nil
