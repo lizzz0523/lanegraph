@@ -103,6 +103,22 @@ func (r deleteRequest) name() string {
 	}
 }
 
+// renameRequest 是一次重命名引用操作，支持本地分支和标签。
+type renameRequest struct {
+	repo    core.Repo
+	branch  core.Branch
+	tag     core.Tag
+	newName string
+}
+
+// name 返回 task key 和状态栏文案使用的原引用名。
+func (r renameRequest) name() string {
+	if r.tag.Name != "" {
+		return r.tag.Name
+	}
+	return r.branch.Name
+}
+
 // stashRequest 是一次创建 stash 操作；subject 留空时使用 git 默认说明。
 type stashRequest struct {
 	repo             core.Repo
@@ -249,6 +265,7 @@ type tasks struct {
 	checkout *async.Task[string, checkoutRequest]
 	create   *async.Task[string, createRequest]
 	delete   *async.Task[string, deleteRequest]
+	rename   *async.Task[string, renameRequest]
 	stash    *async.Task[string, stashRequest]
 	apply    *async.Task[string, applyRequest]
 	sync     *async.Task[string, syncOpRequest]
@@ -274,6 +291,7 @@ func (ts *tasks) all() []async.TaskHandle {
 		ts.checkout,
 		ts.create,
 		ts.delete,
+		ts.rename,
 		ts.stash,
 		ts.apply,
 		ts.sync,
