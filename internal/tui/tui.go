@@ -1622,7 +1622,7 @@ func (t *TUI) setupPrompt(name string, prompt *tview.Modal) {
 	prompt.SetBackgroundColor(colorPopup.cell)
 	prompt.Box.SetBackgroundColor(colorPopup.cell)
 	prompt.Box.SetBorderStyle(tcell.StyleDefault.
-		Foreground(tview.Styles.BorderColor).
+		Foreground(colorAccent.cell).
 		Background(colorPopup.cell))
 	prompt.SetButtonBackgroundColor(colorPopup.cell)
 	prompt.SetButtonActivatedStyle(tcell.StyleDefault.

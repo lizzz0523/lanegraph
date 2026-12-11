@@ -1260,7 +1260,7 @@ func newModalForm(width int) *modalForm {
 		SetBorder(true).
 		SetBorderPadding(1, 1, 2, 2).
 		SetBorderStyle(tcell.StyleDefault.
-			Foreground(tview.Styles.BorderColor).
+			Foreground(colorAccent.cell).
 			Background(colorPopup.cell))
 
 	// 焦点在按钮上时 Esc 也要能关闭弹窗。
