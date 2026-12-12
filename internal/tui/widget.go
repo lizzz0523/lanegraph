@@ -1794,9 +1794,9 @@ func newRewordForm(
 			SetContent(area)
 		return area, panel
 	}
-	subject, subjectPanel := newField("commit subject", commit.Subject, true)
+	subject, subjectPanel := newField("Commit Subject", commit.Subject, true)
 	// 多行 description 从开头显示；光标放在末尾会让文本框滚到最后一行，看起来像只取了一行。
-	description, descriptionPanel := newField("description", strings.Trim(commit.Body, "\r\n"), false)
+	description, descriptionPanel := newField("Description", strings.Trim(commit.Body, "\r\n"), false)
 
 	hint := tview.NewTextView().
 		SetDynamicColors(true).
@@ -1909,7 +1909,7 @@ func newHistoryView(
 	list.SetActivatedFunc(onActivate)
 
 	listPanel := newPanelView().
-		SetTitle("history").
+		SetTitle("History").
 		SetBackgroundColor(colorPopup.cell).
 		SetFocusBackgroundColor(colorPopupFocus.cell).
 		SetContent(list)
@@ -1961,7 +1961,7 @@ func newHistoryView(
 	})
 
 	diffPanel := newPanelView().
-		SetTitle("file diff: " + tview.Escape(path)).
+		SetTitle("File Diff: " + tview.Escape(path)).
 		SetBadgeFunc(diffBadge).
 		SetBackgroundColor(colorPopup.cell).
 		SetFocusBackgroundColor(colorPopupFocus.cell).
@@ -1996,13 +1996,13 @@ func newHistoryView(
 // SetCommits 用文件历史填充左侧列表并选中第一条；空历史在 diff 面板提示。
 func (v *historyView) SetCommits(commits []core.Commit) {
 	if len(commits) == 0 {
-		v.listPanel.SetTitle("history (0)")
+		v.listPanel.SetTitle("History (0)")
 		v.list.SetItems(nil)
 		v.diff.SetText(colorMuted.markup("(no history)"))
 		return
 	}
 
-	v.listPanel.SetTitle(fmt.Sprintf("history (%d)", len(commits)))
+	v.listPanel.SetTitle(fmt.Sprintf("History (%d)", len(commits)))
 	items := make([][]string, 0, len(commits))
 	for _, commit := range commits {
 		header := fmt.Sprintf("%s %s",
@@ -2017,21 +2017,21 @@ func (v *historyView) SetCommits(commits []core.Commit) {
 
 // SetError 清空历史列表并在 diff 面板显示错误。
 func (v *historyView) SetError(message string) {
-	v.listPanel.SetTitle("history")
+	v.listPanel.SetTitle("History")
 	v.list.SetItems(nil)
 	v.diff.SetText(colorDanger.markup("failed to load history:") + " " + tview.Escape(message))
 }
 
 // SetDiff 更新 diff 标题和正文，并回到顶部。
 func (v *historyView) SetDiff(path string, diff core.Diff) {
-	v.diffPanel.SetTitle("file diff: " + tview.Escape(path))
+	v.diffPanel.SetTitle("File Diff: " + tview.Escape(path))
 	v.diff.SetDiff(diff)
 	v.diff.ScrollToBeginning()
 }
 
 // SetText 在 diff 面板显示错误或占位文本。
 func (v *historyView) SetText(path, text string) {
-	v.diffPanel.SetTitle("file diff: " + tview.Escape(path))
+	v.diffPanel.SetTitle("File Diff: " + tview.Escape(path))
 	v.diff.SetText(text)
 	v.diff.ScrollToBeginning()
 }

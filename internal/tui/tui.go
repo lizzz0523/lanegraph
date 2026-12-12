@@ -710,7 +710,7 @@ func (t *TUI) setupUI() tview.Primitive {
 	})
 
 	fileListPanel := newPanelView().
-		SetTitle("commit files").
+		SetTitle("Commit Files").
 		SetContent(fileList)
 
 	fileDiff := newDiffView()
@@ -756,7 +756,7 @@ func (t *TUI) setupUI() tview.Primitive {
 	})
 
 	fileDiffPanel := newPanelView().
-		SetTitle("file diff").
+		SetTitle("File Diff").
 		SetBadgeFunc(t.diffBadge).
 		SetContent(fileDiff)
 
@@ -822,7 +822,7 @@ func (t *TUI) setupUI() tview.Primitive {
 	})
 
 	changeListPanel := newPanelView().
-		SetTitle("local changes").
+		SetTitle("Local Changes").
 		SetContent(changeList)
 
 	changeDiff := newDiffView()
@@ -874,7 +874,7 @@ func (t *TUI) setupUI() tview.Primitive {
 	})
 
 	changeDiffPanel := newPanelView().
-		SetTitle("file diff").
+		SetTitle("File Diff").
 		SetBadgeFunc(t.diffBadge).
 		SetContent(changeDiff)
 
@@ -892,8 +892,8 @@ func (t *TUI) setupUI() tview.Primitive {
 		return area, panel
 	}
 
-	commitSubject, commitSubjectPanel := newInputArea("commit subject")
-	commitDescription, commitDescriptionPanel := newInputArea("description")
+	commitSubject, commitSubjectPanel := newInputArea("Commit Subject")
+	commitDescription, commitDescriptionPanel := newInputArea("Description")
 
 	commitButton := tview.NewButton("Commit").
 		SetStyle(elementStyle).
@@ -954,7 +954,7 @@ func (t *TUI) setupUI() tview.Primitive {
 		AddItem(nil, 1, 0, false).
 		AddItem(changeInfoPanel, 0, 1, false)
 
-	refFilter, refFilterPanel := newInputArea("filter")
+	refFilter, refFilterPanel := newInputArea("Filter")
 
 	refFilter.SetChangedFunc(func() {
 		text := refFilter.GetText()
@@ -3845,7 +3845,7 @@ func (t *TUI) setCommits(commits []core.Commit) {
 		t.tasks.files.Cancel()
 		t.statusCancel("files")
 		t.commitInfo.SetText("")
-		t.fileListPanel.SetTitle("commit files")
+		t.fileListPanel.SetTitle("Commit Files")
 		t.fileList.SetRoot(tview.NewTreeNode(""))
 		t.clearFileDiff("no commits")
 		return
@@ -3950,18 +3950,18 @@ func (t *TUI) showFilesRunning(_ filesRequest) {
 }
 
 func (t *TUI) showFiles(_ filesRequest, changes []core.FileChange, err error) {
-	title := "commit files"
+	title := "Commit Files"
 	var fileRoot *tview.TreeNode
 	switch {
 	case err != nil:
 		fileRoot = tview.NewTreeNode("")
 		fileRoot.AddChild(tview.NewTreeNode(colorDanger.markup("error") + " " + tview.Escape(err.Error())))
 	case len(changes) == 0:
-		title = "commit files (0)"
+		title = "Commit Files (0)"
 		fileRoot = tview.NewTreeNode("")
 		fileRoot.AddChild(tview.NewTreeNode(colorMuted.markup("(no changes)")))
 	default:
-		title = fmt.Sprintf("commit files (%d)", len(changes))
+		title = fmt.Sprintf("Commit Files (%d)", len(changes))
 		fileRoot = buildFileTree(changes, "", t.selectedStyle)
 	}
 	t.fileListPanel.SetTitle(title)
@@ -4094,7 +4094,7 @@ func (t *TUI) applyChanges(changes []core.FileChange, previous core.FileChange, 
 	// 即使没有变更也保留分组 header，和初始化时的占位树保持一致，
 	// 避免第一次切到本页时列表从两组 header 跳成一行占位文本。
 	changeRoot := buildLocalTree(changes, t.changeFolderExpanded, t.selectedStyle, t.headerStyle)
-	t.changeListPanel.SetTitle(fmt.Sprintf("local changes (%d)", len(changes)))
+	t.changeListPanel.SetTitle(fmt.Sprintf("Local Changes (%d)", len(changes)))
 	t.changeList.SetRoot(changeRoot)
 
 	if len(changes) == 0 {
@@ -4124,7 +4124,7 @@ func (t *TUI) applyChanges(changes []core.FileChange, previous core.FileChange, 
 func (t *TUI) applyChangesError(err error) {
 	changeRoot := tview.NewTreeNode("")
 	changeRoot.AddChild(tview.NewTreeNode(colorDanger.markup("error") + " " + tview.Escape(err.Error())))
-	t.changeListPanel.SetTitle("local changes")
+	t.changeListPanel.SetTitle("Local Changes")
 	t.changeList.SetRoot(changeRoot)
 	// 失败由 Task 记录，下次请求本地变更时会重试。
 	t.LocalChanges = nil
@@ -4293,7 +4293,7 @@ func (t *TUI) setDiffText(panel *panelView, view *diffView, slot string, change 
 
 // setDiffTitle 更新 diff 面板标题；文件变化时回到顶部。
 func (t *TUI) setDiffTitle(panel *panelView, view *diffView, change core.FileChange) {
-	title := "file diff: " + tview.Escape(change.Path)
+	title := "File Diff: " + tview.Escape(change.Path)
 	if panel.GetTitle() != title {
 		view.ScrollToBeginning()
 	}
@@ -4302,7 +4302,7 @@ func (t *TUI) setDiffTitle(panel *panelView, view *diffView, change core.FileCha
 
 func (t *TUI) clearDiff(panel *panelView, view *diffView, slot, message string) {
 	t.statusDone(slot, message)
-	panel.SetTitle("file diff")
+	panel.SetTitle("File Diff")
 	view.SetReference(nil)
 	if message == "" {
 		view.SetText("")
