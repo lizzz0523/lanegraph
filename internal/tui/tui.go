@@ -1755,15 +1755,6 @@ func (t *TUI) focusOnScrollTree(p scrollFocusable, onClick func()) {
 	})
 }
 
-// setRefFilter 同步过滤框文字和状态；不触发重建，由调用方决定何时刷新。
-func (t *TUI) setRefFilter(text string) {
-	t.refFilterText = text
-	if t.refFilter != nil {
-		// ChangedFunc 会看到控件文本和状态相同而直接返回。
-		t.refFilter.SetText(text, false)
-	}
-}
-
 // MARK: event
 
 // quit 先停止 Task，再等后台 goroutine 退出，最后停止事件循环。
@@ -2090,6 +2081,15 @@ func (t *TUI) toggleWorktreeLock(node *tview.TreeNode) {
 		return
 	}
 	t.executeWorktreeLock(worktree, !worktree.Locked)
+}
+
+// setRefFilter 同步过滤框文字和状态；不触发重建，由调用方决定何时刷新。
+func (t *TUI) setRefFilter(text string) {
+	t.refFilterText = text
+	if t.refFilter != nil {
+		// ChangedFunc 会看到控件文本和状态相同而直接返回。
+		t.refFilter.SetText(text, false)
+	}
 }
 
 // refreshRefs 按当前 Branches / Tags / Stashes 重建引用树；selected 为要选中的引用名，
