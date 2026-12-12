@@ -3055,12 +3055,7 @@ func (t *TUI) openCommit() {
 		SetWrap(true).
 		SetText(renderCommitFull(commit))
 
-	// TextView 会用自己的背景色重刷内容区。
-	view.SetBackgroundColor(colorPopup.cell)
-
 	viewPanel := newPanelView().
-		SetBackgroundColor(colorPopup.cell).
-		SetFocusBackgroundColor(colorPopupFocus.cell).
 		SetContent(view)
 
 	// 弹窗铺满 mainPage 所在区域，左右各留 42 列、上下各留 15 行。
@@ -3470,13 +3465,13 @@ func (t *TUI) openHelp() {
 		SetScrollable(true).
 		SetWrap(false).
 		SetText(renderKeyBindings())
-	help.SetBackgroundColor(colorPopupFocus.cell)
+	help.SetBackgroundColor(colorPanelFocus.cell)
 
 	hint := tview.NewTextView().
 		SetDynamicColors(true).
 		SetTextAlign(tview.AlignCenter).
 		SetText(colorMuted.markup("j/k or ↑/↓ scroll · esc/q close"))
-	hint.SetBackgroundColor(colorPopupFocus.cell)
+	hint.SetBackgroundColor(colorPanelFocus.cell)
 
 	// 提示固定在顶部，只有下面的快捷键列表随内容滚动；提示上下各留一行空行。
 	body := tview.NewFlex().SetDirection(tview.FlexRow).
@@ -3486,7 +3481,7 @@ func (t *TUI) openHelp() {
 
 	bodyPanel := newPanelView().
 		SetPadding(1, 3, 3).
-		SetBackgroundColor(colorPopupFocus.cell).
+		SetBackgroundColor(colorPanelFocus.cell).
 		SetContent(body)
 
 	// 左右按比例留白，窄终端下也能保留足够的说明宽度。

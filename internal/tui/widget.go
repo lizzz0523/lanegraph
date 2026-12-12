@@ -1615,16 +1615,13 @@ func newRebaseForm(
 		SetWrap(true).
 		SetTextAlign(tview.AlignCenter).
 		SetText(message)
-	header.SetBackgroundColor(colorElement.cell)
 
 	headerPanel := newPanelView().
 		SetFocusable(false).
-		SetBackgroundColor(colorElement.cell).
 		SetContent(header)
 
 	// 中间列表复用 commit list 的渲染和交互，只在每行最左侧加一列动作。
 	list := newListView(selectedStyle, tcell.StyleDefault)
-	list.SetBackgroundColor(colorElement.cell)
 	list.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		switch event.Key() {
 		case tcell.KeyLeft:
@@ -1653,8 +1650,6 @@ func newRebaseForm(
 	})
 
 	listPanel := newPanelView().
-		SetBackgroundColor(colorElement.cell).
-		SetFocusBackgroundColor(colorElementFocus.cell).
 		SetContent(list)
 
 	// 底部与 rebase 弹窗一样上下排列：提示在上，按钮在下并居中。
@@ -1795,11 +1790,9 @@ func newRewordForm(
 		SetWrap(true).
 		SetTextAlign(tview.AlignCenter).
 		SetText(message)
-	header.SetBackgroundColor(colorElement.cell)
 
 	headerPanel := newPanelView().
 		SetFocusable(false).
-		SetBackgroundColor(colorElement.cell).
 		SetContent(header)
 
 	newField := func(placeholder, text string, cursorAtTheEnd bool) (*textArea, *panelView) {
@@ -1929,22 +1922,15 @@ func newHistoryView(
 	// item 之间留一个空行，选中背景只覆盖 item 自身。
 	list.SetGap(1)
 
-	list.SetBackgroundColor(colorElement.cell)
-
 	list.SetSelectedFunc(onSelect)
 	list.SetActivatedFunc(onActivate)
 
 	listPanel := newPanelView().
 		SetTitle("History").
-		SetBackgroundColor(colorElement.cell).
-		SetFocusBackgroundColor(colorElementFocus.cell).
 		SetContent(list)
 
 	diff := newDiffView()
 	diff.SetText(colorMuted.markup("loading…"))
-
-	// TextView 重写了 SetBackgroundColor 以同步文字背景，必须直接调用。
-	diff.SetBackgroundColor(colorElement.cell)
 
 	diffWidth := 0
 	diff.SetDrawFunc(func(_ tcell.Screen, _, _, _, _ int) (int, int, int, int) {
@@ -1989,8 +1975,6 @@ func newHistoryView(
 	diffPanel := newPanelView().
 		SetTitle("File Diff: " + tview.Escape(path)).
 		SetBadgeFunc(diffBadge).
-		SetBackgroundColor(colorElement.cell).
-		SetFocusBackgroundColor(colorElementFocus.cell).
 		SetContent(diff)
 
 	content := tview.NewFlex().
@@ -2081,13 +2065,12 @@ func newConsoleView(log *core.DebugLog, stats *core.RepaintStats) *consoleView {
 
 	chartPanel := newPanelView().
 		SetFocusable(false).
-		SetBackgroundColor(colorElement.cell).
 		SetContent(newRepaintChart(stats))
 
 	text := newConsoleLog(log)
 
 	textPanel := newPanelView().
-		SetBackgroundColor(colorElement.cell).
+		SetBackgroundColor(colorPanel.cell).
 		SetContent(text)
 
 	// 顶部留一行，重绘柱状图固定在日志上方，日志占据剩余空间。
@@ -2132,8 +2115,6 @@ func newConsoleLog(log *core.DebugLog) *consoleLog {
 		textView: text,
 		log:      log,
 	}
-	// TextView 会用自己的背景色重刷内容区。
-	w.SetBackgroundColor(colorElement.cell)
 
 	return w
 }
@@ -2180,9 +2161,7 @@ type repaintChart struct {
 var repaintBlocks = [...]rune{' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'}
 
 func newRepaintChart(stats *core.RepaintStats) *repaintChart {
-	c := &repaintChart{Box: tview.NewBox(), stats: stats}
-	c.SetBackgroundColor(colorElement.cell)
-	return c
+	return &repaintChart{Box: tview.NewBox(), stats: stats}
 }
 
 // Draw 画一行统计信息和若干行柱状图。

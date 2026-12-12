@@ -46,14 +46,13 @@ var (
 	colorInfo      = hexColor(0x7b9fd8)
 	colorSpecial   = hexColor(0xb590d4)
 
-	// 层级背景色（画布 -> 面板 -> 浮层 -> 控件 -> 选中）
+	// 层级背景色（画布 -> 浮层 -> 面板 -> 控件 -> 选中）
 	colorCanvas       = hexColor(0x0d0e12)
-	colorPanel        = hexColor(0x15171d)
-	colorPanelFocus   = hexColor(0x1b1e26)
-	colorPopup        = hexColor(0x191c24)
-	colorPopupFocus   = hexColor(0x1f232d)
-	colorElement      = hexColor(0x1f232e)
-	colorElementFocus = hexColor(0x252a37)
+	colorPopup        = hexColor(0x13151b)
+	colorPanel        = hexColor(0x181b23)
+	colorPanelFocus   = hexColor(0x1e222c)
+	colorElement      = hexColor(0x222632)
+	colorElementFocus = hexColor(0x282d3b)
 	colorSelection    = hexColor(0x2e3446)
 	colorHighlight    = hexColor(0x1d333a)
 	colorOnAccent     = hexColor(0x0d0e12)
