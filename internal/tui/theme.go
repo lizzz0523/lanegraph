@@ -48,12 +48,12 @@ var (
 
 	// 层级背景色（画布 -> 浮层 -> 面板 -> 控件 -> 选中）
 	colorCanvas       = hexColor(0x0d0e12)
-	colorPopup        = hexColor(0x13151b)
-	colorPanel        = hexColor(0x181b23)
-	colorPanelFocus   = hexColor(0x1e222c)
-	colorElement      = hexColor(0x222632)
-	colorElementFocus = hexColor(0x282d3b)
-	colorSelection    = hexColor(0x2e3446)
+	colorPopup        = hexColor(0x171a22)
+	colorPanel        = hexColor(0x1d202a)
+	colorPanelFocus   = hexColor(0x232734)
+	colorElement      = hexColor(0x282d3b)
+	colorElementFocus = hexColor(0x2f3546)
+	colorSelection    = hexColor(0x363e52)
 	colorHighlight    = hexColor(0x1d333a)
 	colorOnAccent     = hexColor(0x0d0e12)
 	colorTransparent  = themeColor{cell: tcell.ColorNone}

@@ -1618,6 +1618,7 @@ func newRebaseForm(
 
 	headerPanel := newPanelView().
 		SetFocusable(false).
+		SetBackgroundColor(colorPopup.cell).
 		SetContent(header)
 
 	// 中间列表复用 commit list 的渲染和交互，只在每行最左侧加一列动作。
@@ -1687,7 +1688,6 @@ func newRebaseForm(
 	parts := tview.NewFlex().
 		SetDirection(tview.FlexRow).
 		AddItem(headerPanel, 5, 0, false).
-		AddItem(nil, 1, 0, false).
 		AddItem(listPanel, 0, 1, true).
 		AddItem(footerPanel, 5, 0, false)
 	parts.Box = tview.NewBox().SetBackgroundColor(colorPopup.cell)
@@ -1793,6 +1793,7 @@ func newRewordForm(
 
 	headerPanel := newPanelView().
 		SetFocusable(false).
+		SetBackgroundColor(colorPopup.cell).
 		SetContent(header)
 
 	newField := func(placeholder, text string, cursorAtTheEnd bool) (*textArea, *panelView) {
@@ -1852,7 +1853,6 @@ func newRewordForm(
 	parts := tview.NewFlex().
 		SetDirection(tview.FlexRow).
 		AddItem(headerPanel, 5, 0, false).
-		AddItem(nil, 1, 0, false).
 		AddItem(subjectPanel, 3, 0, false).
 		AddItem(nil, 1, 0, false).
 		AddItem(descriptionPanel, 0, 1, true).
