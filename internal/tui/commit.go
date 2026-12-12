@@ -480,13 +480,22 @@ func renderCommitFull(commit core.Commit) string {
 		return ""
 	}
 
+	// 正文每行左右各加一个空格，和顶部信息行错开。
+	indent := func(text string) string {
+		lines := strings.Split(text, "\n")
+		for i, line := range lines {
+			lines[i] = " " + line + " "
+		}
+		return strings.Join(lines, "\n")
+	}
+
 	text := fmt.Sprintf("%s %s  %s",
 		colorAccent.markup(tview.Escape(commit.Author)),
 		colorMuted.markup(commit.Date.Format("Jan _2, 2006 15:04:05 -0700")),
 		colorHash.markup(commit.Hash))
-	text += "\n\n" + colorText.markup(tview.Escape(commit.Subject), true)
+	text += "\n\n" + colorText.markup(indent(tview.Escape(commit.Subject)), true)
 	if body := strings.Trim(commit.Body, "\r\n"); body != "" {
-		text += "\n\n" + tview.Escape(body)
+		text += "\n\n" + indent(tview.Escape(body))
 	}
 	return text
 }
