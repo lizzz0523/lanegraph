@@ -181,6 +181,7 @@ func (t *TUI) Run() error {
 		SetBeforeDrawFunc(screen.beforeDraw).
 		SetRoot(t.setupUI(), true).
 		EnableMouse(true)
+	defer screen.resetBackground()
 
 	// 鼠标移动只用来驱动树列表的跑马灯，其它鼠标事件原样放行。
 	// 滚轮滚动时指针不动，不会产生 MouseMove，需要在这里主动取消跑马灯；
@@ -424,83 +425,6 @@ func (t *TUI) Run() error {
 		fmt.Fprintln(os.Stderr, "lanegraph: "+t.quitReason)
 	}
 	return err
-}
-
-// drawInterval 是两次整屏绘制之间的最短间隔，约一帧。
-const drawInterval = 16 * time.Millisecond
-
-// tuiScreen 限制整屏绘制的频率。tview 每处理一个鼠标事件都会同步整屏重绘，
-// 快速滚轮时事件产生得比绘制快，在队列里积压，反向滚动要等旧事件处理完才有反应。
-// 合并成每帧最多绘制一次后，积压的事件只改滚动位置，队列很快就能排空。
-type tuiScreen struct {
-	tcell.Screen
-
-	app     *tview.Application
-	pending bool      // 已安排补画，期间不再重复排队
-	skipped bool      // 本次绘制被跳过，紧接着的 Show 也要跳过
-	last    time.Time // 上次整屏绘制的时间，同时作为本帧耗时起点
-
-	// 重绘统计回调；tuiScreen 只上报原始时间，不做聚合，非 Debug 模式下由 Session 直接返回。
-	onRequest func(at time.Time, skipped bool)
-	onFrame   func(start, drawn, flushed time.Time)
-	// onFocus 接收终端窗口的焦点变化，在 tview 的事件 goroutine 调用。
-	onFocus func(focused bool)
-}
-
-// Init 在初始化后开启焦点上报：tview 对预设的 screen 只会补开鼠标和粘贴。
-func (s *tuiScreen) Init() error {
-	if err := s.Screen.Init(); err != nil {
-		return err
-	}
-	s.Screen.EnableFocus()
-	return nil
-}
-
-// PollEvent 把焦点事件转给 onFocus；事件照常返回，tview 会忽略它。
-func (s *tuiScreen) PollEvent() tcell.Event {
-	event := s.Screen.PollEvent()
-	if focus, ok := event.(*tcell.EventFocus); ok && s.onFocus != nil {
-		s.onFocus(focus.Focused)
-	}
-	return event
-}
-
-// beforeDraw 作为 BeforeDrawFunc：距上次绘制不足一帧时跳过本次绘制，并安排到期后补画。
-// 它和 Show 都只在主循环里调用，字段无需加锁。
-func (s *tuiScreen) beforeDraw(tcell.Screen) bool {
-	if wait := drawInterval - time.Since(s.last); wait > 0 {
-		s.skipped = true
-		if s.onRequest != nil {
-			s.onRequest(time.Now(), true)
-		}
-		if !s.pending {
-			s.pending = true
-			time.AfterFunc(wait, func() {
-				s.app.QueueUpdateDraw(func() { s.pending = false })
-			})
-		}
-		return true
-	}
-	s.last = time.Now()
-	if s.onRequest != nil {
-		s.onRequest(s.last, false)
-	}
-	return false
-}
-
-// Show 在跳过绘制时不刷新：tview 绘制前已清空缓冲，此时刷新会闪出空白。
-func (s *tuiScreen) Show() {
-	if s.skipped {
-		s.skipped = false
-		return
-	}
-	if s.onFrame == nil {
-		s.Screen.Show()
-		return
-	}
-	drawn := time.Now()
-	s.Screen.Show()
-	s.onFrame(s.last, drawn, time.Now())
 }
 
 // MARK: setup
