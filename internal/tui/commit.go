@@ -277,8 +277,6 @@ func renderGraph(commits []core.Commit, graph core.Graph, showRefs bool) []strin
 		}
 
 		var out strings.Builder
-		// graph 左侧多留一格，避免线贴住面板边缘。
-		out.WriteString(" ")
 		cells := make([]cell, graph.LaneCount)
 
 		inRange := func(i int) bool {
@@ -393,6 +391,15 @@ func renderGraph(commits []core.Commit, graph core.Graph, showRefs bool) []strin
 		lines = append(lines, out.String())
 	}
 
+	return lines
+}
+
+// renderCommitGraph 渲染 commit 列表的行；左侧多留一格，避免 graph 线贴住面板边缘。
+func renderCommitGraph(commits []core.Commit) []string {
+	lines := renderGraph(commits, core.ComputeGraph(commits), true)
+	for i, line := range lines {
+		lines[i] = " " + line
+	}
 	return lines
 }
 

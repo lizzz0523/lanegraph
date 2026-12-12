@@ -557,7 +557,7 @@ func (t *TUI) setupUI() tview.Primitive {
 
 	// tasks 尚未就绪，初始化时直接填充列表，不走 setCommits。
 	t.Commits = t.displayCommits()
-	commitList.SetLines(renderGraph(t.Commits, core.ComputeGraph(t.Commits), true))
+	commitList.SetLines(renderCommitGraph(t.Commits))
 
 	commitList.SetSelectedFunc(func() {
 		t.refreshCommit("")
@@ -3757,7 +3757,7 @@ func (t *TUI) setCommits(commits []core.Commit) {
 	}
 
 	t.Commits = commits
-	t.commitList.SetLines(renderGraph(commits, core.ComputeGraph(commits), true))
+	t.commitList.SetLines(renderCommitGraph(commits))
 	// 刷新后 compare 可能已不存在（rebase/切分支），按 hash 重新确认。
 	t.syncCompare()
 

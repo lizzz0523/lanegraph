@@ -1736,7 +1736,7 @@ func (f *rebaseForm) SetActions(actions []core.RebaseAction) {
 		case core.RebaseDrop:
 			color = colorDanger
 		}
-		rows[i] = color.markup(label) + " " + line
+		rows[i] = " " + color.markup(label) + " " + line
 	}
 	f.list.SetLines(rows)
 }
