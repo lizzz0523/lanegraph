@@ -143,13 +143,20 @@ func (p *panelView) SetFocusBackgroundColor(color tcell.Color) *panelView {
 	return p
 }
 
+// SetPadding 设置下、左、右内边距；顶部内边距固定为 1（用于放置 badge）。
+func (p *panelView) SetPadding(bottom, left, right int) *panelView {
+	p.Box.SetBorderPadding(1, bottom, left, right)
+	p.layout()
+	return p
+}
+
 // SetFocusable 控制标题和 badge 是否跟随内容控件的焦点状态高亮，以及点击内边距是否聚焦内容。
 func (p *panelView) SetFocusable(focusable bool) *panelView {
 	p.focusable = focusable
 	return p
 }
 
-// SetBadgeFunc 设置绘制在标题行右侧的加粗 badge；返回空串时不绘制。
+// SetBadgeFunc 设置面板右侧的加粗 badge；有标题时画在标题行右侧，无标题时画在顶部内边距右侧，返回空串时不绘制。
 func (p *panelView) SetBadgeFunc(handler func() string) *panelView {
 	p.badge = handler
 	return p
@@ -161,7 +168,7 @@ func (p *panelView) SetRect(x, y, width, height int) {
 }
 
 func (p *panelView) Draw(screen tcell.Screen) {
-	_, _, width, height := p.GetRect()
+	x, y, width, height := p.GetRect()
 	if width <= 0 || height <= 0 {
 		return
 	}
@@ -178,21 +185,28 @@ func (p *panelView) Draw(screen tcell.Screen) {
 	}
 	p.Box.DrawForSubclass(screen, p)
 
+	badge := ""
 	if p.badge != nil {
-		if badge := p.badge(); badge != "" {
-			p.drawBadge(screen, badge, color)
-		}
+		badge = p.badge()
 	}
 
 	p.layout()
 	if p.GetTitle() != "" {
-		if _, _, tw, th := p.title.GetRect(); tw > 0 && th > 0 {
-			p.title.SetTextStyle(tcell.StyleDefault.
-				Foreground(color).
-				Background(bgColor).
-				Bold(true))
-			p.title.Draw(screen)
+		if tx, ty, tw, th := p.title.GetRect(); tw > 0 && th > 0 {
+			if badge != "" {
+				tw -= p.drawBadge(screen, tx, ty, tw, badge, color)
+			}
+			if tw > 0 {
+				p.title.SetRect(tx, ty, tw, th)
+				p.title.SetTextStyle(tcell.StyleDefault.
+					Foreground(color).
+					Background(bgColor).
+					Bold(true))
+				p.title.Draw(screen)
+			}
 		}
+	} else if badge != "" {
+		p.drawBadge(screen, x+1, y, width-2, badge, color)
 	}
 	if p.content != nil {
 		if _, _, cw, ch := p.content.GetRect(); cw > 0 && ch > 0 {
@@ -256,23 +270,22 @@ func (p *panelView) MouseHandler() func(action tview.MouseAction, event *tcell.E
 	}
 }
 
-// drawBadge 在顶部内边距右侧画加粗的 badge。
-func (p *panelView) drawBadge(screen tcell.Screen, badge string, color tcell.Color) {
-	x, y, width, _ := p.GetRect()
+// drawBadge 在指定区域的右侧画加粗的 badge，返回占用的列宽（含左侧 1 格间距）；空间不足时不画并返回 0。
+func (p *panelView) drawBadge(screen tcell.Screen, x, y, width int, badge string, color tcell.Color) int {
 	runes := []rune(badge)
-	// 终端太窄时不画，避免超出左右内边距。
-	if width-2 < len(runes) {
-		return
+	if width < len(runes) {
+		return 0
 	}
 
 	style := tcell.StyleDefault.
 		Foreground(color).
 		Background(p.GetBackgroundColor()).
 		Bold(true)
-	start := x + width - len(runes) - 1
+	start := x + width - len(runes)
 	for i, r := range runes {
 		screen.SetContent(start+i, y, r, nil, style)
 	}
+	return len(runes) + 1
 }
 
 func (p *panelView) applyBackground(color tcell.Color) {
@@ -1130,6 +1143,19 @@ func newTreeView() *treeView {
 		SetGraphics(false)}
 }
 
+// SetRoot 在设置根节点前把每个节点的文字背景改为透明，避免 tview.NewTreeNode 默认的
+// PrimitiveBackgroundColor 在面板聚焦切换底色时压住面板背景。
+func (v *treeView) SetRoot(root *tview.TreeNode) *treeView {
+	if root != nil {
+		root.Walk(func(node, _ *tview.TreeNode) bool {
+			node.SetTextStyle(node.GetTextStyle().Background(colorTransparent.cell))
+			return true
+		})
+	}
+	v.TreeView.SetRoot(root)
+	return v
+}
+
 func (v *treeView) Draw(screen tcell.Screen) {
 	v.TreeView.Draw(screen)
 
@@ -1589,11 +1615,11 @@ func newRebaseForm(
 		SetWrap(true).
 		SetTextAlign(tview.AlignCenter).
 		SetText(message)
-	header.SetBackgroundColor(colorPopup.cell)
+	header.SetBackgroundColor(colorElement.cell)
 
 	headerPanel := newPanelView().
 		SetFocusable(false).
-		SetBackgroundColor(colorPopup.cell).
+		SetBackgroundColor(colorElement.cell).
 		SetContent(header)
 
 	// 中间列表复用 commit list 的渲染和交互，只在每行最左侧加一列动作。
@@ -1668,8 +1694,8 @@ func newRebaseForm(
 		AddItem(headerPanel, 5, 0, false).
 		AddItem(nil, 1, 0, false).
 		AddItem(listPanel, 0, 1, true).
-		AddItem(nil, 1, 0, false).
 		AddItem(footerPanel, 5, 0, false)
+	parts.Box = tview.NewBox().SetBackgroundColor(colorPopup.cell)
 
 	inner := tview.NewFlex().
 		SetDirection(tview.FlexRow).
@@ -1769,11 +1795,11 @@ func newRewordForm(
 		SetWrap(true).
 		SetTextAlign(tview.AlignCenter).
 		SetText(message)
-	header.SetBackgroundColor(colorPopup.cell)
+	header.SetBackgroundColor(colorElement.cell)
 
 	headerPanel := newPanelView().
 		SetFocusable(false).
-		SetBackgroundColor(colorPopup.cell).
+		SetBackgroundColor(colorElement.cell).
 		SetContent(header)
 
 	newField := func(placeholder, text string, cursorAtTheEnd bool) (*textArea, *panelView) {
@@ -1837,8 +1863,8 @@ func newRewordForm(
 		AddItem(subjectPanel, 3, 0, false).
 		AddItem(nil, 1, 0, false).
 		AddItem(descriptionPanel, 0, 1, true).
-		AddItem(nil, 1, 0, false).
 		AddItem(footerPanel, 5, 0, false)
+	parts.Box = tview.NewBox().SetBackgroundColor(colorPopup.cell)
 
 	inner := tview.NewFlex().
 		SetDirection(tview.FlexRow).
@@ -1971,6 +1997,7 @@ func newHistoryView(
 		AddItem(listPanel, 40, 0, true).
 		AddItem(nil, 1, 0, false).
 		AddItem(diffPanel, 0, 1, false)
+	content.Box = tview.NewBox().SetBackgroundColor(colorPopup.cell)
 
 	inner := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(nil, 3, 0, false).
@@ -2054,7 +2081,7 @@ func newConsoleView(log *core.DebugLog, stats *core.RepaintStats) *consoleView {
 
 	chartPanel := newPanelView().
 		SetFocusable(false).
-		SetBackgroundColor(colorPopup.cell).
+		SetBackgroundColor(colorElement.cell).
 		SetContent(newRepaintChart(stats))
 
 	text := newConsoleLog(log)
@@ -2065,11 +2092,15 @@ func newConsoleView(log *core.DebugLog, stats *core.RepaintStats) *consoleView {
 		SetContent(text)
 
 	// 顶部留一行，重绘柱状图固定在日志上方，日志占据剩余空间。
-	inner := tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(nil, 3, 0, false).
+	parts := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(chartPanel, 6, 0, false).
 		AddItem(nil, 1, 0, false).
-		AddItem(textPanel, 0, 1, true).
+		AddItem(textPanel, 0, 1, true)
+	parts.Box = tview.NewBox().SetBackgroundColor(colorPopup.cell)
+
+	inner := tview.NewFlex().SetDirection(tview.FlexRow).
+		AddItem(nil, 3, 0, false).
+		AddItem(parts, 0, 1, true).
 		AddItem(nil, 3, 0, false)
 
 	v.view = tview.NewFlex().
@@ -2151,7 +2182,7 @@ var repaintBlocks = [...]rune{' ', '▁', '▂', '▃', '▄', '▅', '▆', '�
 
 func newRepaintChart(stats *core.RepaintStats) *repaintChart {
 	c := &repaintChart{Box: tview.NewBox(), stats: stats}
-	c.SetBackgroundColor(colorPopup.cell)
+	c.SetBackgroundColor(colorElement.cell)
 	return c
 }
 
@@ -2204,9 +2235,9 @@ func (c *repaintChart) Draw(screen tcell.Screen) {
 		avgDraw = float64(drawSum) / float64(frames) / float64(time.Millisecond)
 	}
 
-	header := fmt.Sprintf(" req %.0f/s · draw %.1fms · peak %.1fms", avgRate, avgDraw, float64(peak)/float64(time.Millisecond))
+	header := fmt.Sprintf("req %.0f/s · draw %.1fms · peak %.1fms", avgRate, avgDraw, float64(peak)/float64(time.Millisecond))
 	headerWidth := width
-	scaleLabel := fmt.Sprintf("max %.0f/s ", scale)
+	scaleLabel := fmt.Sprintf("max %.0f/s", scale)
 	if width >= tview.TaggedStringWidth(scaleLabel)+12 {
 		headerWidth = width - tview.TaggedStringWidth(scaleLabel) - 1
 		tview.Print(screen, scaleLabel, x, y, width, tview.AlignRight, colorMuted.cell)
@@ -2258,7 +2289,7 @@ func (c *repaintChart) Draw(screen tcell.Screen) {
 				continue
 			}
 
-			fg, bg := colorMuted.cell, colorPopup.cell
+			fg, bg := colorMuted.cell, c.GetBackgroundColor()
 			cellFill := totalFill
 			if frameFill > 0 {
 				fg = frameColor

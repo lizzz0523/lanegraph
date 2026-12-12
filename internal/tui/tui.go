@@ -644,6 +644,8 @@ func (t *TUI) setupUI() tview.Primitive {
 	})
 
 	commitListPanel := newPanelView().
+		SetTitle("All Commits").
+		SetPadding(0, 1, 1).
 		SetBadgeFunc(t.commitBadge).
 		SetContent(commitList)
 
@@ -767,11 +769,11 @@ func (t *TUI) setupUI() tview.Primitive {
 
 	commitPanel := tview.NewFlex().
 		SetDirection(tview.FlexRow).
-		AddItem(commitListPanel, 0, 1, true).
+		AddItem(commitListPanel, 0, 3, true).
 		AddItem(nil, 1, 0, false).
 		AddItem(commitInfoPanel, 4, 0, false).
 		AddItem(nil, 1, 0, false).
-		AddItem(commitDetail, 0, 2, false)
+		AddItem(commitDetail, 0, 4, false)
 
 	changeList := newTreeView()
 	changeList.SetRoot(buildLocalTree(nil, nil, selectedStyle, headerStyle))
@@ -1101,6 +1103,7 @@ func (t *TUI) setupUI() tview.Primitive {
 		AddItem(changeTab, 1, 0, false)
 
 	mainTabs := newPanelView().
+		SetPadding(1, 0, 0).
 		SetFocusable(false).
 		SetContent(tabList)
 
@@ -1118,7 +1121,6 @@ func (t *TUI) setupUI() tview.Primitive {
 		AddItem(worktreePanel, 0, 0, false).
 		AddItem(worktreeGap, 0, 0, false).
 		AddItem(refFilterPanel, 3, 0, false).
-		AddItem(nil, 1, 0, false).
 		AddItem(refListPanel, 0, 1, false)
 
 	content := tview.NewFlex().
@@ -3554,12 +3556,12 @@ func (t *TUI) openHelp() {
 
 	// 提示固定在顶部，只有下面的快捷键列表随内容滚动；提示上下各留一行空行。
 	body := tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(nil, 1, 0, false).
 		AddItem(hint, 1, 0, false).
 		AddItem(nil, 1, 0, false).
 		AddItem(help, 0, 1, true)
 
 	bodyPanel := newPanelView().
+		SetPadding(1, 3, 3).
 		SetBackgroundColor(colorPopupFocus.cell).
 		SetContent(body)
 
