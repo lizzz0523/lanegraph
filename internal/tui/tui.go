@@ -72,7 +72,6 @@ type TUI struct {
 	// root 包住整个界面，弹窗作为独立页面叠在 main 上，从而覆盖全屏。
 	root          *tview.Pages
 	sidebar       *tview.Flex
-	mainTabs      *panelView
 	mainPanels    *tview.Pages
 	changeTab     *tview.Button
 	commitTab     *tview.Button
@@ -80,6 +79,7 @@ type TUI struct {
 	worktreeList  *refTree
 	refFilter     *tview.TextArea
 	refList       *refTree
+	titleBar      *tview.TextView
 	statusBar     *tview.TextView
 	statusRow     *tview.Flex
 	// keybindHint 是状态栏右侧的 “Keybindings: ?” 提示，和 Continue/Abort 互斥显示。
@@ -409,6 +409,7 @@ func (t *TUI) Run() error {
 	defer t.notify.stop()
 	t.setupClipboard(screen)
 
+	t.refreshTitleBar()
 	t.refreshTabStyles()
 	t.refreshRefs(t.HeadRef)
 	t.refreshCommit(t.HeadHash)
@@ -625,7 +626,6 @@ func (t *TUI) setupUI() tview.Primitive {
 	})
 
 	commitListPanel := newPanelView().
-		SetTitle("all commits").
 		SetBadgeFunc(t.commitBadge).
 		SetContent(commitList)
 
@@ -648,7 +648,6 @@ func (t *TUI) setupUI() tview.Primitive {
 	})
 
 	commitInfoPanel := newPanelView().
-		SetTitle("commit").
 		SetContent(commitInfo)
 
 	fileList := newTreeView()
@@ -1038,7 +1037,6 @@ func (t *TUI) setupUI() tview.Primitive {
 	t.focusOnScrollTree(worktreeList, nil)
 
 	worktreePanel := newPanelView().
-		SetTitle("worktrees").
 		SetContent(worktreeList)
 
 	changeTab := tview.NewButton("Local Changes")
@@ -1074,9 +1072,7 @@ func (t *TUI) setupUI() tview.Primitive {
 		AddItem(changeTab, 1, 0, false)
 
 	mainTabs := newPanelView().
-		SetTitle(t.Name).
 		SetFocusable(false).
-		SetBorderColor(tview.Styles.BorderColor).
 		SetContent(tabList)
 
 	// Pages 会先把整块区域刷成背景色再画当前页，
@@ -1095,6 +1091,13 @@ func (t *TUI) setupUI() tview.Primitive {
 	content := tview.NewFlex().
 		AddItem(sidebar, 36, 0, false).
 		AddItem(mainPanels, 0, 1, true)
+
+	titleBar := tview.NewTextView().
+		SetDynamicColors(true).
+		SetWrap(false).
+		SetTextAlign(tview.AlignCenter)
+
+	titleBar.SetBorderPadding(0, 0, 1, 1)
 
 	statusBar := tview.NewTextView().
 		SetDynamicColors(true).
@@ -1147,6 +1150,7 @@ func (t *TUI) setupUI() tview.Primitive {
 
 	mainPage := tview.NewFlex().
 		SetDirection(tview.FlexRow).
+		AddItem(titleBar, 1, 0, false).
 		AddItem(content, 0, 1, true).
 		AddItem(statusRow, 1, 0, false)
 
@@ -1163,7 +1167,6 @@ func (t *TUI) setupUI() tview.Primitive {
 
 	t.root = root
 	t.sidebar = sidebar
-	t.mainTabs = mainTabs
 	t.mainPanels = mainPanels
 	t.changeTab = changeTab
 	t.commitTab = commitTab
@@ -1171,6 +1174,7 @@ func (t *TUI) setupUI() tview.Primitive {
 	t.worktreeList = worktreeList
 	t.refFilter = refFilter
 	t.refList = refList
+	t.titleBar = titleBar
 	t.statusBar = statusBar
 	t.statusRow = statusRow
 	t.keybindHint = keybindHint
@@ -1623,13 +1627,12 @@ func (t *TUI) setupClipboard(screen tcell.Screen) {
 }
 
 // setupPrompt 给确认弹窗铺上弹窗底色，并作为独立页面打开。
-// Modal 默认用蓝色 ContrastBackgroundColor，而且 Box、按钮、边框都需要单独覆盖。
+// Modal 默认用蓝色 ContrastBackgroundColor 并带边框，Box 和按钮都需要单独覆盖。
 func (t *TUI) setupPrompt(name string, prompt *tview.Modal) {
 	prompt.SetBackgroundColor(colorPopup.cell)
-	prompt.Box.SetBackgroundColor(colorPopup.cell)
-	prompt.Box.SetBorderStyle(tcell.StyleDefault.
-		Foreground(colorAccent.cell).
-		Background(colorPopup.cell))
+	prompt.Box.SetBackgroundColor(colorPopup.cell).
+		SetBorder(false).
+		SetBorderPadding(1, 1, 1, 1)
 	prompt.SetButtonBackgroundColor(colorPopup.cell)
 	prompt.SetButtonActivatedStyle(tcell.StyleDefault.
 		Background(colorText.cell).
@@ -1861,6 +1864,14 @@ func (t *TUI) refreshIfNeeded(ev notifyEvent) {
 		}
 	}
 	t.refreshTab(t.activeTab)
+}
+
+// refreshTitleBar 把顶部标题栏更新为当前仓库名。
+func (t *TUI) refreshTitleBar() {
+	if t.titleBar == nil {
+		return
+	}
+	t.titleBar.SetText(colorText.markup(tview.Escape(t.Name), true))
 }
 
 func (t *TUI) switchTab(tag string) {
@@ -3073,7 +3084,6 @@ func (t *TUI) openCommit() {
 	view.SetBackgroundColor(colorPopup.cell)
 
 	viewPanel := newPanelView().
-		SetTitle("commit").
 		SetBackgroundColor(colorPopup.cell).
 		SetContent(view)
 
@@ -3500,7 +3510,6 @@ func (t *TUI) openHelp() {
 		AddItem(help, 0, 1, true)
 
 	bodyPanel := newPanelView().
-		SetTitle("keybindings").
 		SetBackgroundColor(colorPopup.cell).
 		SetContent(body)
 
@@ -5165,9 +5174,7 @@ func (t *TUI) showWorktreeSwitch(req worktreeSwitchRequest, res worktreeSwitchRe
 
 	t.Refs = res.refs
 
-	if t.mainTabs != nil {
-		t.mainTabs.SetTitle(t.Name)
-	}
+	t.refreshTitleBar()
 	t.setRefFilter("")
 	t.refreshRefs(t.HeadRef)
 	t.refreshWorktrees(t.Path)

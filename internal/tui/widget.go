@@ -66,77 +66,62 @@ func (c *cellCache[K]) draw(screen tcell.Screen, key K, x, y, width, height int,
 
 // MARK: panel view
 
-// panelView 给任意内容控件包一层统一的边框、标题、内边距、焦点高亮和右侧 badge。
-// 边框和标题颜色在绘制时按 content 的焦点状态决定，不需要维护焦点回调或初始状态。
+// panelView 给任意内容控件包一层统一的内边距、标题、焦点高亮和右侧 badge。
+// 标题和 badge 颜色在绘制时按 content 的焦点状态决定，不需要维护焦点回调或初始状态。
 type panelView struct {
 	*tview.Box
 
-	content     tview.Primitive
-	title       string
-	borderColor tcell.Color
-	focusColor  tcell.Color
-	focusable   bool
-	badge       func() string
+	content    tview.Primitive
+	title      *tview.TextView
+	titleColor tcell.Color
+	focusColor tcell.Color
+	focusable  bool
+	badge      func() string
 }
 
 func newPanelView() *panelView {
 	box := tview.NewBox().
-		SetBorder(true).
-		SetTitleAlign(tview.AlignLeft).
-		SetBorderPadding(0, 0, 1, 1)
+		SetBorderPadding(1, 1, 1, 1)
+	title := tview.NewTextView().
+		SetDynamicColors(true).
+		SetWrap(false).
+		SetScrollable(false)
 	return &panelView{
-		Box:         box,
-		borderColor: colorBorder.cell,
-		focusColor:  colorAccent.cell,
-		focusable:   true,
+		Box:        box,
+		title:      title,
+		titleColor: colorBorder.cell,
+		focusColor: colorAccent.cell,
+		focusable:  true,
 	}
 }
 
 // SetContent 设置面板内部展示的内容控件。
 func (p *panelView) SetContent(content tview.Primitive) *panelView {
 	p.content = content
-	if content != nil {
-		ix, iy, iw, ih := p.GetInnerRect()
-		content.SetRect(ix, iy, max(iw, 0), max(ih, 0))
-	}
+	p.layout()
 	return p
 }
 
-// SetTitle 设置标题；非空时自动在两侧补一个空格，和边框留出间距。
+// SetTitle 设置面板首行标题；非空时标题占第一行，并与内容之间留一行空行。
 func (p *panelView) SetTitle(title string) *panelView {
-	p.title = title
-	if title != "" {
-		p.Box.SetTitle(" " + title + " ")
-	} else {
-		p.Box.SetTitle("")
-	}
+	p.title.SetText(title)
+	p.layout()
 	return p
 }
 
-// GetTitle 返回 SetTitle 传入的原始标题（不含两侧空格）。
+// GetTitle 返回当前标题。
 func (p *panelView) GetTitle() string {
-	return p.title
+	return p.title.GetText(false)
 }
 
-// SetBorderColor 设置未聚焦时的边框和标题颜色。
-func (p *panelView) SetBorderColor(color tcell.Color) *panelView {
-	p.borderColor = color
-	return p
-}
-
-// SetBackgroundColor 设置边框和内边距区域的背景色。
+// SetBackgroundColor 设置内边距和标题区域的背景色。
 func (p *panelView) SetBackgroundColor(color tcell.Color) *panelView {
 	p.Box.SetBackgroundColor(color)
+	p.title.SetBackgroundColor(color)
 	return p
 }
 
-// SetBorderPadding 覆盖默认的 (0, 0, 1, 1) 内边距。
-func (p *panelView) SetBorderPadding(top, bottom, left, right int) *panelView {
-	p.Box.SetBorderPadding(top, bottom, left, right)
-	return p
-}
-
-// SetFocusable 控制边框是否跟随内容控件的焦点状态高亮。
+// SetFocusable 控制标题和 badge 是否跟随内容控件的焦点状态高亮，以及点击内边距是否聚焦内容。
 func (p *panelView) SetFocusable(focusable bool) *panelView {
 	p.focusable = focusable
 	return p
@@ -150,10 +135,7 @@ func (p *panelView) SetBadgeFunc(handler func() string) *panelView {
 
 func (p *panelView) SetRect(x, y, width, height int) {
 	p.Box.SetRect(x, y, width, height)
-	if p.content != nil {
-		ix, iy, iw, ih := p.GetInnerRect()
-		p.content.SetRect(ix, iy, max(iw, 0), max(ih, 0))
-	}
+	p.layout()
 }
 
 func (p *panelView) Draw(screen tcell.Screen) {
@@ -162,26 +144,31 @@ func (p *panelView) Draw(screen tcell.Screen) {
 		return
 	}
 
-	color := p.borderColor
+	color := p.titleColor
 	if p.focusable && p.content != nil && p.content.HasFocus() {
 		color = p.focusColor
 	}
-	p.Box.SetBorderStyle(tcell.StyleDefault.
-		Foreground(color).
-		Background(p.GetBackgroundColor()))
-	p.Box.SetTitleColor(color)
+	bgColor := p.GetBackgroundColor()
 	p.Box.DrawForSubclass(screen, p)
 
 	if p.badge != nil {
 		if badge := p.badge(); badge != "" {
-			p.drawBadge(screen, " "+badge+" ")
+			p.drawBadge(screen, badge, color)
 		}
 	}
 
+	p.layout()
+	if p.GetTitle() != "" {
+		if _, _, tw, th := p.title.GetRect(); tw > 0 && th > 0 {
+			p.title.SetTextStyle(tcell.StyleDefault.
+				Foreground(color).
+				Background(bgColor).
+				Bold(true))
+			p.title.Draw(screen)
+		}
+	}
 	if p.content != nil {
-		x, y, iw, ih := p.GetInnerRect()
-		p.content.SetRect(x, y, max(iw, 0), max(ih, 0))
-		if iw > 0 && ih > 0 {
+		if _, _, cw, ch := p.content.GetRect(); cw > 0 && ch > 0 {
 			p.content.Draw(screen)
 		}
 	}
@@ -242,19 +229,38 @@ func (p *panelView) MouseHandler() func(action tview.MouseAction, event *tcell.E
 	}
 }
 
-// drawBadge 在标题行右侧画加粗的 badge，沿用边框原有的颜色和底色。
-func (p *panelView) drawBadge(screen tcell.Screen, badge string) {
+// drawBadge 在顶部内边距右侧画加粗的 badge。
+func (p *panelView) drawBadge(screen tcell.Screen, badge string, color tcell.Color) {
 	x, y, width, _ := p.GetRect()
 	runes := []rune(badge)
-	// 终端太窄时不画，避免覆盖左侧标题。
-	if width-2 < tview.TaggedStringWidth(p.Box.GetTitle())+len(runes)+1 {
+	// 终端太窄时不画，避免超出左右内边距。
+	if width-2 < len(runes) {
 		return
 	}
 
+	style := tcell.StyleDefault.
+		Foreground(color).
+		Background(p.GetBackgroundColor()).
+		Bold(true)
 	start := x + width - len(runes) - 1
 	for i, r := range runes {
-		_, _, style, _ := screen.GetContent(start+i, y)
-		screen.SetContent(start+i, y, r, nil, style.Bold(true))
+		screen.SetContent(start+i, y, r, nil, style)
+	}
+}
+
+func (p *panelView) layout() {
+	ix, iy, iw, ih := p.GetInnerRect()
+	w := max(iw, 0)
+	if p.GetTitle() != "" {
+		th := min(max(ih, 0), 1)
+		p.title.SetRect(ix, iy, w, th)
+		iy += 2
+		ih -= 2
+	} else {
+		p.title.SetRect(ix, iy, 0, 0)
+	}
+	if p.content != nil {
+		p.content.SetRect(ix, iy, w, max(ih, 0))
 	}
 }
 
@@ -1257,11 +1263,7 @@ func newModalForm(width int) *modalForm {
 			Background(colorText.cell).
 			Foreground(colorOnAccent.cell)).
 		SetBackgroundColor(colorPopup.cell).
-		SetBorder(true).
-		SetBorderPadding(1, 1, 2, 2).
-		SetBorderStyle(tcell.StyleDefault.
-			Foreground(colorAccent.cell).
-			Background(colorPopup.cell))
+		SetBorderPadding(2, 2, 3, 3)
 
 	// 焦点在按钮上时 Esc 也要能关闭弹窗。
 	f.SetCancelFunc(func() {
@@ -1283,7 +1285,7 @@ func (f *modalForm) Draw(screen tcell.Screen) {
 
 // SetText 设置输入框上方的提示文字；text 中的 tview 标签会被转义。
 func (f *modalForm) SetText(text string) *modalForm {
-	// 可用宽度 = 弹窗宽度 - 左右边框各 1 列 - 左右 border padding 各 2 列。
+	// 可用宽度 = 弹窗宽度 - 左右内边距各 3 列。
 	lines := tview.WordWrap(tview.Escape(text), f.width-6)
 	if f.text == nil {
 		f.text = &formText{TextView: tview.NewTextView().
@@ -1394,7 +1396,7 @@ func (f *modalForm) finish(buttonIndex int, buttonLabel string) {
 	}
 }
 
-// height 按 Form 的垂直布局计算弹窗高度：边框和 padding、各表单项及间距、按钮行。
+// height 按 Form 的垂直布局计算弹窗高度：上下内边距、各表单项及间距、按钮行。
 func (f *modalForm) height() int {
 	height := 4
 	items := 0
@@ -1532,7 +1534,6 @@ func newRebaseForm(
 
 	headerPanel := newPanelView().
 		SetFocusable(false).
-		SetBorderColor(tview.Styles.BorderColor).
 		SetBackgroundColor(colorPopup.cell).
 		SetContent(header)
 
@@ -1567,7 +1568,6 @@ func newRebaseForm(
 	})
 
 	listPanel := newPanelView().
-		SetTitle("commits").
 		SetBackgroundColor(colorPopup.cell).
 		SetContent(list)
 
@@ -1600,7 +1600,6 @@ func newRebaseForm(
 
 	footerPanel := newPanelView().
 		SetFocusable(false).
-		SetBorderColor(tview.Styles.BorderColor).
 		SetBackgroundColor(colorPopup.cell).
 		SetContent(footer)
 
@@ -1711,7 +1710,6 @@ func newRewordForm(
 
 	headerPanel := newPanelView().
 		SetFocusable(false).
-		SetBorderColor(tview.Styles.BorderColor).
 		SetBackgroundColor(colorPopup.cell).
 		SetContent(header)
 
@@ -1765,7 +1763,6 @@ func newRewordForm(
 
 	footerPanel := newPanelView().
 		SetFocusable(false).
-		SetBorderColor(tview.Styles.BorderColor).
 		SetBackgroundColor(colorPopup.cell).
 		SetContent(footer)
 
@@ -1986,16 +1983,13 @@ func newConsoleView(log *core.DebugLog, stats *core.RepaintStats) *consoleView {
 	v := &consoleView{}
 
 	chartPanel := newPanelView().
-		SetTitle("repaint").
 		SetFocusable(false).
-		SetBorderPadding(0, 0, 0, 0).
 		SetBackgroundColor(colorPopup.cell).
 		SetContent(newRepaintChart(stats))
 
 	text := newConsoleLog(log)
 
 	textPanel := newPanelView().
-		SetTitle("console").
 		SetBackgroundColor(colorPopup.cell).
 		SetContent(text)
 
@@ -2138,9 +2132,9 @@ func (c *repaintChart) Draw(screen tcell.Screen) {
 		avgDraw = float64(drawSum) / float64(frames) / float64(time.Millisecond)
 	}
 
-	scaleLabel := fmt.Sprintf("max %.0f/s", scale)
-	header := fmt.Sprintf("req %.0f/s · draw %.1fms · peak %.1fms", avgRate, avgDraw, float64(peak)/float64(time.Millisecond))
+	header := fmt.Sprintf(" req %.0f/s · draw %.1fms · peak %.1fms", avgRate, avgDraw, float64(peak)/float64(time.Millisecond))
 	headerWidth := width
+	scaleLabel := fmt.Sprintf("max %.0f/s ", scale)
 	if width >= tview.TaggedStringWidth(scaleLabel)+12 {
 		headerWidth = width - tview.TaggedStringWidth(scaleLabel) - 1
 		tview.Print(screen, scaleLabel, x, y, width, tview.AlignRight, colorMuted.cell)
