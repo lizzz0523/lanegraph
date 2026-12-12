@@ -397,9 +397,11 @@ func (t *TUI) Run() error {
 	})
 
 	app.SetAfterDrawFunc(func(screen tcell.Screen) {
-		// 只有弹窗会压住宽字符，没有弹窗时省掉整屏扫描。
+		// 只有弹窗会压住宽字符，没有弹窗时省掉整屏扫描；主界面可见时顺带画跑马灯右边缘渐隐。
 		if t.popupVisible() {
 			t.fixWideOverlaps(screen)
+		} else {
+			t.drawMarqueeFade(screen)
 		}
 	})
 
@@ -1660,6 +1662,58 @@ func (t *TUI) fixWideOverlaps(screen tcell.Screen) {
 			}
 			if mainc, _, _, _ := screen.GetContent(x+1, y); mainc != ' ' {
 				screen.SetContent(x, y, ' ', nil, style)
+			}
+		}
+	}
+}
+
+// drawMarqueeFade 给启用跑马灯的树列表中超出宽度的行（含正在滚动的行）右边缘叠加渐隐压暗。
+func (t *TUI) drawMarqueeFade(screen tcell.Screen) {
+	var active *tview.TreeNode
+	if m := t.hoverMarquee; m != nil && m.playing() {
+		active = m.node
+	}
+	for _, tree := range t.marqueeTrees() {
+		if tree == nil {
+			continue
+		}
+		root := tree.GetRoot()
+		if root == nil {
+			continue
+		}
+		x, y, width, height := tree.GetInnerRect()
+		if width <= 0 || height <= 0 {
+			continue
+		}
+
+		offset := tree.GetScrollOffset()
+		row := 0
+		var walk func(node *tview.TreeNode, depth int) bool
+		walk = func(node *tview.TreeNode, depth int) bool {
+			if row >= offset+height {
+				return false
+			}
+			if row >= offset {
+				textWidth := (depth-1)*2 + tview.TaggedStringWidth(node.GetText())
+				if textWidth > width || node == active {
+					fading(screen, x, y+row-offset, width, tree.GetBackgroundColor())
+				}
+			}
+			row++
+			if !node.IsExpanded() {
+				return true
+			}
+			for _, child := range node.GetChildren() {
+				if !walk(child, depth+1) {
+					return false
+				}
+			}
+			return true
+		}
+
+		for _, node := range root.GetChildren() {
+			if !walk(node, 1) {
+				break
 			}
 		}
 	}
@@ -5375,9 +5429,14 @@ func (t *TUI) cancelHover() {
 	t.hover = nil
 }
 
+// marqueeTrees 返回启用悬停跑马灯与右边缘渐隐的树列表。
+func (t *TUI) marqueeTrees() []*refTree {
+	return []*refTree{t.refList, t.worktreeList}
+}
+
 // marqueeTreeAt 返回指针所在的树列表及对应节点和层级；不在任何树列表内时返回 nil。
 func (t *TUI) marqueeTreeAt(x, y int) (*refTree, *tview.TreeNode, int) {
-	for _, tree := range []*refTree{t.refList, t.worktreeList} {
+	for _, tree := range t.marqueeTrees() {
 		if tree == nil || !tree.InRect(x, y) {
 			continue
 		}
