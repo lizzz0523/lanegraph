@@ -20,8 +20,8 @@ const (
 
 // diff 展示使用的 ANSI 序列；旧/新色与主题里删除行、新增行的前景色一致。
 var (
-	fgDeleted  = ansiFg(204, 102, 102)
-	fgInserted = ansiFg(102, 204, 102)
+	fgDeleted  = ansiFg(216, 122, 122)
+	fgInserted = ansiFg(122, 194, 142)
 )
 
 // colorizeDiff 用内置渲染器为原始 diff 着色；空 diff 无需渲染。

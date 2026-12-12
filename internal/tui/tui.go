@@ -72,14 +72,15 @@ type TUI struct {
 	// root 包住整个界面，弹窗作为独立页面叠在 main 上，从而覆盖全屏。
 	root          *tview.Pages
 	sidebar       *tview.Flex
-	mainTabs      *panelView
 	mainPanels    *tview.Pages
 	changeTab     *tview.Button
 	commitTab     *tview.Button
 	worktreePanel *panelView
 	worktreeList  *refTree
-	refFilter     *tview.TextArea
+	worktreeGap   *tview.Box
+	refFilter     *textArea
 	refList       *refTree
+	titleBar      *tview.TextView
 	statusBar     *tview.TextView
 	statusRow     *tview.Flex
 	// keybindHint 是状态栏右侧的 “Keybindings: ?” 提示，和 Continue/Abort 互斥显示。
@@ -102,8 +103,8 @@ type TUI struct {
 	changeList        *treeView
 	changeDiffPanel   *panelView
 	changeDiff        *diffView
-	commitSubject     *tview.TextArea
-	commitDescription *tview.TextArea
+	commitSubject     *textArea
+	commitDescription *textArea
 	commitButton      *tview.Button
 	amendCheck        *tview.Checkbox
 	headLabel         *tview.TextView // 提交栏左侧显示的 仓库路径:HEAD
@@ -116,6 +117,7 @@ type TUI struct {
 
 	tabStyle            tcell.Style
 	tabActiveStyle      tcell.Style
+	tabActiveFocusStyle tcell.Style
 	selectedStyle       tcell.Style
 	headerStyle         tcell.Style
 	headerSelectedStyle tcell.Style
@@ -179,6 +181,7 @@ func (t *TUI) Run() error {
 		SetBeforeDrawFunc(screen.beforeDraw).
 		SetRoot(t.setupUI(), true).
 		EnableMouse(true)
+	defer screen.resetBackground()
 
 	// 鼠标移动只用来驱动树列表的跑马灯，其它鼠标事件原样放行。
 	// 滚轮滚动时指针不动，不会产生 MouseMove，需要在这里主动取消跑马灯；
@@ -409,6 +412,7 @@ func (t *TUI) Run() error {
 	defer t.notify.stop()
 	t.setupClipboard(screen)
 
+	t.refreshTitleBar()
 	t.refreshTabStyles()
 	t.refreshRefs(t.HeadRef)
 	t.refreshCommit(t.HeadHash)
@@ -423,97 +427,21 @@ func (t *TUI) Run() error {
 	return err
 }
 
-// drawInterval 是两次整屏绘制之间的最短间隔，约一帧。
-const drawInterval = 16 * time.Millisecond
-
-// tuiScreen 限制整屏绘制的频率。tview 每处理一个鼠标事件都会同步整屏重绘，
-// 快速滚轮时事件产生得比绘制快，在队列里积压，反向滚动要等旧事件处理完才有反应。
-// 合并成每帧最多绘制一次后，积压的事件只改滚动位置，队列很快就能排空。
-type tuiScreen struct {
-	tcell.Screen
-
-	app     *tview.Application
-	pending bool      // 已安排补画，期间不再重复排队
-	skipped bool      // 本次绘制被跳过，紧接着的 Show 也要跳过
-	last    time.Time // 上次整屏绘制的时间，同时作为本帧耗时起点
-
-	// 重绘统计回调；tuiScreen 只上报原始时间，不做聚合，非 Debug 模式下由 Session 直接返回。
-	onRequest func(at time.Time, skipped bool)
-	onFrame   func(start, drawn, flushed time.Time)
-	// onFocus 接收终端窗口的焦点变化，在 tview 的事件 goroutine 调用。
-	onFocus func(focused bool)
-}
-
-// Init 在初始化后开启焦点上报：tview 对预设的 screen 只会补开鼠标和粘贴。
-func (s *tuiScreen) Init() error {
-	if err := s.Screen.Init(); err != nil {
-		return err
-	}
-	s.Screen.EnableFocus()
-	return nil
-}
-
-// PollEvent 把焦点事件转给 onFocus；事件照常返回，tview 会忽略它。
-func (s *tuiScreen) PollEvent() tcell.Event {
-	event := s.Screen.PollEvent()
-	if focus, ok := event.(*tcell.EventFocus); ok && s.onFocus != nil {
-		s.onFocus(focus.Focused)
-	}
-	return event
-}
-
-// beforeDraw 作为 BeforeDrawFunc：距上次绘制不足一帧时跳过本次绘制，并安排到期后补画。
-// 它和 Show 都只在主循环里调用，字段无需加锁。
-func (s *tuiScreen) beforeDraw(tcell.Screen) bool {
-	if wait := drawInterval - time.Since(s.last); wait > 0 {
-		s.skipped = true
-		if s.onRequest != nil {
-			s.onRequest(time.Now(), true)
-		}
-		if !s.pending {
-			s.pending = true
-			time.AfterFunc(wait, func() {
-				s.app.QueueUpdateDraw(func() { s.pending = false })
-			})
-		}
-		return true
-	}
-	s.last = time.Now()
-	if s.onRequest != nil {
-		s.onRequest(s.last, false)
-	}
-	return false
-}
-
-// Show 在跳过绘制时不刷新：tview 绘制前已清空缓冲，此时刷新会闪出空白。
-func (s *tuiScreen) Show() {
-	if s.skipped {
-		s.skipped = false
-		return
-	}
-	if s.onFrame == nil {
-		s.Screen.Show()
-		return
-	}
-	drawn := time.Now()
-	s.Screen.Show()
-	s.onFrame(s.last, drawn, time.Now())
-}
-
 // MARK: setup
 
 func (t *TUI) setupUI() tview.Primitive {
-	tview.Borders.TopLeft, tview.Borders.TopRight = '╭', '╮'
-	tview.Borders.BottomLeft, tview.Borders.BottomRight = '╰', '╯'
-	tview.Borders.TopLeftFocus, tview.Borders.TopRightFocus = '╭', '╮'
-	tview.Borders.BottomLeftFocus, tview.Borders.BottomRightFocus = '╰', '╯'
-	tview.Borders.HorizontalFocus = tview.Borders.Horizontal
-	tview.Borders.VerticalFocus = tview.Borders.Vertical
-
-	// 背景跟随终端的默认背景色，而不是 ANSI 黑：
-	// 终端窗口在字符网格外可能露出自己的底色（例如底部圆角的留白），
-	// 用默认色能让 UI 和窗口边缘保持一致。
-	tview.Styles.PrimitiveBackgroundColor = colorBackground.cell
+	// 整屏使用固定的深色阶，不依赖终端默认背景色。
+	tview.Styles.PrimitiveBackgroundColor = colorPanel.cell
+	tview.Styles.ContrastBackgroundColor = colorElement.cell
+	tview.Styles.MoreContrastBackgroundColor = colorPopup.cell
+	tview.Styles.BorderColor = colorSubtle.cell
+	tview.Styles.TitleColor = colorMuted.cell
+	tview.Styles.GraphicsColor = colorSubtle.cell
+	tview.Styles.PrimaryTextColor = colorText.cell
+	tview.Styles.SecondaryTextColor = colorMuted.cell
+	tview.Styles.TertiaryTextColor = colorSubtle.cell
+	tview.Styles.InverseTextColor = colorOnAccent.cell
+	tview.Styles.ContrastSecondaryTextColor = colorMuted.cell
 
 	// 应用没有双击语义；tview 默认按 500ms 判定双击，
 	// 快速点击两个不同的 commit 时第二次点击会被当成双击吞掉。
@@ -521,28 +449,43 @@ func (t *TUI) setupUI() tview.Primitive {
 
 	defaultStyle := tcell.StyleDefault.
 		Foreground(colorMuted.cell).
-		Background(colorBackground.cell)
+		Background(colorPanel.cell)
 
-	// 选中态用灰底代替 tview 默认的白底反色；前景色与未选中行一致
+	// 选中态用柔和灰蓝底代替默认反色；前景色与未选中行一致。
 	selectedStyle := tcell.StyleDefault.
 		Foreground(colorText.cell).
 		Background(colorSelection.cell)
 
-	// 对比基准行用深青色背景，和当前选中行的灰色区分。
+	// 对比基准行用柔和深青底，和当前选中行区分。
 	highlightStyle := tcell.StyleDefault.
 		Foreground(colorText.cell).
 		Background(colorHighlight.cell)
 
-	// 强调色用和边框高亮一致的 aqua 背景，配黑字保证对比度；
-	// 激活 tab 和 statusBar 上的主操作按钮共用。
+	// 按钮与输入框常态用控件色块，激活/聚焦时用强调色底配深色字保证对比度。
+	elementStyle := tcell.StyleDefault.
+		Foreground(colorText.cell).
+		Background(colorElement.cell)
+
+	// 激活 tab 用克制的浅一级色块配强调色文字；获得焦点时再填满强调色。
+	activeStyle := tcell.StyleDefault.
+		Foreground(colorAccent.cell).
+		Background(colorElement.cell).
+		Bold(true)
+
 	accentStyle := tcell.StyleDefault.
 		Foreground(colorOnAccent.cell).
-		Background(colorAccent.cell)
+		Background(colorAccent.cell).
+		Bold(true)
 
-	// 危险操作用红字，配终端默认背景。
+	// 危险操作用柔和红字，配画布底色。
 	dangerStyle := tcell.StyleDefault.
 		Foreground(colorDanger.cell).
-		Background(colorBackground.cell)
+		Background(colorCanvas.cell)
+
+	dangerFocusStyle := tcell.StyleDefault.
+		Foreground(colorOnAccent.cell).
+		Background(colorDanger.cell).
+		Bold(true)
 
 	headerStyle := tcell.StyleDefault.
 		Foreground(colorMuted.cell).
@@ -625,7 +568,8 @@ func (t *TUI) setupUI() tview.Primitive {
 	})
 
 	commitListPanel := newPanelView().
-		SetTitle("all commits").
+		SetTitle("All Commits").
+		SetPadding(0, 1, 1).
 		SetBadgeFunc(t.commitBadge).
 		SetContent(commitList)
 
@@ -648,7 +592,6 @@ func (t *TUI) setupUI() tview.Primitive {
 	})
 
 	commitInfoPanel := newPanelView().
-		SetTitle("commit").
 		SetContent(commitInfo)
 
 	fileList := newTreeView()
@@ -693,7 +636,7 @@ func (t *TUI) setupUI() tview.Primitive {
 	})
 
 	fileListPanel := newPanelView().
-		SetTitle("commit files").
+		SetTitle("Commit Files").
 		SetContent(fileList)
 
 	fileDiff := newDiffView()
@@ -739,19 +682,22 @@ func (t *TUI) setupUI() tview.Primitive {
 	})
 
 	fileDiffPanel := newPanelView().
-		SetTitle("file diff").
+		SetTitle("File Diff").
 		SetBadgeFunc(t.diffBadge).
 		SetContent(fileDiff)
 
 	commitDetail := tview.NewFlex().
 		AddItem(fileListPanel, 40, 1, false).
+		AddItem(nil, 1, 0, false).
 		AddItem(fileDiffPanel, 0, 1, false)
 
 	commitPanel := tview.NewFlex().
 		SetDirection(tview.FlexRow).
-		AddItem(commitListPanel, 0, 1, true).
+		AddItem(commitListPanel, 0, 3, true).
+		AddItem(nil, 1, 0, false).
 		AddItem(commitInfoPanel, 4, 0, false).
-		AddItem(commitDetail, 0, 2, false)
+		AddItem(nil, 1, 0, false).
+		AddItem(commitDetail, 0, 4, false)
 
 	changeList := newTreeView()
 	changeList.SetRoot(buildLocalTree(nil, nil, selectedStyle, headerStyle))
@@ -802,7 +748,7 @@ func (t *TUI) setupUI() tview.Primitive {
 	})
 
 	changeListPanel := newPanelView().
-		SetTitle("local changes").
+		SetTitle("Local Changes").
 		SetContent(changeList)
 
 	changeDiff := newDiffView()
@@ -854,36 +800,41 @@ func (t *TUI) setupUI() tview.Primitive {
 	})
 
 	changeDiffPanel := newPanelView().
-		SetTitle("file diff").
+		SetTitle("File Diff").
 		SetBadgeFunc(t.diffBadge).
 		SetContent(changeDiff)
 
-	commitSubject := tview.NewTextArea().
-		SetPlaceholder("commit subject").
-		SetPlaceholderStyle(defaultStyle)
+	newInputArea := func(placeholder string) (*textArea, *panelView) {
+		area := newTextArea()
+		area.SetPlaceholder(placeholder).
+			SetPlaceholderStyle(elementStyle.Foreground(colorMuted.cell)).
+			SetTextStyle(elementStyle).
+			SetSelectedStyle(selectedStyle)
+		area.SetBackgroundColor(colorElement.cell)
+		panel := newPanelView().
+			SetBackgroundColor(colorElement.cell).
+			SetFocusBackgroundColor(colorElementFocus.cell).
+			SetContent(area)
+		return area, panel
+	}
 
-	commitSubjectPanel := newPanelView().
-		SetContent(commitSubject)
-
-	commitDescription := tview.NewTextArea().
-		SetPlaceholder("description").
-		SetPlaceholderStyle(defaultStyle)
-
-	commitDescriptionPanel := newPanelView().
-		SetContent(commitDescription)
+	commitSubject, commitSubjectPanel := newInputArea("Commit Subject")
+	commitDescription, commitDescriptionPanel := newInputArea("Description")
 
 	commitButton := tview.NewButton("Commit").
-		SetStyle(selectedStyle).
+		SetStyle(elementStyle).
 		SetActivatedStyle(accentStyle).
 		SetSelectedFunc(func() { t.commitChanges() })
 
 	amendCheck := tview.NewCheckbox().
-		SetUncheckedStyle(selectedStyle).
-		SetCheckedStyle(selectedStyle).
+		SetUncheckedStyle(elementStyle).
+		SetCheckedStyle(elementStyle).
 		SetActivatedStyle(selectedStyle)
+	amendCheck.SetBackgroundColor(colorCanvas.cell)
 
 	amendLabel := tview.NewTextView().
 		SetText("Amend")
+	amendLabel.SetBackgroundColor(colorCanvas.cell)
 
 	amendLabel.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
 		if !amendLabel.InRect(event.Position()) {
@@ -900,6 +851,7 @@ func (t *TUI) setupUI() tview.Primitive {
 		SetDynamicColors(true).
 		SetWrap(false).
 		SetTextAlign(tview.AlignLeft)
+	headLabel.SetBackgroundColor(colorCanvas.cell)
 
 	commitAction := tview.NewFlex().
 		AddItem(nil, 1, 0, false).
@@ -915,18 +867,20 @@ func (t *TUI) setupUI() tview.Primitive {
 	changeInfoPanel := tview.NewFlex().
 		SetDirection(tview.FlexRow).
 		AddItem(changeDiffPanel, 0, 1, false).
+		AddItem(nil, 1, 0, false).
 		AddItem(commitSubjectPanel, 3, 0, false).
+		AddItem(nil, 1, 0, false).
 		AddItem(commitDescriptionPanel, 5, 0, false).
+		AddItem(nil, 1, 0, false).
 		AddItem(commitAction, 1, 0, false).
 		AddItem(nil, 1, 0, false)
 
 	changePanel := tview.NewFlex().
 		AddItem(changeListPanel, 40, 1, true).
+		AddItem(nil, 1, 0, false).
 		AddItem(changeInfoPanel, 0, 1, false)
 
-	refFilter := tview.NewTextArea().
-		SetPlaceholder("filter").
-		SetPlaceholderStyle(defaultStyle)
+	refFilter, refFilterPanel := newInputArea("Filter")
 
 	refFilter.SetChangedFunc(func() {
 		text := refFilter.GetText()
@@ -937,9 +891,6 @@ func (t *TUI) setupUI() tview.Primitive {
 		t.refFilterText = text
 		t.refreshRefs(t.currentRef())
 	})
-
-	refFilterPanel := newPanelView().
-		SetContent(refFilter)
 
 	refList := newRefTree()
 
@@ -1006,6 +957,9 @@ func (t *TUI) setupUI() tview.Primitive {
 	refListPanel := newPanelView().
 		SetContent(refList)
 
+	worktreeGap := tview.NewBox().
+		SetBackgroundColor(colorCanvas.cell)
+
 	// worktree 面板：主工作区是父节点，linked worktree 缩进挂在下面。
 	worktreeList := newRefTree()
 
@@ -1038,7 +992,6 @@ func (t *TUI) setupUI() tview.Primitive {
 	t.focusOnScrollTree(worktreeList, nil)
 
 	worktreePanel := newPanelView().
-		SetTitle("worktrees").
 		SetContent(worktreeList)
 
 	changeTab := tview.NewButton("Local Changes")
@@ -1074,33 +1027,45 @@ func (t *TUI) setupUI() tview.Primitive {
 		AddItem(changeTab, 1, 0, false)
 
 	mainTabs := newPanelView().
-		SetTitle(t.Name).
+		SetPadding(1, 0, 0).
 		SetFocusable(false).
-		SetBorderColor(tview.Styles.BorderColor).
 		SetContent(tabList)
 
-	// Pages 会先把整块区域刷成背景色再画当前页，
-	// 所以切换时不会残留上一个面板的像素。
+	// Pages 会先把整块区域刷成画布底色再画当前页，
+	// 既避免残留上一个面板的像素，也让面板间空隙呈现画布底色。
 	mainPanels := tview.NewPages().
 		AddPage(tabChange, changePanel, true, false).
 		AddPage(tabCommit, commitPanel, true, true)
+	mainPanels.SetBackgroundColor(colorCanvas.cell)
 
 	sidebar := tview.NewFlex().
 		SetDirection(tview.FlexRow).
 		AddItem(mainTabs, 4, 0, false).
+		AddItem(nil, 1, 0, false).
 		AddItem(worktreePanel, 0, 0, false).
+		AddItem(worktreeGap, 0, 0, false).
 		AddItem(refFilterPanel, 3, 0, false).
 		AddItem(refListPanel, 0, 1, false)
 
 	content := tview.NewFlex().
 		AddItem(sidebar, 36, 0, false).
+		AddItem(nil, 1, 0, false).
 		AddItem(mainPanels, 0, 1, true)
+
+	titleBar := tview.NewTextView().
+		SetDynamicColors(true).
+		SetWrap(false).
+		SetTextAlign(tview.AlignCenter)
+
+	titleBar.SetBackgroundColor(colorCanvas.cell).
+		SetBorderPadding(0, 0, 1, 1)
 
 	statusBar := tview.NewTextView().
 		SetDynamicColors(true).
 		SetWrap(false)
 
-	statusBar.SetBorderPadding(0, 0, 1, 1)
+	statusBar.SetBackgroundColor(colorCanvas.cell).
+		SetBorderPadding(0, 0, 1, 1)
 
 	// 左键按下也要吞掉，否则 Button 会自己 setFocus，抢走面板焦点。
 	bindStatusButton := func(button *tview.Button) {
@@ -1124,7 +1089,7 @@ func (t *TUI) setupUI() tview.Primitive {
 
 	abortButton := tview.NewButton("").
 		SetStyle(dangerStyle).
-		SetActivatedStyle(dangerStyle)
+		SetActivatedStyle(dangerFocusStyle)
 	bindStatusButton(abortButton)
 
 	// 右侧平时显示快捷键入口，有未完成操作时让位给 Continue/Abort。
@@ -1135,8 +1100,9 @@ func (t *TUI) setupUI() tview.Primitive {
 		SetDynamicColors(true).
 		SetWrap(false).
 		SetTextAlign(tview.AlignRight).
-		SetText(colorAccent.markup(hintText))
-	keybindHint.SetBorderPadding(0, 0, 1, 1)
+		SetText(colorMuted.markup("Keybindings: ") + colorAccent.markup("?"))
+	keybindHint.SetBackgroundColor(colorCanvas.cell).
+		SetBorderPadding(0, 0, 1, 1)
 
 	statusRow := tview.NewFlex().
 		AddItem(statusBar, 0, 1, false).
@@ -1147,8 +1113,10 @@ func (t *TUI) setupUI() tview.Primitive {
 
 	mainPage := tview.NewFlex().
 		SetDirection(tview.FlexRow).
+		AddItem(titleBar, 1, 0, false).
 		AddItem(content, 0, 1, true).
 		AddItem(statusRow, 1, 0, false)
+	mainPage.Box = tview.NewBox().SetBackgroundColor(colorCanvas.cell)
 
 	// 弹窗的挡板放行了鼠标移动，这里不让它触发下面控件的悬停。
 	mainPage.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
@@ -1160,17 +1128,19 @@ func (t *TUI) setupUI() tview.Primitive {
 
 	root := tview.NewPages().
 		AddPage("main", mainPage, true, true)
+	root.SetBackgroundColor(colorCanvas.cell)
 
 	t.root = root
 	t.sidebar = sidebar
-	t.mainTabs = mainTabs
 	t.mainPanels = mainPanels
 	t.changeTab = changeTab
 	t.commitTab = commitTab
 	t.worktreePanel = worktreePanel
 	t.worktreeList = worktreeList
+	t.worktreeGap = worktreeGap
 	t.refFilter = refFilter
 	t.refList = refList
+	t.titleBar = titleBar
 	t.statusBar = statusBar
 	t.statusRow = statusRow
 	t.keybindHint = keybindHint
@@ -1197,7 +1167,8 @@ func (t *TUI) setupUI() tview.Primitive {
 	t.headLabel = headLabel
 
 	t.tabStyle = defaultStyle
-	t.tabActiveStyle = accentStyle
+	t.tabActiveStyle = activeStyle
+	t.tabActiveFocusStyle = accentStyle
 	t.selectedStyle = selectedStyle
 	t.headerStyle = headerStyle
 	t.headerSelectedStyle = headerSelectedStyle
@@ -1622,18 +1593,21 @@ func (t *TUI) setupClipboard(screen tcell.Screen) {
 	t.clipboard = &clipboard{screen: screen}
 }
 
-// setupPrompt 给确认弹窗铺上弹窗底色，并作为独立页面打开。
-// Modal 默认用蓝色 ContrastBackgroundColor，而且 Box、按钮、边框都需要单独覆盖。
+// setupPrompt 给确认弹窗铺上无边框浮层底色，并作为独立页面打开。
+// Modal 默认用蓝色 ContrastBackgroundColor 并带边框，Box 和按钮都需要单独覆盖。
 func (t *TUI) setupPrompt(name string, prompt *tview.Modal) {
 	prompt.SetBackgroundColor(colorPopup.cell)
-	prompt.Box.SetBackgroundColor(colorPopup.cell)
-	prompt.Box.SetBorderStyle(tcell.StyleDefault.
-		Foreground(colorAccent.cell).
-		Background(colorPopup.cell))
-	prompt.SetButtonBackgroundColor(colorPopup.cell)
+	prompt.Box.SetBackgroundColor(colorPopup.cell).
+		SetBorder(false).
+		SetBorderPadding(1, 1, 1, 1)
+	prompt.SetTextColor(colorText.cell)
+	prompt.SetButtonStyle(tcell.StyleDefault.
+		Foreground(colorText.cell).
+		Background(colorElement.cell))
 	prompt.SetButtonActivatedStyle(tcell.StyleDefault.
-		Background(colorText.cell).
-		Foreground(colorOnAccent.cell))
+		Background(colorAccent.cell).
+		Foreground(colorOnAccent.cell).
+		Bold(true))
 
 	t.promptVisible = true
 	t.openPopup(name, prompt, prompt)
@@ -1863,6 +1837,14 @@ func (t *TUI) refreshIfNeeded(ev notifyEvent) {
 	t.refreshTab(t.activeTab)
 }
 
+// refreshTitleBar 把顶部标题栏更新为当前仓库名。
+func (t *TUI) refreshTitleBar() {
+	if t.titleBar == nil {
+		return
+	}
+	t.titleBar.SetText(colorText.markup(tview.Escape(t.Name), true))
+}
+
 func (t *TUI) switchTab(tag string) {
 	if tag == t.activeTab {
 		// 再点一次当前 tab 也刷新，方便在外部 git 操作后重新读取数据。
@@ -1940,8 +1922,8 @@ func (t *TUI) refreshTabStyles() {
 
 func (t *TUI) setTabStyle(button *tview.Button, active bool) {
 	if active {
-		// 激活 tab 保持强调色，聚焦时加粗，提示 Tab 焦点停在这里。
-		button.SetStyle(t.tabActiveStyle).SetActivatedStyle(t.tabActiveStyle.Bold(true))
+		// 激活 tab 常态用克制的控件底色 + 强调色文字，聚焦时再填满强调色。
+		button.SetStyle(t.tabActiveStyle).SetActivatedStyle(t.tabActiveFocusStyle)
 		return
 	}
 	// 未激活 tab 获得焦点时用选中底色，和列表的选中态一致。
@@ -1974,14 +1956,18 @@ func (t *TUI) refreshWorktrees(selected string) {
 		t.worktreeList.SetCurrentNode(children[0])
 	}
 
-	height := 0
+	height, gap := 0, 0
 	if t.worktreeVisible() {
 		height = min(len(t.Worktrees), 6) + 2
+		gap = 1
 	} else if t.app != nil && t.worktreeList.HasFocus() {
 		// 面板收起时焦点不能留在看不见的控件上。
 		t.app.SetFocus(t.refList)
 	}
 	t.sidebar.ResizeItem(t.worktreePanel, height, 0)
+	if t.worktreeGap != nil {
+		t.sidebar.ResizeItem(t.worktreeGap, gap, 0)
+	}
 }
 
 // switchWorktree 把仓库上下文切到选中的 linked worktree。
@@ -3073,8 +3059,8 @@ func (t *TUI) openCommit() {
 	view.SetBackgroundColor(colorPopup.cell)
 
 	viewPanel := newPanelView().
-		SetTitle("commit").
 		SetBackgroundColor(colorPopup.cell).
+		SetFocusBackgroundColor(colorPopupFocus.cell).
 		SetContent(view)
 
 	// 弹窗铺满 mainPage 所在区域，左右各留 42 列、上下各留 15 行。
@@ -3484,24 +3470,23 @@ func (t *TUI) openHelp() {
 		SetScrollable(true).
 		SetWrap(false).
 		SetText(renderKeyBindings())
-	help.SetBackgroundColor(colorPopup.cell)
+	help.SetBackgroundColor(colorPopupFocus.cell)
 
 	hint := tview.NewTextView().
 		SetDynamicColors(true).
 		SetTextAlign(tview.AlignCenter).
 		SetText(colorMuted.markup("j/k or ↑/↓ scroll · esc/q close"))
-	hint.SetBackgroundColor(colorPopup.cell)
+	hint.SetBackgroundColor(colorPopupFocus.cell)
 
 	// 提示固定在顶部，只有下面的快捷键列表随内容滚动；提示上下各留一行空行。
 	body := tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(nil, 1, 0, false).
 		AddItem(hint, 1, 0, false).
 		AddItem(nil, 1, 0, false).
 		AddItem(help, 0, 1, true)
 
 	bodyPanel := newPanelView().
-		SetTitle("keybindings").
-		SetBackgroundColor(colorPopup.cell).
+		SetPadding(1, 3, 3).
+		SetBackgroundColor(colorPopupFocus.cell).
 		SetContent(body)
 
 	// 左右按比例留白，窄终端下也能保留足够的说明宽度。
@@ -3786,7 +3771,7 @@ func (t *TUI) setCommits(commits []core.Commit) {
 		t.tasks.files.Cancel()
 		t.statusCancel("files")
 		t.commitInfo.SetText("")
-		t.fileListPanel.SetTitle("commit files")
+		t.fileListPanel.SetTitle("Commit Files")
 		t.fileList.SetRoot(tview.NewTreeNode(""))
 		t.clearFileDiff("no commits")
 		return
@@ -3891,18 +3876,18 @@ func (t *TUI) showFilesRunning(_ filesRequest) {
 }
 
 func (t *TUI) showFiles(_ filesRequest, changes []core.FileChange, err error) {
-	title := "commit files"
+	title := "Commit Files"
 	var fileRoot *tview.TreeNode
 	switch {
 	case err != nil:
 		fileRoot = tview.NewTreeNode("")
 		fileRoot.AddChild(tview.NewTreeNode(colorDanger.markup("error") + " " + tview.Escape(err.Error())))
 	case len(changes) == 0:
-		title = "commit files (0)"
+		title = "Commit Files (0)"
 		fileRoot = tview.NewTreeNode("")
 		fileRoot.AddChild(tview.NewTreeNode(colorMuted.markup("(no changes)")))
 	default:
-		title = fmt.Sprintf("commit files (%d)", len(changes))
+		title = fmt.Sprintf("Commit Files (%d)", len(changes))
 		fileRoot = buildFileTree(changes, "", t.selectedStyle)
 	}
 	t.fileListPanel.SetTitle(title)
@@ -4035,7 +4020,7 @@ func (t *TUI) applyChanges(changes []core.FileChange, previous core.FileChange, 
 	// 即使没有变更也保留分组 header，和初始化时的占位树保持一致，
 	// 避免第一次切到本页时列表从两组 header 跳成一行占位文本。
 	changeRoot := buildLocalTree(changes, t.changeFolderExpanded, t.selectedStyle, t.headerStyle)
-	t.changeListPanel.SetTitle(fmt.Sprintf("local changes (%d)", len(changes)))
+	t.changeListPanel.SetTitle(fmt.Sprintf("Local Changes (%d)", len(changes)))
 	t.changeList.SetRoot(changeRoot)
 
 	if len(changes) == 0 {
@@ -4065,7 +4050,7 @@ func (t *TUI) applyChanges(changes []core.FileChange, previous core.FileChange, 
 func (t *TUI) applyChangesError(err error) {
 	changeRoot := tview.NewTreeNode("")
 	changeRoot.AddChild(tview.NewTreeNode(colorDanger.markup("error") + " " + tview.Escape(err.Error())))
-	t.changeListPanel.SetTitle("local changes")
+	t.changeListPanel.SetTitle("Local Changes")
 	t.changeList.SetRoot(changeRoot)
 	// 失败由 Task 记录，下次请求本地变更时会重试。
 	t.LocalChanges = nil
@@ -4234,7 +4219,7 @@ func (t *TUI) setDiffText(panel *panelView, view *diffView, slot string, change 
 
 // setDiffTitle 更新 diff 面板标题；文件变化时回到顶部。
 func (t *TUI) setDiffTitle(panel *panelView, view *diffView, change core.FileChange) {
-	title := "file diff: " + tview.Escape(change.Path)
+	title := "File Diff: " + tview.Escape(change.Path)
 	if panel.GetTitle() != title {
 		view.ScrollToBeginning()
 	}
@@ -4243,7 +4228,7 @@ func (t *TUI) setDiffTitle(panel *panelView, view *diffView, change core.FileCha
 
 func (t *TUI) clearDiff(panel *panelView, view *diffView, slot, message string) {
 	t.statusDone(slot, message)
-	panel.SetTitle("file diff")
+	panel.SetTitle("File Diff")
 	view.SetReference(nil)
 	if message == "" {
 		view.SetText("")
@@ -5165,9 +5150,7 @@ func (t *TUI) showWorktreeSwitch(req worktreeSwitchRequest, res worktreeSwitchRe
 
 	t.Refs = res.refs
 
-	if t.mainTabs != nil {
-		t.mainTabs.SetTitle(t.Name)
-	}
+	t.refreshTitleBar()
 	t.setRefFilter("")
 	t.refreshRefs(t.HeadRef)
 	t.refreshWorktrees(t.Path)

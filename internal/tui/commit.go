@@ -35,14 +35,14 @@ func laneColor(lane int) themeColor {
 
 // 作者色板与 lane 色板分开，避免作者的字母颜色和左侧 graph 线条混淆。
 var authorColors = []themeColor{
-	hexColor(0xff8700),
-	hexColor(0x5fd7ff),
-	hexColor(0xd787ff),
-	hexColor(0x5faf5f),
-	hexColor(0xff87d7),
-	hexColor(0xffd75f),
-	hexColor(0x87afff),
-	hexColor(0xd7af87),
+	hexColor(0xd99b66),
+	hexColor(0x78bed4),
+	hexColor(0xb590d4),
+	hexColor(0x7ac28e),
+	hexColor(0xd48cb4),
+	hexColor(0xd4b172),
+	hexColor(0x7b9fd8),
+	hexColor(0xc4a484),
 }
 
 // authorColorMap 按 commit 列表中作者首次出现的顺序分配颜色，
@@ -277,6 +277,8 @@ func renderGraph(commits []core.Commit, graph core.Graph, showRefs bool) []strin
 		}
 
 		var out strings.Builder
+		// graph 左侧多留一格，避免线贴住面板边缘。
+		out.WriteString(" ")
 		cells := make([]cell, graph.LaneCount)
 
 		inRange := func(i int) bool {
@@ -478,13 +480,22 @@ func renderCommitFull(commit core.Commit) string {
 		return ""
 	}
 
+	// 正文每行左右各加一个空格，和顶部信息行错开。
+	indent := func(text string) string {
+		lines := strings.Split(text, "\n")
+		for i, line := range lines {
+			lines[i] = " " + line + " "
+		}
+		return strings.Join(lines, "\n")
+	}
+
 	text := fmt.Sprintf("%s %s  %s",
 		colorAccent.markup(tview.Escape(commit.Author)),
 		colorMuted.markup(commit.Date.Format("Jan _2, 2006 15:04:05 -0700")),
 		colorHash.markup(commit.Hash))
-	text += "\n\n" + colorText.markup(tview.Escape(commit.Subject), true)
+	text += "\n\n" + colorText.markup(indent(tview.Escape(commit.Subject)), true)
 	if body := strings.Trim(commit.Body, "\r\n"); body != "" {
-		text += "\n\n" + tview.Escape(body)
+		text += "\n\n" + indent(tview.Escape(body))
 	}
 	return text
 }
