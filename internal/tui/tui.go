@@ -315,8 +315,7 @@ func (t *TUI) Run() error {
 		}
 
 		filtering := t.refFilter != nil && t.refFilter.HasFocus()
-		committing := (t.commitSubject != nil && t.commitSubject.HasFocus()) ||
-			(t.commitDescription != nil && t.commitDescription.HasFocus())
+		committing := (t.commitSubject != nil && t.commitSubject.HasFocus()) || (t.commitDescription != nil && t.commitDescription.HasFocus())
 		// filter 和 commit 输入框里要能正常输入字母；Ctrl+C 仍然随时可退出。
 		typing := filtering || committing
 		switch {
@@ -565,7 +564,7 @@ func (t *TUI) setupUI() tview.Primitive {
 	// v 生成一条撤销选中 commit 的新提交；
 	// c 把选中的 commit cherry-pick 到当前分支；
 	// b / t 从选中的 commit 创建分支 / 标签；
-	// s 切换是否只显示当前用户的提交。
+	// M 切换是否只显示当前用户的提交。
 	commitList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		if event.Key() == tcell.KeyRune {
 			switch event.Rune() {
@@ -620,6 +619,7 @@ func (t *TUI) setupUI() tview.Primitive {
 	commitList.SetSelectedFunc(func() {
 		t.refreshCommit("")
 	})
+
 	commitList.SetHighlightFunc(func(row int) {
 		t.compareCommit(row)
 	})
@@ -912,7 +912,7 @@ func (t *TUI) setupUI() tview.Primitive {
 		AddItem(commitButton, 16, 0, false).
 		AddItem(nil, 1, 0, false)
 
-	changeInfo := tview.NewFlex().
+	changeInfoPanel := tview.NewFlex().
 		SetDirection(tview.FlexRow).
 		AddItem(changeDiffPanel, 0, 1, false).
 		AddItem(commitSubjectPanel, 3, 0, false).
@@ -922,7 +922,7 @@ func (t *TUI) setupUI() tview.Primitive {
 
 	changePanel := tview.NewFlex().
 		AddItem(changeListPanel, 40, 1, true).
-		AddItem(changeInfo, 0, 1, false)
+		AddItem(changeInfoPanel, 0, 1, false)
 
 	refFilter := tview.NewTextArea().
 		SetPlaceholder("filter").
@@ -1117,12 +1117,14 @@ func (t *TUI) setupUI() tview.Primitive {
 
 	// rebase / merge / revert / cherry-pick 未完成时，在 statusBar 右侧显示 Continue / Abort；
 	// 文案和动作由 renderInProgressActions 按当前状态切换，平时宽度为 0，不占用状态栏空间。
-	continueButton := tview.NewButton("")
-	continueButton.SetStyle(accentStyle).SetActivatedStyle(accentStyle)
+	continueButton := tview.NewButton("").
+		SetStyle(accentStyle).
+		SetActivatedStyle(accentStyle)
 	bindStatusButton(continueButton)
 
-	abortButton := tview.NewButton("")
-	abortButton.SetStyle(dangerStyle).SetActivatedStyle(dangerStyle)
+	abortButton := tview.NewButton("").
+		SetStyle(dangerStyle).
+		SetActivatedStyle(dangerStyle)
 	bindStatusButton(abortButton)
 
 	// 右侧平时显示快捷键入口，有未完成操作时让位给 Continue/Abort。
@@ -1147,6 +1149,7 @@ func (t *TUI) setupUI() tview.Primitive {
 		SetDirection(tview.FlexRow).
 		AddItem(content, 0, 1, true).
 		AddItem(statusRow, 1, 0, false)
+
 	// 弹窗的挡板放行了鼠标移动，这里不让它触发下面控件的悬停。
 	mainPage.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
 		if action == tview.MouseMove && t.popupVisible() {
