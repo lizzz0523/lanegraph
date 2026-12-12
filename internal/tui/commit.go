@@ -35,14 +35,14 @@ func laneColor(lane int) themeColor {
 
 // 作者色板与 lane 色板分开，避免作者的字母颜色和左侧 graph 线条混淆。
 var authorColors = []themeColor{
-	hexColor(0xff8700),
-	hexColor(0x5fd7ff),
-	hexColor(0xd787ff),
-	hexColor(0x5faf5f),
-	hexColor(0xff87d7),
-	hexColor(0xffd75f),
-	hexColor(0x87afff),
-	hexColor(0xd7af87),
+	hexColor(0xd99b66),
+	hexColor(0x78bed4),
+	hexColor(0xb590d4),
+	hexColor(0x7ac28e),
+	hexColor(0xd48cb4),
+	hexColor(0xd4b172),
+	hexColor(0x7b9fd8),
+	hexColor(0xc4a484),
 }
 
 // authorColorMap 按 commit 列表中作者首次出现的顺序分配颜色，

@@ -10,30 +10,27 @@ func ansiBg(r, g, b uint8) string {
 	return fmt.Sprintf("\x1b[48;2;%d;%d;%dm", r, g, b)
 }
 
-const (
-	ansiReset = "\x1b[0m"
-	ansiDim   = "\x1b[2m"
-)
+const ansiReset = "\x1b[0m"
 
 var (
-	fgText     = ansiFg(212, 212, 212)
-	fgHunk     = ansiFg(255, 221, 153)
-	fgBorder   = ansiDim + ansiFg(255, 241, 214)
-	fgDeleted  = ansiFg(204, 102, 102)
-	fgInserted = ansiFg(102, 204, 102)
-	fgMuted    = ansiFg(102, 102, 102)
+	fgText     = ansiFg(221, 225, 234)
+	fgHunk     = ansiFg(212, 177, 114)
+	fgBorder   = ansiFg(62, 68, 82)
+	fgDeleted  = ansiFg(216, 122, 122)
+	fgInserted = ansiFg(122, 194, 142)
+	fgMuted    = ansiFg(108, 116, 134)
 
-	fgWordDeleted  = ansiFg(255, 204, 204)
-	bgWordDeleted  = ansiBg(144, 16, 17)
-	fgWordInserted = ansiFg(204, 255, 204)
-	bgWordInserted = ansiBg(0, 96, 0)
+	fgWordDeleted  = ansiFg(242, 200, 200)
+	bgWordDeleted  = ansiBg(104, 42, 46)
+	fgWordInserted = ansiFg(200, 236, 210)
+	bgWordInserted = ansiBg(38, 84, 56)
 
-	bgDeleted  = ansiBg(59, 35, 35)
-	bgInserted = ansiBg(32, 53, 42)
-	bgMuted    = ansiBg(40, 40, 40)
+	bgDeleted  = ansiBg(46, 29, 33)
+	bgInserted = ansiBg(27, 44, 36)
+	bgMuted    = ansiBg(28, 31, 39)
 
-	fgDeletedNo  = ansiFg(176, 88, 88)
-	bgDeletedNo  = ansiBg(51, 30, 30)
-	fgInsertedNo = ansiFg(88, 176, 88)
-	bgInsertedNo = ansiBg(27, 45, 36)
+	fgDeletedNo  = ansiFg(168, 96, 98)
+	bgDeletedNo  = ansiBg(39, 25, 29)
+	fgInsertedNo = ansiFg(92, 152, 110)
+	bgInsertedNo = ansiBg(23, 37, 31)
 )

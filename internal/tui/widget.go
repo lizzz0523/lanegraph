@@ -66,38 +66,53 @@ func (c *cellCache[K]) draw(screen tcell.Screen, key K, x, y, width, height int,
 
 // MARK: panel view
 
-// panelView 给任意内容控件包一层统一的内边距、标题、焦点高亮和右侧 badge。
-// 标题和 badge 颜色在绘制时按 content 的焦点状态决定，不需要维护焦点回调或初始状态。
+// panelContent 是内嵌 *tview.Box、支持切换背景色的面板内容控件。
+type panelContent interface {
+	tview.Primitive
+	SetBackgroundColor(tcell.Color) *tview.Box
+}
+
+// panelView 给任意内容控件包一层统一的内边距、标题、焦点高亮、聚焦底色和右侧 badge。
+// 标题、badge 颜色和底色在绘制时按 content 的焦点状态决定，不需要维护焦点回调或初始状态。
 type panelView struct {
 	*tview.Box
 
-	content    tview.Primitive
-	title      *tview.TextView
-	titleColor tcell.Color
-	focusColor tcell.Color
-	focusable  bool
-	badge      func() string
+	content              panelContent
+	title                *tview.TextView
+	titleColor           tcell.Color
+	focusColor           tcell.Color
+	backgroundColor      tcell.Color
+	focusBackgroundColor tcell.Color
+	focusable            bool
+	badge                func() string
 }
 
 func newPanelView() *panelView {
 	box := tview.NewBox().
+		SetBackgroundColor(colorPanel.cell).
 		SetBorderPadding(1, 1, 1, 1)
 	title := tview.NewTextView().
 		SetDynamicColors(true).
 		SetWrap(false).
 		SetScrollable(false)
+	title.SetBackgroundColor(colorPanel.cell)
 	return &panelView{
-		Box:        box,
-		title:      title,
-		titleColor: colorBorder.cell,
-		focusColor: colorAccent.cell,
-		focusable:  true,
+		Box:                  box,
+		title:                title,
+		titleColor:           colorMuted.cell,
+		focusColor:           colorAccent.cell,
+		backgroundColor:      colorPanel.cell,
+		focusBackgroundColor: colorPanelFocus.cell,
+		focusable:            true,
 	}
 }
 
 // SetContent 设置面板内部展示的内容控件。
-func (p *panelView) SetContent(content tview.Primitive) *panelView {
+func (p *panelView) SetContent(content panelContent) *panelView {
 	p.content = content
+	if content != nil {
+		content.SetBackgroundColor(p.GetBackgroundColor())
+	}
 	p.layout()
 	return p
 }
@@ -114,10 +129,17 @@ func (p *panelView) GetTitle() string {
 	return p.title.GetText(false)
 }
 
-// SetBackgroundColor 设置内边距和标题区域的背景色。
+// SetBackgroundColor 设置面板常态底色，并同步到内边距、标题和内容控件。
 func (p *panelView) SetBackgroundColor(color tcell.Color) *panelView {
-	p.Box.SetBackgroundColor(color)
-	p.title.SetBackgroundColor(color)
+	p.backgroundColor = color
+	p.focusBackgroundColor = color
+	p.applyBackground(color)
+	return p
+}
+
+// SetFocusBackgroundColor 设置内容控件获得焦点时的面板底色。
+func (p *panelView) SetFocusBackgroundColor(color tcell.Color) *panelView {
+	p.focusBackgroundColor = color
 	return p
 }
 
@@ -144,11 +166,16 @@ func (p *panelView) Draw(screen tcell.Screen) {
 		return
 	}
 
+	focused := p.focusable && p.content != nil && p.content.HasFocus()
 	color := p.titleColor
-	if p.focusable && p.content != nil && p.content.HasFocus() {
+	bgColor := p.backgroundColor
+	if focused {
 		color = p.focusColor
+		bgColor = p.focusBackgroundColor
 	}
-	bgColor := p.GetBackgroundColor()
+	if p.GetBackgroundColor() != bgColor {
+		p.applyBackground(bgColor)
+	}
 	p.Box.DrawForSubclass(screen, p)
 
 	if p.badge != nil {
@@ -245,6 +272,14 @@ func (p *panelView) drawBadge(screen tcell.Screen, badge string, color tcell.Col
 	start := x + width - len(runes) - 1
 	for i, r := range runes {
 		screen.SetContent(start+i, y, r, nil, style)
+	}
+}
+
+func (p *panelView) applyBackground(color tcell.Color) {
+	p.Box.SetBackgroundColor(color)
+	p.title.SetBackgroundColor(color)
+	if p.content != nil {
+		p.content.SetBackgroundColor(color)
 	}
 }
 
@@ -658,6 +693,24 @@ func (v *textView) MouseHandler() func(action tview.MouseAction, event *tcell.Ev
 	}
 }
 
+// MARK: text area
+
+// textArea 重写 SetBackgroundColor，切换底色时同步文本和占位符背景。
+type textArea struct {
+	*tview.TextArea
+}
+
+func newTextArea() *textArea {
+	return &textArea{TextArea: tview.NewTextArea()}
+}
+
+func (a *textArea) SetBackgroundColor(color tcell.Color) *tview.Box {
+	a.TextArea.SetBackgroundColor(color)
+	a.SetTextStyle(a.GetTextStyle().Background(color))
+	a.SetPlaceholderStyle(a.GetPlaceholderStyle().Background(color))
+	return a.Box
+}
+
 // MARK: diff view
 
 // diffView 在 TextView 之上增加鼠标悬停和拖拽选择时的整行高亮。
@@ -680,10 +733,11 @@ type diffView struct {
 	cache cellCache[diffCacheKey] // 内容区缓存，SetText 时清空
 }
 
-// diffCacheKey 标识一次内容区绘制；TextView 会先把内容区整块铺上底色，不依赖已有背景。
+// diffCacheKey 标识一次内容区绘制；背景随面板聚焦切换，因此也纳入 key。
 type diffCacheKey struct {
 	top, left           int
 	x, y, width, height int
+	backgroundColor     tcell.Color
 }
 
 // hunkJumpPadding 是跳转后第一个改动行距离视口顶部的行数。
@@ -715,7 +769,7 @@ func (v *diffView) Draw(screen tcell.Screen) {
 
 	top, left := v.GetScrollOffset()
 	x, y, width, height := v.GetInnerRect()
-	key := diffCacheKey{top: top, left: left, x: x, y: y, width: width, height: height}
+	key := diffCacheKey{top: top, left: left, x: x, y: y, width: width, height: height, backgroundColor: v.GetBackgroundColor()}
 	v.cache.draw(screen, key, x, y, width, height, func() diffCacheKey {
 		v.TextView.Draw(screen)
 		key.top, key.left = v.GetScrollOffset()
@@ -1216,12 +1270,13 @@ func (b *backdropView) Draw(screen tcell.Screen) {
 	}
 
 	dimStyle := tcell.StyleDefault.
-		Foreground(colorMuted.cell).
-		Background(colorBackground.cell)
+		Foreground(colorSubtle.cell).
+		Background(colorCanvas.cell)
 	for row := y; row < y+height; row++ {
-		for col := x; col < x+width; col++ {
-			mainc, combc, _, _ := screen.GetContent(col, row)
+		for col := x; col < x+width; {
+			mainc, combc, _, cellWidth := screen.GetContent(col, row)
 			screen.SetContent(col, row, mainc, combc, dimStyle)
+			col += max(cellWidth, 1)
 		}
 	}
 }
@@ -1256,12 +1311,15 @@ func newModalForm(width int) *modalForm {
 	f.Form = tview.NewForm().
 		SetButtonsAlign(tview.AlignCenter)
 	f.SetLabelColor(colorMuted.cell).
-		SetFieldTextColor(tview.Styles.PrimaryTextColor).
-		SetFieldBackgroundColor(colorPopup.cell).
-		SetButtonBackgroundColor(colorPopup.cell).
+		SetFieldTextColor(colorText.cell).
+		SetFieldBackgroundColor(colorElement.cell).
+		SetButtonStyle(tcell.StyleDefault.
+			Foreground(colorText.cell).
+			Background(colorElement.cell)).
 		SetButtonActivatedStyle(tcell.StyleDefault.
-			Background(colorText.cell).
-			Foreground(colorOnAccent.cell)).
+			Background(colorAccent.cell).
+			Foreground(colorOnAccent.cell).
+			Bold(true)).
 		SetBackgroundColor(colorPopup.cell).
 		SetBorderPadding(2, 2, 3, 3)
 
@@ -1519,10 +1577,11 @@ func newRebaseForm(
 
 	buttonStyle := tcell.StyleDefault.
 		Foreground(colorText.cell).
-		Background(colorPopup.cell)
+		Background(colorElement.cell)
 	buttonActivatedStyle := tcell.StyleDefault.
 		Foreground(colorOnAccent.cell).
-		Background(colorText.cell)
+		Background(colorAccent.cell).
+		Bold(true)
 
 	// 顶部操作说明与现有 rebase 弹窗保持一致。
 	header := tview.NewTextView().
@@ -1569,6 +1628,7 @@ func newRebaseForm(
 
 	listPanel := newPanelView().
 		SetBackgroundColor(colorPopup.cell).
+		SetFocusBackgroundColor(colorPopupFocus.cell).
 		SetContent(list)
 
 	// 底部与 rebase 弹窗一样上下排列：提示在上，按钮在下并居中。
@@ -1606,7 +1666,9 @@ func newRebaseForm(
 	parts := tview.NewFlex().
 		SetDirection(tview.FlexRow).
 		AddItem(headerPanel, 5, 0, false).
+		AddItem(nil, 1, 0, false).
 		AddItem(listPanel, 0, 1, true).
+		AddItem(nil, 1, 0, false).
 		AddItem(footerPanel, 5, 0, false)
 
 	inner := tview.NewFlex().
@@ -1678,8 +1740,8 @@ func (f *rebaseForm) focusables() []tview.Primitive {
 // rewordForm 是单条 commit reword 弹窗：说明、提交信息输入、提示和按钮。
 type rewordForm struct {
 	view         *tview.Flex
-	subject      *tview.TextArea
-	description  *tview.TextArea
+	subject      *textArea
+	description  *textArea
 	hint         *tview.TextView
 	cancelButton *tview.Button
 	rewordButton *tview.Button
@@ -1694,10 +1756,11 @@ func newRewordForm(
 
 	buttonStyle := tcell.StyleDefault.
 		Foreground(colorText.cell).
-		Background(colorPopup.cell)
+		Background(colorElement.cell)
 	buttonActivatedStyle := tcell.StyleDefault.
 		Foreground(colorOnAccent.cell).
-		Background(colorText.cell)
+		Background(colorAccent.cell).
+		Bold(true)
 
 	message := fmt.Sprintf("Reword %s?\n\n%s",
 		tview.Escape(commit.ShortHash()), tview.Escape(commit.Subject))
@@ -1713,26 +1776,27 @@ func newRewordForm(
 		SetBackgroundColor(colorPopup.cell).
 		SetContent(header)
 
-	newTextArea := func(placeholder, text string, cursorAtTheEnd bool) (*tview.TextArea, *panelView) {
-		area := tview.NewTextArea().
-			SetText(text, cursorAtTheEnd).
+	newField := func(placeholder, text string, cursorAtTheEnd bool) (*textArea, *panelView) {
+		area := newTextArea()
+		area.SetText(text, cursorAtTheEnd).
 			SetPlaceholder(placeholder).
 			SetPlaceholderStyle(tcell.StyleDefault.
 				Foreground(colorMuted.cell).
-				Background(colorPopup.cell)).
+				Background(colorElement.cell)).
 			SetTextStyle(tcell.StyleDefault.
 				Foreground(colorText.cell).
-				Background(colorPopup.cell)).
+				Background(colorElement.cell)).
 			SetSelectedStyle(selectedStyle)
-		area.SetBackgroundColor(colorPopup.cell)
+		area.SetBackgroundColor(colorElement.cell)
 		panel := newPanelView().
-			SetBackgroundColor(colorPopup.cell).
+			SetBackgroundColor(colorElement.cell).
+			SetFocusBackgroundColor(colorElementFocus.cell).
 			SetContent(area)
 		return area, panel
 	}
-	subject, subjectPanel := newTextArea("commit subject", commit.Subject, true)
+	subject, subjectPanel := newField("commit subject", commit.Subject, true)
 	// 多行 description 从开头显示；光标放在末尾会让文本框滚到最后一行，看起来像只取了一行。
-	description, descriptionPanel := newTextArea("description", strings.Trim(commit.Body, "\r\n"), false)
+	description, descriptionPanel := newField("description", strings.Trim(commit.Body, "\r\n"), false)
 
 	hint := tview.NewTextView().
 		SetDynamicColors(true).
@@ -1769,8 +1833,11 @@ func newRewordForm(
 	parts := tview.NewFlex().
 		SetDirection(tview.FlexRow).
 		AddItem(headerPanel, 5, 0, false).
+		AddItem(nil, 1, 0, false).
 		AddItem(subjectPanel, 3, 0, false).
+		AddItem(nil, 1, 0, false).
 		AddItem(descriptionPanel, 0, 1, true).
+		AddItem(nil, 1, 0, false).
 		AddItem(footerPanel, 5, 0, false)
 
 	inner := tview.NewFlex().
@@ -1844,6 +1911,7 @@ func newHistoryView(
 	listPanel := newPanelView().
 		SetTitle("history").
 		SetBackgroundColor(colorPopup.cell).
+		SetFocusBackgroundColor(colorPopupFocus.cell).
 		SetContent(list)
 
 	diff := newDiffView()
@@ -1896,10 +1964,12 @@ func newHistoryView(
 		SetTitle("file diff: " + tview.Escape(path)).
 		SetBadgeFunc(diffBadge).
 		SetBackgroundColor(colorPopup.cell).
+		SetFocusBackgroundColor(colorPopupFocus.cell).
 		SetContent(diff)
 
 	content := tview.NewFlex().
 		AddItem(listPanel, 40, 0, true).
+		AddItem(nil, 1, 0, false).
 		AddItem(diffPanel, 0, 1, false)
 
 	inner := tview.NewFlex().SetDirection(tview.FlexRow).
@@ -1991,12 +2061,14 @@ func newConsoleView(log *core.DebugLog, stats *core.RepaintStats) *consoleView {
 
 	textPanel := newPanelView().
 		SetBackgroundColor(colorPopup.cell).
+		SetFocusBackgroundColor(colorPopupFocus.cell).
 		SetContent(text)
 
 	// 顶部留一行，重绘柱状图固定在日志上方，日志占据剩余空间。
 	inner := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(nil, 3, 0, false).
 		AddItem(chartPanel, 6, 0, false).
+		AddItem(nil, 1, 0, false).
 		AddItem(textPanel, 0, 1, true).
 		AddItem(nil, 3, 0, false)
 
