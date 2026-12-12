@@ -72,6 +72,7 @@ type TUI struct {
 	// root 包住整个界面，弹窗作为独立页面叠在 main 上，从而覆盖全屏。
 	root          *tview.Pages
 	sidebar       *tview.Flex
+	mainTabs      *panelView
 	mainPanels    *tview.Pages
 	changeTab     *tview.Button
 	commitTab     *tview.Button
@@ -80,7 +81,6 @@ type TUI struct {
 	worktreeGap   *tview.Box
 	refFilter     *textArea
 	refList       *refTree
-	titleBar      *tview.TextView
 	statusBar     *tview.TextView
 	statusRow     *tview.Flex
 	// keybindHint 是状态栏右侧的 “Keybindings: ?” 提示，和 Continue/Abort 互斥显示。
@@ -412,7 +412,6 @@ func (t *TUI) Run() error {
 	defer t.notify.stop()
 	t.setupClipboard(screen)
 
-	t.refreshTitleBar()
 	t.refreshTabStyles()
 	t.refreshRefs(t.HeadRef)
 	t.refreshCommit(t.HeadHash)
@@ -1027,6 +1026,8 @@ func (t *TUI) setupUI() tview.Primitive {
 		AddItem(changeTab, 1, 0, false)
 
 	mainTabs := newPanelView().
+		// mainTabs 左右 padding 为 0 让 tab 高亮条铺满宽度，标题手动补 1 格左缩进对齐下方内容。
+		SetTitle(" "+tview.Escape(t.Name)).
 		SetPadding(1, 0, 0).
 		SetFocusable(false).
 		SetContent(tabList)
@@ -1040,7 +1041,7 @@ func (t *TUI) setupUI() tview.Primitive {
 
 	sidebar := tview.NewFlex().
 		SetDirection(tview.FlexRow).
-		AddItem(mainTabs, 4, 0, false).
+		AddItem(mainTabs, 6, 0, false).
 		AddItem(nil, 1, 0, false).
 		AddItem(worktreePanel, 0, 0, false).
 		AddItem(worktreeGap, 0, 0, false).
@@ -1051,14 +1052,6 @@ func (t *TUI) setupUI() tview.Primitive {
 		AddItem(sidebar, 36, 0, false).
 		AddItem(nil, 1, 0, false).
 		AddItem(mainPanels, 0, 1, true)
-
-	titleBar := tview.NewTextView().
-		SetDynamicColors(true).
-		SetWrap(false).
-		SetTextAlign(tview.AlignCenter)
-
-	titleBar.SetBackgroundColor(colorCanvas.cell).
-		SetBorderPadding(0, 0, 1, 1)
 
 	statusBar := tview.NewTextView().
 		SetDynamicColors(true).
@@ -1113,7 +1106,6 @@ func (t *TUI) setupUI() tview.Primitive {
 
 	mainPage := tview.NewFlex().
 		SetDirection(tview.FlexRow).
-		AddItem(titleBar, 1, 0, false).
 		AddItem(content, 0, 1, true).
 		AddItem(statusRow, 1, 0, false)
 	mainPage.Box = tview.NewBox().SetBackgroundColor(colorCanvas.cell)
@@ -1132,6 +1124,7 @@ func (t *TUI) setupUI() tview.Primitive {
 
 	t.root = root
 	t.sidebar = sidebar
+	t.mainTabs = mainTabs
 	t.mainPanels = mainPanels
 	t.changeTab = changeTab
 	t.commitTab = commitTab
@@ -1140,7 +1133,6 @@ func (t *TUI) setupUI() tview.Primitive {
 	t.worktreeGap = worktreeGap
 	t.refFilter = refFilter
 	t.refList = refList
-	t.titleBar = titleBar
 	t.statusBar = statusBar
 	t.statusRow = statusRow
 	t.keybindHint = keybindHint
@@ -1835,14 +1827,6 @@ func (t *TUI) refreshIfNeeded(ev notifyEvent) {
 		}
 	}
 	t.refreshTab(t.activeTab)
-}
-
-// refreshTitleBar 把顶部标题栏更新为当前仓库名。
-func (t *TUI) refreshTitleBar() {
-	if t.titleBar == nil {
-		return
-	}
-	t.titleBar.SetText(colorText.markup(tview.Escape(t.Name), true))
 }
 
 func (t *TUI) switchTab(tag string) {
@@ -5145,7 +5129,9 @@ func (t *TUI) showWorktreeSwitch(req worktreeSwitchRequest, res worktreeSwitchRe
 
 	t.Refs = res.refs
 
-	t.refreshTitleBar()
+	if t.mainTabs != nil {
+		t.mainTabs.SetTitle(" " + tview.Escape(t.Name))
+	}
 	t.setRefFilter("")
 	t.refreshRefs(t.HeadRef)
 	t.refreshWorktrees(t.Path)
