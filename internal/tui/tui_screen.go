@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
@@ -31,7 +32,7 @@ type tuiScreen struct {
 	onFocus func(focused bool)
 
 	bgMu     sync.Mutex
-	bgSynced bool // 是否已向终端同步画布背景色，避免重复恢复或向已关闭的 tty 写入
+	bgSynced atomic.Bool // 是否已向终端同步画布背景色，避免重复恢复或向已关闭的 tty 写入
 }
 
 // Init 在初始化后开启焦点上报并同步终端背景色：tview 对预设的 screen 只会补开鼠标和粘贴。
@@ -83,7 +84,7 @@ func (s *tuiScreen) syncBackground() {
 		return
 	}
 	if _, err := fmt.Fprintf(tty, "\x1b]11;rgb:%02x/%02x/%02x\x1b\\", r, g, b); err == nil {
-		s.bgSynced = true
+		s.bgSynced.Store(true)
 	}
 }
 
@@ -93,15 +94,23 @@ func (s *tuiScreen) resetBackground() {
 	s.bgMu.Lock()
 	defer s.bgMu.Unlock()
 
-	if !s.bgSynced {
+	if !s.bgSynced.Swap(false) {
 		return
 	}
-	s.bgSynced = false
 	tty, ok := s.Screen.Tty()
 	if !ok || tty == nil {
 		return
 	}
 	_, _ = io.WriteString(tty, "\x1b]111\x1b\\")
+}
+
+// SetContent 在终端默认背景已同步为画布色时，把画布底色改写为终端默认背景，
+// 让顶行和缝隙走 OSC 11 设定的底色，避免 Ghostty / Rex 把面板色延展到 titlebar。
+func (s *tuiScreen) SetContent(x, y int, primary rune, combining []rune, style tcell.Style) {
+	if s.bgSynced.Load() && style.Background(colorCanvas.cell) == style {
+		style = style.Background(tcell.ColorDefault)
+	}
+	s.Screen.SetContent(x, y, primary, combining, style)
 }
 
 // PollEvent 把焦点事件转给 onFocus；事件照常返回，tview 会忽略它。

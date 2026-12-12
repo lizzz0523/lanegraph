@@ -277,6 +277,8 @@ func renderGraph(commits []core.Commit, graph core.Graph, showRefs bool) []strin
 		}
 
 		var out strings.Builder
+		// graph 左侧多留一格，避免线贴住面板边缘。
+		out.WriteString(" ")
 		cells := make([]cell, graph.LaneCount)
 
 		inRange := func(i int) bool {
