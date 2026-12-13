@@ -50,7 +50,7 @@ var (
 	colorCanvas       = hexColor(0x0d0e12)
 	colorPopup        = hexColor(0x171a22)
 	colorPanel        = hexColor(0x1d202a)
-	colorPanelFocus   = hexColor(0x282d3b)
+	colorPanelFocus   = hexColor(0x252a37)
 	colorElement      = hexColor(0x232734)
 	colorElementFocus = hexColor(0x2f3546)
 	colorSelection    = hexColor(0x363e52)
