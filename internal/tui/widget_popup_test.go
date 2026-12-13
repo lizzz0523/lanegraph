@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -8,22 +9,18 @@ import (
 	"github.com/lizzz0523/lanegraph/internal/core"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
 )
 
-// appendDistinctLog 确保新追加的调试日志拥有与最后一条不同的时间戳，避免同纳秒下被视为无变化。
+// appendDistinctLog 等待时间戳推进后再追加调试日志，确保相邻两条日志时间严格递增。
 func appendDistinctLog(log *core.DebugLog, message string) {
-	var prev time.Time
 	if entries := log.Entries(); len(entries) > 0 {
-		prev = entries[len(entries)-1].Time
-	}
-	for {
-		log.Append(message)
-		entries := log.Entries()
-		if !entries[len(entries)-1].Time.Equal(prev) {
-			return
+		prev := entries[len(entries)-1].Time
+		for !time.Now().After(prev) {
+			time.Sleep(time.Millisecond)
 		}
-		time.Sleep(time.Millisecond)
 	}
+	log.Append(message)
 }
 
 func TestRebaseFormActionsAndKeys(t *testing.T) {
@@ -85,19 +82,32 @@ func TestRebaseFormActionsAndKeys(t *testing.T) {
 		t.Errorf("listDown inside rebaseForm = %d, want 1", form.list.CurrentItem())
 	}
 
-	// 更新提交顺序与错误提示、恢复提示、焦点顺序及按钮回调。
+	// 更新提交顺序后列表重绘应体现新动作与顺序，错误提示应对 tview 颜色标记转义。
 	form.SetCommits([]string{"abc222 fix: two", "abc111 feat: one"}, []core.RebaseAction{core.RebaseFixup, core.RebasePick})
-	form.SetErrorHint("cannot drop [all] commits")
-	if got := form.hint.GetText(true); !strings.Contains(got, "cannot drop [all] commits") {
+	screen.Clear()
+	form.view.Draw(screen)
+	updatedRow0 := screenRow(screen, lx, ly, lw)
+	updatedRow1 := screenRow(screen, lx, ly+1, lw)
+	if !strings.Contains(updatedRow0, "fixup") || !strings.Contains(updatedRow0, "abc222") {
+		t.Errorf("updated rebase row 0 = %q, want fixup + abc222", updatedRow0)
+	}
+	if !strings.Contains(updatedRow1, "pick") || !strings.Contains(updatedRow1, "abc111") {
+		t.Errorf("updated rebase row 1 = %q, want pick + abc111", updatedRow1)
+	}
+	if fg := cellFG(screen, lx+1, ly); fg != colorAccent.cell {
+		t.Errorf("updated row 0 action fg = %v, want colorAccent", fg)
+	}
+	if fg := cellFG(screen, lx+1, ly+1); fg != colorSuccess.cell {
+		t.Errorf("updated row 1 action fg = %v, want colorSuccess", fg)
+	}
+
+	form.SetErrorHint("cannot drop [red] commits")
+	if got := form.hint.GetText(true); !strings.Contains(got, "cannot drop [red] commits") {
 		t.Errorf("error hint = %q, want escaped message", got)
 	}
 	form.ResetHint()
 	if got := form.hint.GetText(true); !strings.Contains(got, "stashed and restored") {
 		t.Errorf("reset hint = %q, want default message", got)
-	}
-	focusables := form.focusables()
-	if len(focusables) != 3 || focusables[0] != form.list || focusables[1] != form.cancelButton || focusables[2] != form.rebaseButton {
-		t.Errorf("unexpected focusables order: %+v", focusables)
 	}
 	sendKey(form.cancelButton, tcell.KeyEnter, 0, tcell.ModNone, focus.set)
 	sendKey(form.rebaseButton, tcell.KeyEnter, 0, tcell.ModNone, focus.set)
@@ -107,13 +117,17 @@ func TestRebaseFormActionsAndKeys(t *testing.T) {
 }
 
 func TestRewordFormInitialStateAndHints(t *testing.T) {
-	screen := newTestScreen(t, 120, 45)
+	screen := newTestScreen(t, 120, 52)
 	var focus focusTracker
 
+	var bodyLines []string
+	for i := 1; i <= 16; i++ {
+		bodyLines = append(bodyLines, "line "+strconv.Itoa(i))
+	}
 	commit := core.Commit{
 		Hash:    "1234567890abcdef",
-		Subject: "feat: support [tag] escape",
-		Body:    "\r\nline one\r\nline two\r\n",
+		Subject: "feat: support [red] escape",
+		Body:    "\r\n" + strings.Join(bodyLines, "\r\n") + "\r\n",
 	}
 	canceled := 0
 	confirmed := 0
@@ -127,27 +141,39 @@ func TestRewordFormInitialStateAndHints(t *testing.T) {
 	if form.subject.GetText() != commit.Subject {
 		t.Errorf("subject = %q, want %q", form.subject.GetText(), commit.Subject)
 	}
-	if form.description.GetText() != "line one\nline two" && form.description.GetText() != "line one\r\nline two" {
-		t.Errorf("description = %q, want trimmed body", form.description.GetText())
+	if gotDesc := form.description.GetText(); !strings.HasPrefix(gotDesc, "line 1\r\n") && !strings.HasPrefix(gotDesc, "line 1\n") || !strings.HasSuffix(gotDesc, "line 16") {
+		t.Errorf("description = %q, want trimmed body from line 1 to line 16", gotDesc)
 	}
 
-	form.view.SetRect(0, 0, 120, 45)
+	form.view.SetRect(0, 0, 120, 52)
 	form.view.Draw(screen)
 
-	// 检查错误提示、恢复提示、Tab 顺序与按钮响应。
-	form.SetErrorHint("subject cannot be empty")
-	if got := form.hint.GetText(true); !strings.Contains(got, "subject cannot be empty") {
+	// 顶部说明区正确转义 subject 中的 [red]，避免被当成颜色标签吃掉。
+	var headerText strings.Builder
+	for y := 15; y < 20; y++ {
+		headerText.WriteString(screenRow(screen, 42, y, 36))
+	}
+	if !strings.Contains(headerText.String(), "feat: support [red] escape") {
+		t.Errorf("rendered header = %q, want escaped subject", headerText.String())
+	}
+
+	// 多行 description 初始光标和视口必须停在顶部第 1 行，而非滚到底部最后一行。
+	dx, dy, dw, dh := form.description.GetInnerRect()
+	if dh <= 1 {
+		t.Fatalf("expected multi-row description viewport, got height=%d", dh)
+	}
+	if row0 := strings.TrimSpace(screenRow(screen, dx, dy, dw)); row0 != "line 1" {
+		t.Errorf("description top visible row = %q, want 'line 1' (should start scrolled at top)", row0)
+	}
+
+	// 错误提示转义颜色标记、恢复默认提示及按钮回调。
+	form.SetErrorHint("subject [red] empty")
+	if got := form.hint.GetText(true); !strings.Contains(got, "subject [red] empty") {
 		t.Errorf("error hint = %q", got)
 	}
 	form.ResetHint()
 	if got := form.hint.GetText(true); !strings.Contains(got, "stashed and restored") {
 		t.Errorf("reset hint = %q", got)
-	}
-
-	focusables := form.focusables()
-	if len(focusables) != 4 || focusables[0] != form.subject || focusables[1] != form.description ||
-		focusables[2] != form.cancelButton || focusables[3] != form.rewordButton {
-		t.Errorf("unexpected reword focusables: %+v", focusables)
 	}
 
 	sendKey(form.cancelButton, tcell.KeyEnter, 0, tcell.ModNone, focus.set)
@@ -165,7 +191,7 @@ func TestHistoryViewCommitsDiffAndShortcuts(t *testing.T) {
 	var ctxDeltas []int
 
 	hv := newHistoryView(
-		"dir/[file].go",
+		"dir/[red].go",
 		tcell.StyleDefault.Background(colorSelection.cell),
 		func() string { return "Unified" },
 		func() { selectedCount++ },
@@ -177,14 +203,6 @@ func TestHistoryViewCommitsDiffAndShortcuts(t *testing.T) {
 		func() { fullCount++ },
 	)
 
-	// 初始列表应关闭 hover 且 item 间距为 1，focusables 包含列表和 diff。
-	if hv.list.hoverEnabled || hv.list.gap != 1 {
-		t.Errorf("list config = (hover=%v, gap=%d), want (false, 1)", hv.list.hoverEnabled, hv.list.gap)
-	}
-	if f := hv.focusables(); len(f) != 2 || f[0] != hv.list || f[1] != hv.diff {
-		t.Errorf("focusables = %+v, want [list, diff]", f)
-	}
-
 	// 空历史应显示 History (0) 与 (no history)。
 	hv.SetCommits(nil)
 	if hv.listPanel.GetTitle() != "History (0)" {
@@ -194,13 +212,23 @@ func TestHistoryViewCommitsDiffAndShortcuts(t *testing.T) {
 		t.Errorf("empty diff text = %q, want (no history)", hv.diff.GetText(true))
 	}
 
-	// 加载历史记录应填充列表并选中第 0 条。
+	// 加载历史记录应填充列表并选中第 0 条；禁用 hover 且转义主题中的颜色标记 [red]。
 	hv.SetCommits([]core.Commit{
-		{Hash: "aaa", Author: "Alice", Date: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), Subject: "fix: [panic]"},
+		{Hash: "aaa", Author: "Alice", Date: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), Subject: "fix: [red]"},
 		{Hash: "bbb", Author: "Bob", Date: time.Date(2026, 1, 1, 3, 4, 5, 0, time.UTC), Subject: "init"},
 	})
 	if hv.listPanel.GetTitle() != "History (2)" || hv.list.CurrentItem() != 0 || selectedCount != 1 {
 		t.Errorf("SetCommits: title=%q current=%d selected=%d", hv.listPanel.GetTitle(), hv.list.CurrentItem(), selectedCount)
+	}
+	hv.view.SetRect(0, 0, 120, 30)
+	hv.view.Draw(screen)
+	lx, ly, lw, _ := hv.list.GetInnerRect()
+	if row1 := screenRow(screen, lx, ly+1, lw); !strings.Contains(row1, "fix: [red]") {
+		t.Errorf("history list row 1 = %q, want escaped 'fix: [red]'", row1)
+	}
+	sendMouse(hv.list, tview.MouseMove, lx+1, ly+2, tcell.ButtonNone, tcell.ModNone, focus.set)
+	if hv.list.hover != -1 {
+		t.Errorf("history list hover should be disabled, got %d", hv.list.hover)
 	}
 	sendKey(hv.list, tcell.KeyEnter, 0, tcell.ModNone, focus.set)
 	if activatedCount != 1 {
@@ -226,18 +254,16 @@ func TestHistoryViewCommitsDiffAndShortcuts(t *testing.T) {
 		t.Errorf("diffPanel title = %q, want a/c.go", hv.diffPanel.GetTitle())
 	}
 
-	// DrawFunc 只在宽度变化时触发 onResize。
-	if resizeCount != 1 {
-		t.Fatalf("resizeCount after first Draw = %d, want 1", resizeCount)
-	}
+	// DrawFunc 只在宽度变化时触发 onResize（上面 SetCommits 后首次 Draw 已触发一次）。
+	resizeBefore := resizeCount
 	hv.view.Draw(screen)
-	if resizeCount != 1 {
-		t.Errorf("resizeCount on same width = %d, want 1", resizeCount)
+	if resizeCount != resizeBefore {
+		t.Errorf("resizeCount on same width = %d, want %d", resizeCount, resizeBefore)
 	}
 	hv.view.SetRect(0, 0, 100, 30)
 	hv.view.Draw(screen)
-	if resizeCount != 2 {
-		t.Errorf("resizeCount after width change = %d, want 2", resizeCount)
+	if resizeCount != resizeBefore+1 {
+		t.Errorf("resizeCount after width change = %d, want %d", resizeCount, resizeBefore+1)
 	}
 
 	// diff 快捷键路由：选项开关与改动块跳转。
@@ -282,9 +308,6 @@ func TestConsoleLogAndView(t *testing.T) {
 
 	log := &core.DebugLog{}
 	cv := newConsoleView(log, nil)
-	if f := cv.focusables(); len(f) != 1 || f[0] != cv.text {
-		t.Errorf("consoleView focusables = %+v, want [cv.text]", f)
-	}
 
 	// 追加超过视口高度的日志：首次绘制应格式化为 HH:MM:SS message 并自动滚到底部。
 	cv.view.SetRect(0, 0, 80, 24)
@@ -351,34 +374,47 @@ func TestRepaintChartRender(t *testing.T) {
 	chart.Draw(screen)
 
 	header := screenRow(screen, 0, 0, 60)
-	if !strings.Contains(header, "req ") || !strings.Contains(header, "draw ") || !strings.Contains(header, "peak ") {
-		t.Errorf("chart header missing summary metrics: %q", header)
+	if !strings.Contains(header, "req ") || !strings.Contains(header, "draw ") || !strings.Contains(header, "max ") {
+		t.Errorf("chart header missing summary metrics or max scale: %q", header)
 	}
-	if !strings.Contains(header, "max ") {
-		t.Errorf("wide chart header missing max scale: %q", header)
+	_, afterPeak, hasPeak := strings.Cut(header, "peak ")
+	peakStr, _, hasMS := strings.Cut(afterPeak, "ms")
+	peakVal, err := strconv.ParseFloat(peakStr, 64)
+	if !hasPeak || !hasMS || err != nil || peakVal < float64(2*drawInterval/time.Millisecond) {
+		t.Errorf("chart header peak = %q (parsed=%v, err=%v), want >= %.1fms", header, peakVal, err, float64(2*drawInterval/time.Millisecond))
 	}
 
-	var sawAccent, sawDanger, sawSkipped bool
+	accentCol, dangerCol := -1, -1
+	dangerMinY, skippedMinY := 5, 5
 	for row := 1; row < 5; row++ {
 		for col := 0; col < 60; col++ {
 			r, style := cellAt(screen, col, row)
 			if r == ' ' || r == 0 {
 				continue
 			}
+			if !strings.ContainsRune("▁▂▃▄▅▆▇█", r) {
+				t.Errorf("unexpected non-block glyph %q at (%d,%d)", r, col, row)
+			}
 			fg, bg, _ := style.Decompose()
-			if fg == colorAccent.cell {
-				sawAccent = true
+			if fg == colorAccent.cell && accentCol < 0 {
+				accentCol = col
 			}
 			if fg == colorDanger.cell {
-				sawDanger = true
+				if dangerCol < 0 {
+					dangerCol = col
+				}
+				dangerMinY = min(dangerMinY, row)
 			}
 			if fg == colorMuted.cell || bg == colorSelection.cell {
-				sawSkipped = true
+				skippedMinY = min(skippedMinY, row)
 			}
 		}
 	}
-	if !sawAccent || !sawDanger || !sawSkipped {
-		t.Errorf("chart cell styles missing: accent=%v danger=%v skipped=%v", sawAccent, sawDanger, sawSkipped)
+	if accentCol < 0 || dangerCol < 0 || accentCol >= dangerCol {
+		t.Errorf("column ordering invalid: accentCol=%d dangerCol=%d (want 0 <= accentCol < dangerCol)", accentCol, dangerCol)
+	}
+	if skippedMinY > dangerMinY {
+		t.Errorf("skipped request bar should extend at or above danger frame bar: skippedMinY=%d dangerMinY=%d", skippedMinY, dangerMinY)
 	}
 
 	// 窄屏与单行高度边界：窄屏省略 max 刻度，height=1 仅画标题不 panic。

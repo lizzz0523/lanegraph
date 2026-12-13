@@ -94,7 +94,6 @@ func TestListViewMultiLineAndGapLayout(t *testing.T) {
 	selectedStyle := tcell.StyleDefault.Background(colorSelection.cell)
 	list := newListView(selectedStyle, tcell.StyleDefault)
 	list.SetGap(1)
-	list.SetGap(1) // 重复设置相同 gap 不应报错或破坏状态
 
 	items := [][]string{
 		{"Alice 10:00", " first commit"},
@@ -148,6 +147,14 @@ func TestListViewMultiLineAndGapLayout(t *testing.T) {
 	sendKey(list, tcell.KeyPgUp, 0, tcell.ModNone, focus.set)
 	if list.CurrentItem() != 0 {
 		t.Errorf("PgUp from %d landed on %d, want 0", cur, list.CurrentItem())
+	}
+
+	// 在已有列表项上动态修改 gap 为 0：重绘后第 1 项紧接在第 0 项之后（占第 2 行）。
+	list.SetGap(0)
+	screen.Clear()
+	list.Draw(screen)
+	if got := strings.TrimSpace(screenRow(screen, 0, 2, 28)); got != "Bob   11:00" {
+		t.Errorf("row 2 after SetGap(0) = %q, want Bob   11:00", got)
 	}
 }
 

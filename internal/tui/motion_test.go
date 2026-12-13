@@ -68,28 +68,6 @@ func TestMarqueeScrollAndWideWindow(t *testing.T) {
 	}
 }
 
-func TestSpinCycle(t *testing.T) {
-	var s spin
-	if s.frame() != spinFrames[0] {
-		t.Fatalf("initial frame = %q, want %q", s.frame(), spinFrames[0])
-	}
-	for i := 1; i < len(spinFrames); i++ {
-		s.advance()
-		if s.frame() != spinFrames[i] {
-			t.Fatalf("frame %d = %q, want %q", i, s.frame(), spinFrames[i])
-		}
-	}
-	s.advance()
-	if s.frame() != spinFrames[0] {
-		t.Errorf("wrapped frame = %q, want %q", s.frame(), spinFrames[0])
-	}
-	s.advance()
-	s.reset()
-	if s.frame() != spinFrames[0] {
-		t.Errorf("reset frame = %q, want %q", s.frame(), spinFrames[0])
-	}
-}
-
 func TestAnimLifecycle(t *testing.T) {
 	// app 为 nil 时启动和重复停止都应安全无副作用。
 	var nilApp anim

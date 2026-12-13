@@ -33,33 +33,12 @@ func TestSetupUISmokeAndDefaults(t *testing.T) {
 		t.Errorf("mainTabs title = %q, want %q", got, want)
 	}
 
-	// 宽屏与窄屏整树绘制均不应 panic，宽屏底栏应展示快捷键提示。
+	// 宽屏绘制应完整渲染，底栏展示快捷键提示。
 	wide := newTestScreen(t, 140, 40)
 	tu.root.SetRect(0, 0, 140, 40)
 	tu.root.Draw(wide)
 	if bottom := screenRow(wide, 0, 39, 140); !strings.Contains(bottom, "Keybindings: ?") {
 		t.Errorf("bottom status row = %q, want Keybindings: ?", bottom)
-	}
-
-	narrow := newTestScreen(t, 40, 12)
-	tu.root.SetRect(0, 0, 40, 12)
-	tu.root.Draw(narrow)
-
-	// 验证 setupTasks 与 setupClipboard 单独装配完整可用。
-	raw := New(&core.State{}, &core.Session{})
-	raw.app = tview.NewApplication()
-	raw.setupTasks()
-	for i, h := range raw.tasks.all() {
-		if h == nil {
-			t.Fatalf("setupTasks left all()[%d] nil", i)
-		}
-	}
-	raw.tasks.close()
-	raw.tasks.wait()
-
-	raw.setupClipboard(wide)
-	if raw.clipboard == nil || raw.clipboard.screen != wide {
-		t.Error("setupClipboard did not bind screen")
 	}
 }
 

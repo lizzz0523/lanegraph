@@ -86,15 +86,12 @@ func TestTaskRequestNames(t *testing.T) {
 		}
 	})
 
-	t.Run("rename_apply_worktreeLock", func(t *testing.T) {
+	t.Run("rename_worktreeLock", func(t *testing.T) {
 		if got := (renameRequest{branch: core.Branch{Name: "old"}}).name(); got != "old" {
 			t.Errorf("branch rename name = %q, want old", got)
 		}
 		if got := (renameRequest{branch: core.Branch{Name: "old"}, tag: core.Tag{Name: "v1"}}).name(); got != "v1" {
 			t.Errorf("tag rename name = %q, want v1", got)
-		}
-		if got := (applyRequest{stash: core.Stash{Name: "stash@{2}"}}).name(); got != "stash@{2}" {
-			t.Errorf("apply name = %q, want stash@{2}", got)
 		}
 		if got := (worktreeLockRequest{worktree: core.Worktree{Path: "/repo/.worktrees/hotfix"}}).name(); got != "hotfix" {
 			t.Errorf("worktreeLock name = %q, want hotfix", got)

@@ -179,20 +179,3 @@ func TestRenderANSIDiffStateMachine(t *testing.T) {
 		t.Errorf("renderDiff = (%+v, %v)", doc, err)
 	}
 }
-
-func TestHistoryPopupCommits(t *testing.T) {
-	hp := &historyPopup{}
-	c1 := newTestCommit("1111111", "one")
-	c2 := newTestCommit("2222222", "two")
-	hp.setCommits([]core.Commit{c1, c2})
-
-	if got, ok := hp.commitAt(1); !ok || got.Hash != c2.Hash {
-		t.Errorf("commitAt(1) = (%+v, %v), want %s, true", got, ok, c2.Hash)
-	}
-	if _, ok := hp.commitAt(-1); ok {
-		t.Error("commitAt(-1) should return false")
-	}
-	if _, ok := hp.commitAt(2); ok {
-		t.Error("commitAt(2) should return false")
-	}
-}

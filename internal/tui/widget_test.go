@@ -279,14 +279,18 @@ func TestPanelViewBadgeAndNarrowSpace(t *testing.T) {
 		t.Errorf("cell before badge = %q, want space separator", ch)
 	}
 
-	// 无标题时：badge 画在顶部内边距（y=0）右侧。
+	// 无标题时：自定义 padding 生效，且 badge 画在顶部内边距（y=0）右侧。
 	screen.Clear()
+	noTitleContent := newTextView()
 	noTitle := newPanelView().
-		SetPadding(1, 1, 1).
+		SetPadding(0, 2, 3).
 		SetBadgeFunc(func() string { return "5" }).
-		SetContent(newTextView())
+		SetContent(noTitleContent)
 	noTitle.SetRect(0, 0, 16, 4)
 	noTitle.Draw(screen)
+	if cx, cy, cw, ch := noTitleContent.GetRect(); cx != 2 || cy != 1 || cw != 11 || ch != 3 {
+		t.Errorf("custom padded content rect = (%d,%d,%d,%d), want (2,1,11,3)", cx, cy, cw, ch)
+	}
 	if top := screenRow(screen, 1, 0, 14); !strings.HasSuffix(top, "5") {
 		t.Errorf("top padding row = %q, want badge 5", top)
 	}

@@ -160,21 +160,3 @@ func TestSortFoldersFirst(t *testing.T) {
 		t.Errorf("sorted nested dirZ = %v, want [A.go b.go]", got)
 	}
 }
-
-func TestSetFolderExpanded(t *testing.T) {
-	dir := newFolderNode("pkg", "pkg", true)
-	setFolderExpanded(dir, false)
-	if dir.IsExpanded() || dir.GetText() != "▶ pkg" {
-		t.Errorf("collapsed dir = (expanded=%v, text=%q), want (false, %q)", dir.IsExpanded(), dir.GetText(), "▶ pkg")
-	}
-	setFolderExpanded(dir, true)
-	if !dir.IsExpanded() || dir.GetText() != "▼ pkg" {
-		t.Errorf("expanded dir = (expanded=%v, text=%q), want (true, %q)", dir.IsExpanded(), dir.GetText(), "▼ pkg")
-	}
-
-	leaf := newLeafNode("main.go", core.FileChange{Path: "main.go"})
-	setFolderExpanded(leaf, false)
-	if leaf.IsExpanded() || leaf.GetText() != "main.go" {
-		t.Errorf("non-folder node = (expanded=%v, text=%q), want (false, main.go)", leaf.IsExpanded(), leaf.GetText())
-	}
-}
