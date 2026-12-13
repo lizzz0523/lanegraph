@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"path/filepath"
 	"strings"
 
 	"github.com/lizzz0523/lanegraph/internal/core"
@@ -9,42 +10,7 @@ import (
 	"github.com/rivo/tview"
 )
 
-// syncSpinner 把点阵动画绑定到正在同步的分支前的标记。
-type syncSpinner struct {
-	spin
-	anim
-}
-
-func (s *syncSpinner) init(t *TUI) {
-	s.anim = anim{
-		app:      t.app,
-		interval: spinInterval,
-		next: func() bool {
-			s.advance()
-			return true
-		},
-		render:  t.renderSyncIndicator,
-		restore: t.renderSyncIndicator,
-	}
-}
-
-// frame 返回当前应显示的动画帧；未播放时返回空串。
-// 这里遮蔽了内嵌 spin 的 frame，取原始帧要显式走 s.spin.frame()。
-func (s *syncSpinner) frame() string {
-	if !s.playing() {
-		return ""
-	}
-	return s.spin.frame()
-}
-
-// start 从头开始播放点阵动画。
-func (s *syncSpinner) start() {
-	if s.playing() {
-		return
-	}
-	s.reset()
-	s.anim.start()
-}
+// MARK: refs (branch, tag and stash)
 
 // isBranchHead 表示 b 是否是 HEAD 指向的本地分支；headBranch 在 detached HEAD 时为空。
 func isBranchHead(b core.Branch, headBranch string) bool {
@@ -368,6 +334,71 @@ func findRefNode(root *tview.TreeNode, name string) *tview.TreeNode {
 			return false
 		}
 		if refName(node) == name {
+			found = node
+		}
+		return true
+	})
+	return found
+}
+
+// MARK: worktree
+
+// worktreePrefix 返回 worktree 名字前固定不动的图标 markup：当前工作区用绿色对勾，
+// 其他用灰色箭头；锁定的工作区在名字前加红色感叹号。
+func worktreePrefix(worktree core.Worktree) string {
+	prefix := ""
+	if worktree.Locked {
+		prefix = colorDanger.markup("!", true) + " "
+	}
+	if worktree.Current {
+		return colorSuccess.markup("✓", true) + " " + prefix
+	}
+	return colorMuted.markup("⇄") + " " + prefix
+}
+
+// worktreeLabel 返回 worktree 的显示文本。
+func worktreeLabel(worktree core.Worktree) string {
+	name := tview.Escape(filepath.Base(worktree.Path))
+	if worktree.Current {
+		name = colorText.markup(name, true)
+	}
+	return worktreePrefix(worktree) + name
+}
+
+// buildWorktreeTree 按 git worktree list 的顺序建树：
+// 第一条是主工作区，作为父节点；其余 linked worktree 是它的子节点。
+func buildWorktreeTree(worktrees []core.Worktree, selectedStyle tcell.Style) *tview.TreeNode {
+	root := tview.NewTreeNode("")
+	if len(worktrees) == 0 {
+		return root
+	}
+
+	main := tview.NewTreeNode(worktreeLabel(worktrees[0])).
+		SetReference(worktrees[0]).
+		SetSelectedTextStyle(selectedStyle)
+	root.AddChild(main)
+
+	for _, worktree := range worktrees[1:] {
+		main.AddChild(tview.NewTreeNode(worktreeLabel(worktree)).
+			SetReference(worktree).
+			SetSelectedTextStyle(selectedStyle))
+	}
+	return root
+}
+
+// findWorktreeNode 按路径查找 worktree 节点；路径为空或不存在时返回 nil。
+func findWorktreeNode(root *tview.TreeNode, path string) *tview.TreeNode {
+	if path == "" {
+		return nil
+	}
+
+	var found *tview.TreeNode
+	root.Walk(func(node, _ *tview.TreeNode) bool {
+		// Walk 的返回 false 只跳过子节点，不会终止遍历，所以命中后不要再覆盖。
+		if found != nil {
+			return false
+		}
+		if worktree, ok := node.GetReference().(core.Worktree); ok && worktree.Path == path {
 			found = node
 		}
 		return true
