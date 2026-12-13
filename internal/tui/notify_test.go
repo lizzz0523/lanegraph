@@ -5,7 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -90,22 +90,16 @@ func waitNotifyEvent(t *testing.T, ch <-chan notifyEvent, pred func(notifyEvent)
 func TestNotifyStartStopAndLocalFallback(t *testing.T) {
 	app := startTestApp(t)
 	events := make(chan notifyEvent, 32)
-	var mu sync.Mutex
-	stopped := false
+	var received atomic.Int32
 
 	n := &notify{
 		app:           app,
 		repo:          core.Repo{Path: filepath.Join(t.TempDir(), "nonexistent")},
-		refsInterval:  15 * time.Millisecond,
-		localInterval: 15 * time.Millisecond,
+		refsInterval:  10 * time.Millisecond,
+		localInterval: 10 * time.Millisecond,
 		focused:       true,
 		onEvent: func(ev notifyEvent) {
-			mu.Lock()
-			isStopped := stopped
-			mu.Unlock()
-			if isStopped {
-				return
-			}
+			received.Add(1)
 			select {
 			case events <- ev:
 			default:
@@ -130,20 +124,17 @@ func TestNotifyStartStopAndLocalFallback(t *testing.T) {
 		t.Fatalf("got event %+v, want notifyLocal", ev)
 	}
 
-	// stop() 可重复调用；停止并排空排队回调后不应再收到新事件。
+	// stop() 可重复调用；排空与 stop 竞态的最后一次在途投递后，不再产生新事件。
 	n.stop()
 	n.stop()
-	app.QueueUpdate(func() {
-		mu.Lock()
-		stopped = true
-		mu.Unlock()
-	})
-	for len(events) > 0 {
-		<-events
-	}
-	time.Sleep(40 * time.Millisecond)
-	if len(events) != 0 {
-		t.Errorf("received %d events after stop", len(events))
+	time.Sleep(15 * time.Millisecond)
+	app.QueueUpdate(func() {})
+	baseline := received.Load()
+
+	time.Sleep(50 * time.Millisecond)
+	app.QueueUpdate(func() {})
+	if got := received.Load(); got != baseline {
+		t.Errorf("received %d events after stop (baseline=%d)", got-baseline, baseline)
 	}
 }
 

@@ -5,10 +5,12 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
 )
 
 type stubTty struct {
@@ -289,78 +291,128 @@ func TestTUIScreenPollEventFocusForwarding(t *testing.T) {
 	}
 }
 
-func TestTUIScreenThrottleAndCatchupFrame(t *testing.T) {
-	app := startTestApp(t)
-	stub, _ := newStubScreen(t, 1<<24)
+type countingScreen struct {
+	tcell.SimulationScreen
+	shows    atomic.Int32
+	finiOnce sync.Once
+}
 
-	type reqLog struct {
-		skipped bool
-	}
-	var reqs []reqLog
+func (s *countingScreen) Show() {
+	s.shows.Add(1)
+	s.SimulationScreen.Show()
+}
+
+func (s *countingScreen) Fini() {
+	s.finiOnce.Do(s.SimulationScreen.Fini)
+}
+
+func TestTUIScreenThrottleAndCatchupFrame(t *testing.T) {
+	sim := tcell.NewSimulationScreen("UTF-8")
+	cs := &countingScreen{SimulationScreen: sim}
+	app := tview.NewApplication()
+
+	var mu sync.Mutex
+	var reqs []bool
 	var frameCount int
 
 	ts := &tuiScreen{
-		Screen: stub,
+		Screen: cs,
 		app:    app,
 		onRequest: func(_ time.Time, skipped bool) {
-			reqs = append(reqs, reqLog{skipped: skipped})
+			mu.Lock()
+			reqs = append(reqs, skipped)
+			mu.Unlock()
 		},
 		onFrame: func(start, drawn, flushed time.Time) {
+			mu.Lock()
 			frameCount++
+			mu.Unlock()
 			if drawn.Before(start) || flushed.Before(drawn) {
 				t.Errorf("non-monotonic frame times: start=%v drawn=%v flushed=%v", start, drawn, flushed)
 			}
 		},
 	}
 
-	// 1. 首帧允许绘制，Show 触发底层渲染并记录帧耗时。
-	var skip1, skip2, skip3 bool
-	var pendingAfterThrottles bool
-	app.QueueUpdate(func() {
-		skip1 = ts.beforeDraw(stub)
-		ts.Show()
-		// 在一帧间隔内连发两次绘制请求：均应跳过且仅安排一次补画。
-		skip2 = ts.beforeDraw(stub)
-		ts.Show()
-		skip3 = ts.beforeDraw(stub)
-		pendingAfterThrottles = ts.pending
-		ts.Show()
+	app.SetScreen(ts).
+		SetBeforeDrawFunc(ts.beforeDraw).
+		SetRoot(tview.NewBox(), false)
+
+	runDone := make(chan error, 1)
+	go func() {
+		runDone <- app.Run()
+	}()
+	app.QueueUpdate(func() {})
+	t.Cleanup(func() {
+		app.Stop()
+		select {
+		case err := <-runDone:
+			if err != nil {
+				t.Errorf("app.Run exited with error: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Error("timeout waiting for app.Run to stop")
+		}
 	})
 
-	if skip1 || !skip2 || !skip3 {
-		t.Fatalf("beforeDraw skip flags = (%v, %v, %v), want (false, true, true)", skip1, skip2, skip3)
-	}
-	if !pendingAfterThrottles {
-		t.Error("expected pending=true after throttled beforeDraw")
-	}
-	if stub.showCount != 1 || frameCount != 1 {
-		t.Errorf("counts after 1 drawn + 1 skipped = (show=%d, onFrame=%d), want (1, 1)", stub.showCount, frameCount)
-	}
-	if len(reqs) != 3 || reqs[0].skipped || !reqs[1].skipped || !reqs[2].skipped {
-		t.Errorf("onRequest sequence = %+v, want [false, true, true]", reqs)
-	}
+	// 等越过首次绘制的帧间隔后，重置观测基线，确保后续连发两帧落在同一个 drawInterval 内。
+	time.Sleep(drawInterval + 5*time.Millisecond)
+	var showsBefore, framesBefore int
+	var reqsStart int
+	app.QueueUpdateDraw(func() {})
+	app.QueueUpdate(func() {
+		showsBefore = int(cs.shows.Load())
+		mu.Lock()
+		framesBefore = frameCount
+		reqsStart = len(reqs)
+		mu.Unlock()
 
-	// 2. 等待补画定时器执行清掉 pending，并越过 drawInterval 后，下一帧恢复正常绘制。
-	deadline := time.Now().Add(500 * time.Millisecond)
+		// 在同一帧窗口内连续排队两次重绘，必须被节流跳过且只安排一次补画。
+		go app.QueueUpdateDraw(func() {})
+		go app.QueueUpdateDraw(func() {})
+	})
+
+	// 等待真实由 time.AfterFunc -> QueueUpdateDraw 触发的补画自动完成（不手工调 beforeDraw/Show）。
+	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
 		var pending bool
-		app.QueueUpdate(func() {
-			pending = ts.pending
-		})
-		if !pending {
+		app.QueueUpdate(func() { pending = ts.pending })
+		mu.Lock()
+		gotFrames := frameCount
+		gotReqs := append([]bool(nil), reqs[reqsStart:]...)
+		mu.Unlock()
+		if !pending && gotFrames >= framesBefore+1 && len(gotReqs) >= 2 && !gotReqs[len(gotReqs)-1] {
 			break
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	time.Sleep(drawInterval)
 
-	var skip4 bool
-	app.QueueUpdate(func() {
-		skip4 = ts.beforeDraw(stub)
+	mu.Lock()
+	gotReqs := append([]bool(nil), reqs[reqsStart:]...)
+	gotFrames := frameCount
+	mu.Unlock()
+	if gotFrames != framesBefore+1 {
+		t.Fatalf("catch-up onFrame count = %d, want %d", gotFrames, framesBefore+1)
+	}
+	if int(cs.shows.Load()) != showsBefore+1 {
+		t.Fatalf("catch-up screen Show count = %d, want %d", cs.shows.Load(), showsBefore+1)
+	}
+	if len(gotReqs) < 2 || !gotReqs[0] || gotReqs[len(gotReqs)-1] {
+		t.Errorf("throttled+catchup onRequest sequence = %v, want at least [true, ..., false]", gotReqs)
+	}
+
+	// onFrame 为 nil 时下一帧仍能正常刷新底层 Show。
+	time.Sleep(drawInterval + 5*time.Millisecond)
+	app.QueueUpdateDraw(func() {
 		ts.onFrame = nil
-		ts.Show()
 	})
-	if skip4 || stub.showCount != 2 {
-		t.Errorf("catch-up frame = (skip=%v, showCount=%d), want (false, 2)", skip4, stub.showCount)
+	app.QueueUpdate(func() {})
+	if got := int(cs.shows.Load()); got != showsBefore+2 {
+		t.Errorf("Show count with nil onFrame = %d, want %d", got, showsBefore+2)
+	}
+	mu.Lock()
+	finalFrames := frameCount
+	mu.Unlock()
+	if finalFrames != framesBefore+1 {
+		t.Errorf("onFrame called after cleared: got %d, want %d", finalFrames, framesBefore+1)
 	}
 }

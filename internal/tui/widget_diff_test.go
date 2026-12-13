@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -281,6 +282,9 @@ func TestDiffViewJumpChange(t *testing.T) {
 		" ctx5\n"
 
 	doc := buildRenderedDiff(raw, 36)
+	if !slices.ContainsFunc(doc.Rows, func(r diff.Row) bool { return r.WrapOf != -1 }) {
+		t.Fatal("expected wrapped row (WrapOf != -1) in rendered diff fixture")
+	}
 	dv := newDiffView()
 	dv.SetDiff(doc)
 	dv.SetRect(0, 0, 36, 10)
@@ -316,15 +320,29 @@ func TestDiffViewJumpChange(t *testing.T) {
 		t.Errorf("jump past end changed selection to %d, want %d", s, starts[2])
 	}
 
-	// 悬停优先级高于选区：若鼠标停在开头且向上跳无可跳改动，或者停在末尾附近向下/向上跳转，以悬停行为基准。
+	// 悬停优先级高于选区：选区停在末块时把鼠标移到首块，向下跳应从首块落到第 2 块。
+	dv.ScrollTo(0, 0)
 	dv.Draw(screen)
-	hx, hy := diffRowPos(dv, starts[2])
-	sendMouse(dv, tview.MouseMove, hx, hy, tcell.ButtonNone, tcell.ModNone, focus.set)
-	dv.jumpChange(-1)
+	hx0, hy0 := diffRowPos(dv, starts[0])
+	sendMouse(dv, tview.MouseMove, hx0, hy0, tcell.ButtonNone, tcell.ModNone, focus.set)
+	dv.jumpChange(1)
 	if s, _ := dv.selectionRange(); s != starts[1] {
-		t.Errorf("jumpChange(-1) from hover on block 2 = %d, want %d", s, starts[1])
+		t.Errorf("jumpChange(1) with hover on block 0 (selection was on block 2) = %d, want %d", s, starts[1])
 	}
 	if dv.hover != -1 {
-		t.Errorf("hover after jumpChange = %d, want -1", dv.hover)
+		t.Errorf("hover after jumpChange(1) = %d, want -1", dv.hover)
+	}
+
+	// 反向验证：选区在中间块时把鼠标移到末块，向上跳应从末块落回中间块而非首块。
+	dv.ScrollTo(max(starts[2]-hunkJumpPadding, 0), 0)
+	dv.Draw(screen)
+	hx2, hy2 := diffRowPos(dv, starts[2])
+	sendMouse(dv, tview.MouseMove, hx2, hy2, tcell.ButtonNone, tcell.ModNone, focus.set)
+	dv.jumpChange(-1)
+	if s, _ := dv.selectionRange(); s != starts[1] {
+		t.Errorf("jumpChange(-1) with hover on block 2 (selection was on block 1) = %d, want %d", s, starts[1])
+	}
+	if dv.hover != -1 {
+		t.Errorf("hover after jumpChange(-1) = %d, want -1", dv.hover)
 	}
 }

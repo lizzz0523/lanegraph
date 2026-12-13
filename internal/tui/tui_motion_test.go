@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lizzz0523/lanegraph/internal/core"
 
@@ -71,18 +72,36 @@ func TestTrackHoverDebounceAndReset(t *testing.T) {
 		t.Errorf("row change did not reschedule hover: %+v", otherRowHover)
 	}
 
-	// 2. 启动跑马灯后在同一节点内移动不停止；移出树区后停止跑马灯并恢复节点原文。
-	var playing bool
-	var movedText string
+	// 2. 通过真实的 scheduleHover 定时器等待防抖触发跑马灯；同一节点内移动不停止，移出树区后停止并恢复原文。
 	app.QueueUpdate(func() {
-		tu.cancelHover()
-		tu.startMarquee(tu.refList, longNode, 2, 1, 1)
-		playing = tu.hoverMarquee != nil && tu.hoverMarquee.playing()
-		tu.trackHover(6, 1) // 仍在 longNode，不应停止
-		movedText = longNode.GetText()
+		tu.trackHover(2, 1) // 切回第 1 行：longNode
 	})
-	if !playing || movedText == "" {
-		t.Fatalf("expected active marquee on longNode, playing=%v", playing)
+	var m *hoverMarquee
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		var playing bool
+		app.QueueUpdate(func() {
+			if tu.hoverMarquee != nil && tu.hoverMarquee.playing() {
+				m = tu.hoverMarquee
+				playing = true
+			}
+		})
+		if playing {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if m == nil {
+		t.Fatal("scheduleHover did not start marquee on longNode within timeout")
+	}
+
+	var stillPlaying bool
+	app.QueueUpdate(func() {
+		tu.trackHover(6, 1) // 仍在 longNode 同行内移动，不应停止
+		stillPlaying = tu.hoverMarquee == m && m.playing() && m.x == 6 && m.y == 1
+	})
+	if !stillPlaying {
+		t.Error("moving within same node stopped or replaced active marquee")
 	}
 
 	var cleared bool

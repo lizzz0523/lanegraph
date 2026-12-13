@@ -29,8 +29,8 @@ func TestSetupUISmokeAndDefaults(t *testing.T) {
 	if tu.activeTab != tabCommit {
 		t.Errorf("activeTab = %q, want %q", tu.activeTab, tabCommit)
 	}
-	if got := tu.mainTabs.GetTitle(); !strings.Contains(got, "lane[graph") {
-		t.Errorf("mainTabs title = %q, want escaped repo name", got)
+	if got, want := tu.mainTabs.GetTitle(), " "+tview.Escape("lane[graph]"); got != want {
+		t.Errorf("mainTabs title = %q, want %q", got, want)
 	}
 
 	// 宽屏与窄屏整树绘制均不应 panic，宽屏底栏应展示快捷键提示。

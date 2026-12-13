@@ -209,11 +209,14 @@ func TestRenderCommitRefs(t *testing.T) {
 		{Label: "main", Local: "main", Head: true},
 		{Label: "upstream/dev[1]", Remote: "dev[1]"},
 	})
+	if strings.Contains(mixed, "origin/main") {
+		t.Errorf("merged remote branch 'origin/main' should not appear separately in %q", mixed)
+	}
 	if strings.Count(mixed, "main") != 1 {
 		t.Errorf("same-name local+remote branch duplicated in %q", mixed)
 	}
-	if !strings.Contains(mixed, "origin/main") && !strings.Contains(mixed, "❘") {
-		t.Errorf("expected merged local/remote separator in %q", mixed)
+	if !strings.Contains(mixed, "↗") || !strings.Contains(mixed, "❘") || !strings.Contains(mixed, "✓") {
+		t.Errorf("expected merged remote icon '↗', separator '❘', and HEAD check '✓' in %q", mixed)
 	}
 	if !strings.Contains(mixed, tview.Escape("upstream/dev[1]")) || !strings.Contains(mixed, colorRefs.markup("(", true)) {
 		t.Errorf("mixed commit refs unexpected: %q", mixed)
@@ -412,6 +415,10 @@ func TestRewordValidation(t *testing.T) {
 }
 
 func TestRenderRebaseGraph(t *testing.T) {
+	prev := branchDrawing
+	t.Cleanup(func() { branchDrawing = prev })
+	branchDrawing = false
+
 	c2 := newTestCommit("2222222222", "second", "1111111111")
 	c1 := newTestCommit("1111111111", "first", "0000000000")
 	// 用户把较旧的 c1 移到 c2 上方形成非拓扑顺序。
@@ -427,6 +434,16 @@ func TestRenderRebaseGraph(t *testing.T) {
 	}
 	// 线性重放预览不应因为非拓扑顺序出现多列分支（第二条线）。
 	for i, line := range lines {
+		beforeHash, _, ok := strings.Cut(line, input[i].ShortHash())
+		if !ok {
+			t.Fatalf("line %d = %q, missing short hash %q", i, line, input[i].ShortHash())
+		}
+		if w := tview.TaggedStringWidth(beforeHash); w != 3 {
+			t.Errorf("line %d graph prefix width = %d (%q), want 3 (single lane)", i, w, beforeHash)
+		}
+		if !strings.Contains(beforeHash, "◯") || strings.ContainsAny(beforeHash, "│╭╰╮╯├┤┼") {
+			t.Errorf("line %d graph prefix %q should be single-lane node without branch lines", i, beforeHash)
+		}
 		if !strings.Contains(line, input[i].Subject) {
 			t.Errorf("line %d = %q, missing subject %q", i, line, input[i].Subject)
 		}

@@ -50,6 +50,21 @@ func TestTUIQuitAndReason(t *testing.T) {
 	screen := tcell.NewSimulationScreen("UTF-8")
 	tu.app.SetScreen(screen).SetRoot(tu.root, true)
 
+	// 让一个在途任务通过 QueueUpdateDraw 投递结果：若 quit() 同步 wait() 会死锁事件循环。
+	postCalled := make(chan struct{})
+	var postOnce sync.Once
+	tu.tasks.refs.Close()
+	tu.tasks.refs.Wait()
+	tu.tasks.refs = async.New(async.Config[core.Refs, refsRequest]{
+		Key: func(refsRequest) string { return "refs" },
+		Run: func(context.Context, refsRequest) (core.Refs, error) { return core.Refs{}, nil },
+		Post: func(f func()) {
+			postOnce.Do(func() { close(postCalled) })
+			tu.app.QueueUpdateDraw(f)
+		},
+		NoCache: true,
+	})
+
 	runDone := make(chan error, 1)
 	go func() {
 		runDone <- tu.app.Run()
@@ -57,8 +72,14 @@ func TestTUIQuitAndReason(t *testing.T) {
 	tu.app.QueueUpdate(func() {})
 	t.Cleanup(tu.app.Stop)
 
-	// 连续多次触发退出时，只保留第一个 quitReason，并在后台任务收尾后停止事件循环。
+	// 连续多次触发退出时，只保留第一个 quitReason，并在后台任务 Post 排空后停止事件循环。
 	tu.app.QueueUpdate(func() {
+		tu.tasks.refs.Execute(refsRequest{})
+		select {
+		case <-postCalled:
+		case <-time.After(2 * time.Second):
+			t.Error("timeout waiting for inflight task Post")
+		}
 		tu.quitForReason("first reason")
 		tu.quitForReason("second reason")
 	})
@@ -172,6 +193,7 @@ func TestTUIRefreshIfNeeded(t *testing.T) {
 
 	checkoutStarted := make(chan struct{})
 	checkoutRelease := make(chan struct{})
+	checkoutDone := make(chan struct{})
 
 	tu.tasks.close()
 	tu.tasks.wait()
@@ -194,6 +216,7 @@ func TestTUIRefreshIfNeeded(t *testing.T) {
 			return core.Refs{}, nil
 		},
 		func(ctx context.Context, _ checkoutRequest) (string, error) {
+			defer close(checkoutDone)
 			close(checkoutStarted)
 			select {
 			case <-checkoutRelease:
@@ -268,6 +291,12 @@ func TestTUIRefreshIfNeeded(t *testing.T) {
 	refsMu.Lock()
 	refsGate = nil
 	refsMu.Unlock()
+	for deadline := time.Now().Add(2 * time.Second); tu.tasks.refs.Running() && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	if tu.tasks.refs.Running() {
+		t.Fatal("timeout waiting for inflight refs task to finish")
+	}
 
 	// 3. notifyFocus 按当前 tab 刷新对应 scope。
 	tu.activeTab = tabChange
@@ -285,6 +314,17 @@ func TestTUIRefreshIfNeeded(t *testing.T) {
 		t.Error("refreshIfNeeded should skip while tasks.busy() is true")
 	}
 	close(checkoutRelease)
+	select {
+	case <-checkoutDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timeout waiting for checkout task to exit")
+	}
+	for deadline := time.Now().Add(2 * time.Second); tu.tasks.busy() && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	if tu.tasks.busy() {
+		t.Fatal("tasks.busy() still true after checkout finished")
+	}
 
 	// 5. 仓库目录被删除后，触发自动退出并记录原因。
 	if err := os.RemoveAll(repoDir); err != nil {
@@ -297,7 +337,9 @@ func TestTUIRefreshIfNeeded(t *testing.T) {
 }
 
 func TestTUISwitchTabFocusAndStyles(t *testing.T) {
+	screen := newTestScreen(t, 120, 30)
 	tu := newTestTUI(t, nil)
+	tu.root.SetRect(0, 0, 120, 30)
 
 	var refsRuns, commitsRuns, localRuns atomic.Int32
 	tu.tasks.close()
@@ -329,20 +371,55 @@ func TestTUISwitchTabFocusAndStyles(t *testing.T) {
 		t.Fatal("timeout waiting for tab reload")
 	}
 
-	// 1. 再次点击当前 tab（tabCommit）触发刷新而不切走。
+	readButtonStyle := func(btn *tview.Button) (tcell.Color, tcell.Color) {
+		x, y, w, _ := btn.GetRect()
+		for col := x; col < x+w; col++ {
+			r, s := cellAt(screen, col, y)
+			if r != ' ' && r != 0 {
+				fg, bg, _ := s.Decompose()
+				return fg, bg
+			}
+		}
+		t.Fatalf("button at (%d,%d,%d) rendered no non-space glyph", x, y, w)
+		return 0, 0
+	}
+
+	assertTabStyles := func(activeBtn, inactiveBtn *tview.Button, wantPage string) {
+		t.Helper()
+		if page, _ := tu.mainPanels.GetFrontPage(); page != wantPage {
+			t.Errorf("mainPanels front page = %q, want %q", page, wantPage)
+		}
+		tu.root.Draw(screen)
+		activeFG, activeBG, _ := tu.tabActiveStyle.Decompose()
+		inactiveFG, inactiveBG, _ := tu.tabStyle.Decompose()
+
+		if gotFG, gotBG := readButtonStyle(activeBtn); gotFG != activeFG || gotBG != activeBG {
+			t.Errorf("active tab rendered = (fg=%v, bg=%v), want (%v, %v)", gotFG, gotBG, activeFG, activeBG)
+		}
+		if gotFG, gotBG := readButtonStyle(inactiveBtn); gotFG != inactiveFG || gotBG != inactiveBG {
+			t.Errorf("inactive tab rendered = (fg=%v, bg=%v), want (%v, %v)", gotFG, gotBG, inactiveFG, inactiveBG)
+		}
+	}
+
+	// 初始化 tab 样式（生产中在 Run() 初始化），之后再测试切换。
+	tu.refreshTabStyles()
+
+	// 1. 再次点击当前 tab（tabCommit）触发刷新而不切走，保持 commitTab 激活样式。
 	tu.switchTab(tabCommit)
 	waitUntil(func() bool { return refsRuns.Load() >= 1 && commitsRuns.Load() >= 1 })
 	if tu.activeTab != tabCommit {
 		t.Fatalf("activeTab = %q, want commit", tu.activeTab)
 	}
+	assertTabStyles(tu.commitTab, tu.changeTab, tabCommit)
 
-	// 2. 焦点原本在 commitPanel 内，切到 tabChange 后焦点应交给 changeList。
+	// 2. 焦点原本在 commitPanel 内，切到 tabChange 后焦点应交给 changeList，样式和页面同步切换。
 	tu.app.SetFocus(tu.commitList)
 	tu.switchTab(tabChange)
 	waitUntil(func() bool { return localRuns.Load() >= 1 })
 	if tu.activeTab != tabChange || !tu.changeList.HasFocus() {
 		t.Errorf("after switch to change: tab=%q changeListFocused=%v", tu.activeTab, tu.changeList.HasFocus())
 	}
+	assertTabStyles(tu.changeTab, tu.commitTab, tabChange)
 
 	// 3. 焦点原本在左侧边栏（refList）时切 tab，焦点保留在 refList 不动。
 	tu.app.SetFocus(tu.refList)
@@ -351,6 +428,7 @@ func TestTUISwitchTabFocusAndStyles(t *testing.T) {
 	if !tu.refList.HasFocus() || tu.commitList.HasFocus() {
 		t.Errorf("sidebar focus stolen on switchTab: refList=%v commitList=%v", tu.refList.HasFocus(), tu.commitList.HasFocus())
 	}
+	assertTabStyles(tu.commitTab, tu.changeTab, tabCommit)
 
 	// 4. 焦点在 changeDiff（属于 changePanel）时切到 tabCommit，焦点应移到 commitList。
 	tu.switchTab(tabChange)
@@ -359,6 +437,7 @@ func TestTUISwitchTabFocusAndStyles(t *testing.T) {
 	if !tu.commitList.HasFocus() {
 		t.Error("switching from changePanel did not focus commitList")
 	}
+	assertTabStyles(tu.commitTab, tu.changeTab, tabCommit)
 }
 
 func TestTUICopyScenarios(t *testing.T) {

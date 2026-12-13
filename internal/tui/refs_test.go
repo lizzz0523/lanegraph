@@ -248,6 +248,9 @@ func TestBuildRefTreeFilter(t *testing.T) {
 	if n := findFolderByKey(byAlpha, "refs/stashes"); n == nil || !n.IsExpanded() {
 		t.Error("matched stashes folder should temporarily expand under filter")
 	}
+	if len(collapsed) != 3 || collapsed["remote/origin"] || collapsed["refs/tags"] || collapsed["refs/stashes"] {
+		t.Errorf("buildRefTree mutated collapsed map: %+v", collapsed)
+	}
 }
 
 func TestRefNodeLookup(t *testing.T) {

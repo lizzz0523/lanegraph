@@ -39,7 +39,14 @@ func TestHistoryLocateAndClose(t *testing.T) {
 	if tu.historyVisible || tu.historyView != nil || tu.historyPopup != nil {
 		t.Fatal("closeHistory did not clear history state")
 	}
+	tu.statusStart("history", "loading file history a.go")
 	tu.showHistory(historyRequest{path: "a.go"}, []core.Commit{c3, c1}, nil)
+	if tu.historyVisible || tu.historyView != nil || tu.historyPopup != nil {
+		t.Fatal("late showHistory reopened closed history popup")
+	}
+	if _, busy := tu.statusBusy["history"]; busy {
+		t.Errorf("late showHistory did not cancel history status slot: %+v", tu.statusBusy)
+	}
 
 	// 在弹窗内选中 c1 并 locateHistory：在 tabCommit 下直接定位到 c1；在 tabChange 下切回 tabCommit。
 	tu.openHistory(fileNode)
