@@ -260,7 +260,7 @@ func TestNotifyWatchLocalFileEvent(t *testing.T) {
 				return
 			}
 		case <-ticker.C:
-			if err := os.WriteFile(target, []byte(fmt.Sprintf("v%d\n", seq)), 0o600); err != nil {
+			if err := os.WriteFile(target, fmt.Appendf(nil, "v%d\n", seq), 0o600); err != nil {
 				t.Fatalf("write %s: %v", target, err)
 			}
 		case <-deadline:
