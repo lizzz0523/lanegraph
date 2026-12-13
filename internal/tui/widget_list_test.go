@@ -9,8 +9,8 @@ import (
 	"github.com/rivo/tview"
 )
 
-// makeTestTree 构造带自定义前景色的树节点列表，便于验证选中行背景填充和透明底色设置。
-func makeTestTree(labels ...string) (*tview.TreeNode, []*tview.TreeNode) {
+// newTestTree 构造带自定义前景色的树节点列表，便于验证选中行背景填充和透明底色设置。
+func newTestTree(labels ...string) (*tview.TreeNode, []*tview.TreeNode) {
 	root := tview.NewTreeNode("root")
 	nodes := make([]*tview.TreeNode, 0, len(labels))
 	for i, label := range labels {
@@ -280,7 +280,7 @@ func TestListViewStylePriorityAndShrink(t *testing.T) {
 func TestTreeViewRootAndSelectionHighlight(t *testing.T) {
 	screen := newTestScreen(t, 24, 6)
 
-	root, nodes := makeTestTree("main.go", "widget.go", "theme.go")
+	root, nodes := newTestTree("main.go", "widget.go", "theme.go")
 	nested := tview.NewTreeNode("nested.go").SetColor(colorSuccess.cell)
 	nodes[0].AddChild(nested)
 
@@ -319,7 +319,7 @@ func TestTreeViewWheelOffscreenAndNoDuplicateChanged(t *testing.T) {
 	for i := range labels {
 		labels[i] = fmt.Sprintf("file-%02d.go", i)
 	}
-	root, nodes := makeTestTree(labels...)
+	root, nodes := newTestTree(labels...)
 
 	tv := newTreeView()
 	changedCalls := 0
@@ -390,7 +390,7 @@ func TestTreeViewClickAndPreviousNode(t *testing.T) {
 	for i := range labels {
 		labels[i] = fmt.Sprintf("node-%02d", i)
 	}
-	root, nodes := makeTestTree(labels...)
+	root, nodes := newTestTree(labels...)
 	// 给 nodes[1] 添加一个折叠子节点，验证 row()/offscreen() 跳过折叠子树。
 	hiddenChild := tview.NewTreeNode("hidden-child")
 	nodes[1].SetExpanded(false).AddChild(hiddenChild)
