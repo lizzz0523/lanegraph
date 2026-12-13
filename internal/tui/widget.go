@@ -1133,8 +1133,19 @@ func (v *diffView) selectionRange() (int, int) {
 // treeView 在 tview.TreeView 选中行上补整行底色。
 // tview 只把 selectedTextStyle 应用到节点文字本身，行尾仍是普通背景；
 // 这里在绘制之后逐格重写整行，只替换背景色，保留每段文字自己的前景色。
+//
+// 它同时接管纵向滚轮，并让滚轮滚动后的视口不被重绘拉回选中项。
+// tview.TreeView 每次 Draw 都会把选中节点移进视口，跑马灯等重绘会把滚轮滚动的位置抹掉；
+// 选中项在视口外时跳过这一步，滚动位置才能留住。
+// 依赖 tview v0.42 的内部行为：SetCurrentNode 不触发 process，
+// 且没有选中项时 process 不改 offsetY、Move 只滚动视口；升级 tview 时需要复查这几点。
 type treeView struct {
 	*tview.TreeView
+
+	scrolled bool            // 滚轮滚动过，选中项可以留在视口外
+	pending  int             // 滚轮累计、尚未在绘制中生效的滚动行数
+	changed  *tview.TreeNode // 上次通知 changed 回调的节点
+	previous *tview.TreeNode // 本次按键或点击开始前的当前节点
 }
 
 func newTreeView() *treeView {
@@ -1156,10 +1167,98 @@ func (v *treeView) SetRoot(root *tview.TreeNode) *treeView {
 	return v
 }
 
+// SetCurrentNode 让显式选中的节点在下一次绘制时进入视口。
+func (v *treeView) SetCurrentNode(node *tview.TreeNode) *treeView {
+	v.scrolled = false
+	v.pending = 0
+	v.TreeView.SetCurrentNode(node)
+	return v
+}
+
+// SetChangedFunc 过滤掉同一节点的重复回调：Draw 临时拿掉选中项时，
+// TreeView 会把上次选中项记成 nil，放回后对同一个节点再触发一次 changed。
+func (v *treeView) SetChangedFunc(handler func(node *tview.TreeNode)) *treeView {
+	v.TreeView.SetChangedFunc(func(node *tview.TreeNode) {
+		if node == v.changed {
+			return
+		}
+		v.changed = node
+		handler(node)
+	})
+	return v
+}
+
+// PreviousNode 返回本次按键或点击开始前的当前节点，
+// 供 selected 回调区分“移动到节点”和“再次选中当前节点”。
+func (v *treeView) PreviousNode() *tview.TreeNode {
+	return v.previous
+}
+
+func (v *treeView) InputHandler() func(event *tcell.EventKey, setFocus func(p tview.Primitive)) {
+	inner := v.TreeView.InputHandler()
+	return func(event *tcell.EventKey, setFocus func(p tview.Primitive)) {
+		v.previous = v.TreeView.GetCurrentNode()
+		// 按键移动选中项后照常把它拉进视口。
+		v.scrolled = false
+		v.pending = 0
+		inner(event, setFocus)
+	}
+}
+
+// MouseHandler 纵向滚轮自己累计滚动行数：整屏绘制被节流到一帧一次（见 tuiScreen），
+// 快速滚动时同一帧会连续处理多个滚轮事件，而 TreeView 只记下最后一次的方向、
+// 到 Draw 才滚动一行，多出的滚轮事件都被丢掉。
+// MouseLeftDown 也不交给 TreeView：它会把焦点交给内嵌的 *tview.TreeView 而不是 treeView 自己。
+// 滚动状态留到 MouseLeftClick 才清除，按下后的重绘不会把视口外的选中项拉回来，
+// 点击才能按屏幕上看到的行命中。
+func (v *treeView) MouseHandler() func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(p tview.Primitive)) (bool, tview.Primitive) {
+	inner := v.TreeView.MouseHandler()
+	return func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(p tview.Primitive)) (bool, tview.Primitive) {
+		if v.InRect(event.Position()) {
+			switch action {
+			case tview.MouseScrollUp, tview.MouseScrollDown:
+				if !v.HasFocus() {
+					setFocus(v)
+				}
+				v.scrolled = true
+				if action == tview.MouseScrollUp {
+					v.pending--
+				} else {
+					v.pending++
+				}
+				return true, nil
+			case tview.MouseLeftDown:
+				if !v.HasFocus() {
+					setFocus(v)
+				}
+				return true, nil
+			case tview.MouseLeftClick:
+				v.scrolled = false
+				v.pending = 0
+				v.previous = v.TreeView.GetCurrentNode()
+			}
+		}
+		return inner(action, event, setFocus)
+	}
+}
+
 func (v *treeView) Draw(screen tcell.Screen) {
+	node := v.TreeView.GetCurrentNode()
+	if v.pending != 0 || (v.scrolled && v.offscreen(node)) {
+		// 绘制期间拿掉选中项，TreeView 就不会去改 offsetY，Move 也只滚动视口。
+		v.TreeView.SetCurrentNode(nil)
+		v.TreeView.Move(v.pending)
+		v.pending = 0
+		v.TreeView.Draw(screen)
+		v.TreeView.SetCurrentNode(node)
+		if node == nil || v.offscreen(node) {
+			return
+		}
+		// 滚动后选中项仍在视口内，带上它再画一遍，选中样式才完整。
+	}
 	v.TreeView.Draw(screen)
 
-	node := v.TreeView.GetCurrentNode()
+	node = v.TreeView.GetCurrentNode()
 	if node == nil {
 		return
 	}
@@ -1205,69 +1304,9 @@ func (v *treeView) row(node *tview.TreeNode) int {
 	return -1
 }
 
-// MARK: ref tree
-
-// refTree 让滚轮滚动后的视口不被重绘拉回选中项。
-// tview.TreeView 每次 Draw 都会把选中节点移进视口，跑马灯重绘时会把滚轮滚动的位置抹掉；
-// 选中项在视口外时跳过这一步，滚动位置才能留住。
-// 依赖 tview v0.42 的内部行为：SetCurrentNode 不触发 process，
-// 且没有选中项时 process 不改 offsetY；升级 tview 时需要复查这两点。
-type refTree struct {
-	*treeView
-
-	scrolled bool // 滚轮滚动过，选中项可以留在视口外
-}
-
-func newRefTree() *refTree {
-	return &refTree{treeView: newTreeView()}
-}
-
-// SetCurrentNode 让显式选中的节点在下一次绘制时进入视口。
-func (v *refTree) SetCurrentNode(node *tview.TreeNode) *refTree {
-	v.scrolled = false
-	v.TreeView.SetCurrentNode(node)
-	return v
-}
-
-func (v *refTree) InputHandler() func(event *tcell.EventKey, setFocus func(p tview.Primitive)) {
-	inner := v.TreeView.InputHandler()
-	return func(event *tcell.EventKey, setFocus func(p tview.Primitive)) {
-		// 按键移动选中项后照常把它拉进视口。
-		v.scrolled = false
-		inner(event, setFocus)
-	}
-}
-
-func (v *refTree) MouseHandler() func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(p tview.Primitive)) (bool, tview.Primitive) {
-	inner := v.TreeView.MouseHandler()
-	return func(action tview.MouseAction, event *tcell.EventMouse, setFocus func(p tview.Primitive)) (bool, tview.Primitive) {
-		if v.InRect(event.Position()) {
-			switch action {
-			case tview.MouseScrollUp, tview.MouseScrollDown:
-				v.scrolled = true
-			case tview.MouseLeftDown:
-				v.scrolled = false
-			}
-		}
-		return inner(action, event, setFocus)
-	}
-}
-
-func (v *refTree) Draw(screen tcell.Screen) {
-	node := v.TreeView.GetCurrentNode()
-	if v.scrolled && v.offscreen(node) {
-		// 选中项在视口外，绘制期间拿掉它，TreeView 就不会去改 offsetY。
-		v.TreeView.SetCurrentNode(nil)
-		v.TreeView.Draw(screen)
-		v.TreeView.SetCurrentNode(node)
-		return
-	}
-	v.treeView.Draw(screen)
-}
-
 // offscreen 返回节点在树里但不在视口内。
 // 节点被折叠隐藏时返回 false，让 TreeView 按原有行为回退到第一个可见项。
-func (v *refTree) offscreen(node *tview.TreeNode) bool {
+func (v *treeView) offscreen(node *tview.TreeNode) bool {
 	row := v.row(node)
 	if row < 0 {
 		return false

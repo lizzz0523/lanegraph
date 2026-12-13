@@ -11,7 +11,7 @@ const hoverDelay = 300 * time.Millisecond
 
 // hover 是鼠标停在树节点上、等待触发跑马灯的待定状态。
 type hover struct {
-	tree  *refTree
+	tree  *treeView
 	node  *tview.TreeNode
 	x, y  int
 	timer *time.Timer
@@ -22,7 +22,7 @@ type hoverMarquee struct {
 	marquee
 	anim
 
-	tree  *refTree
+	tree  *treeView
 	node  *tview.TreeNode
 	x, y  int
 	width int
@@ -73,7 +73,7 @@ func (m *hoverMarquee) drop(t *TUI) bool {
 
 // marqueeWidth 返回树列表里层级为 level 的节点可用的文本宽度。
 // 树关闭了 graphics，节点按 tview 默认缩进，每深一层少 2 列。
-func marqueeWidth(tree *refTree, level int) int {
+func marqueeWidth(tree *treeView, level int) int {
 	if tree == nil {
 		return 0
 	}
@@ -82,7 +82,7 @@ func marqueeWidth(tree *refTree, level int) int {
 }
 
 // marqueeNodeAt 返回树列表内坐标对应的节点和层级；不在列表内或行越界时返回 nil。
-func marqueeNodeAt(tree *refTree, x, y int) (*tview.TreeNode, int) {
+func marqueeNodeAt(tree *treeView, x, y int) (*tview.TreeNode, int) {
 	if tree == nil {
 		return nil, 0
 	}

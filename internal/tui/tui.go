@@ -77,10 +77,10 @@ type TUI struct {
 	changeTab     *tview.Button
 	commitTab     *tview.Button
 	worktreePanel *panelView
-	worktreeList  *refTree
+	worktreeList  *treeView
 	worktreeGap   *tview.Box
 	refFilter     *textArea
-	refList       *refTree
+	refList       *treeView
 	statusBar     *tview.TextView
 	statusRow     *tview.Flex
 	// keybindHint 是状态栏右侧的 “Keybindings: ?” 提示，和 Continue/Abort 互斥显示。
@@ -598,12 +598,8 @@ func (t *TUI) setupUI() tview.Primitive {
 	fileList := newTreeView()
 	fileList.SetRoot(buildFileTree(nil, "", selectedStyle))
 
-	// 本次事件开始前的当前节点：只有已经是选中项的目录再次被选中时才展开/收起。
-	var filePrevCurrent *tview.TreeNode
-
 	// o 用系统默认应用打开选中的文件，h 查看文件历史，y 复制文件或目录路径。
 	fileList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		filePrevCurrent = fileList.GetCurrentNode()
 		if event.Key() != tcell.KeyRune {
 			return event
 		}
@@ -621,12 +617,10 @@ func (t *TUI) setupUI() tview.Primitive {
 		return event
 	})
 
-	t.focusOnScrollTree(fileList, func() { filePrevCurrent = fileList.GetCurrentNode() })
-
 	// 文件预览由 changed 负责，这里只处理目录展开/收起；
 	// 鼠标第一次点中目录只移动光标，再次点击已选中的目录才切换。
 	fileList.SetSelectedFunc(func(node *tview.TreeNode) {
-		if t.tasks.files.Running() || len(node.GetChildren()) == 0 || node != filePrevCurrent {
+		if t.tasks.files.Running() || len(node.GetChildren()) == 0 || node != fileList.PreviousNode() {
 			return
 		}
 		setFolderExpanded(node, !node.IsExpanded())
@@ -703,13 +697,9 @@ func (t *TUI) setupUI() tview.Primitive {
 	changeList := newTreeView()
 	changeList.SetRoot(buildLocalTree(nil, nil, selectedStyle, headerStyle))
 
-	// 本次事件开始前的当前节点：只有已经是选中项的目录再次被选中时才展开/收起。
-	var changePrevCurrent *tview.TreeNode
-
 	// 空格 stage/unstage 当前文件或目录内的全部变更，d 丢弃文件改动，o 打开文件，h 查看文件历史，
 	// y 复制文件或目录路径；目录的展开/收起用 Enter。
 	changeList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		changePrevCurrent = changeList.GetCurrentNode()
 		if event.Key() != tcell.KeyRune {
 			return event
 		}
@@ -733,12 +723,10 @@ func (t *TUI) setupUI() tview.Primitive {
 		return event
 	})
 
-	t.focusOnScrollTree(changeList, func() { changePrevCurrent = changeList.GetCurrentNode() })
-
 	// 文件预览由 changed 负责，这里只处理目录展开/收起；
 	// 鼠标第一次点中目录只移动光标，再次点击已选中的目录才切换。
 	changeList.SetSelectedFunc(func(node *tview.TreeNode) {
-		if t.tasks.localFiles.Running() || len(node.GetChildren()) == 0 || node != changePrevCurrent {
+		if t.tasks.localFiles.Running() || len(node.GetChildren()) == 0 || node != changeList.PreviousNode() {
 			return
 		}
 		t.toggleLocalFolder(node)
@@ -893,7 +881,7 @@ func (t *TUI) setupUI() tview.Primitive {
 		t.refreshRefs(t.currentRef())
 	})
 
-	refList := newRefTree()
+	refList := newTreeView()
 
 	// 空格 checkout 分支或标签、应用 stash，d 删除引用，r 重命名本地分支或标签，目录切换展开状态。
 	// TreeView 默认把空格当选中，必须在这里先截获。
@@ -953,8 +941,6 @@ func (t *TUI) setupUI() tview.Primitive {
 		}
 	})
 
-	t.focusOnScrollTree(refList, nil)
-
 	refListPanel := newPanelView().
 		SetContent(refList)
 
@@ -962,7 +948,7 @@ func (t *TUI) setupUI() tview.Primitive {
 		SetBackgroundColor(colorCanvas.cell)
 
 	// worktree 面板：主工作区是父节点，linked worktree 缩进挂在下面。
-	worktreeList := newRefTree()
+	worktreeList := newTreeView()
 
 	// 空格把仓库上下文切到选中的 worktree；d 删除非主工作区；l 切换锁定状态。
 	worktreeList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
@@ -989,8 +975,6 @@ func (t *TUI) setupUI() tview.Primitive {
 		}
 		return event
 	})
-
-	t.focusOnScrollTree(worktreeList, nil)
 
 	worktreePanel := newPanelView().
 		SetContent(worktreeList)
@@ -1717,42 +1701,6 @@ func (t *TUI) drawMarqueeFade(screen tcell.Screen) {
 			}
 		}
 	}
-}
-
-// scrollFocusable 是内嵌 *tview.Box 的控件（TextView / TreeView / List 都满足）。
-type scrollFocusable interface {
-	tview.Primitive
-	InRect(x, y int) bool
-	SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse)) *tview.Box
-}
-
-// focusOnScrollTree 让滚轮滚动时同步聚焦，并跳过 MouseLeftDown 的默认处理：
-// TreeView 按下鼠标后会重绘，并把视口外的选中项拉回可见范围，
-// 导致随后的点击按新的 offsetY 命中错误的行。焦点只能在这里自己补。
-// onClick 在默认的点击处理之前调用，可为 nil，用来区分“点击移动光标”和“再次点击当前节点”。
-func (t *TUI) focusOnScrollTree(p scrollFocusable, onClick func()) {
-	p.SetMouseCapture(func(action tview.MouseAction, event *tcell.EventMouse) (tview.MouseAction, *tcell.EventMouse) {
-		if !p.InRect(event.Position()) {
-			return action, event
-		}
-		if action == tview.MouseLeftDown {
-			if !p.HasFocus() {
-				t.app.SetFocus(p)
-			}
-			return tview.MouseMove, event
-		}
-		switch action {
-		case tview.MouseScrollUp, tview.MouseScrollDown:
-			if !p.HasFocus() {
-				t.app.SetFocus(p)
-			}
-		case tview.MouseLeftClick:
-			if onClick != nil {
-				onClick()
-			}
-		}
-		return action, event
-	})
 }
 
 // MARK: event
@@ -5401,7 +5349,7 @@ func (t *TUI) trackHover(x, y int) {
 }
 
 // scheduleHover 在鼠标停留 hoverDelay 后启动跑马灯；期间换行或离开会取消。
-func (t *TUI) scheduleHover(tree *refTree, node *tview.TreeNode, x, y int) {
+func (t *TUI) scheduleHover(tree *treeView, node *tview.TreeNode, x, y int) {
 	h := &hover{tree: tree, node: node, x: x, y: y}
 	t.hover = h
 	h.timer = time.AfterFunc(hoverDelay, func() {
@@ -5430,12 +5378,12 @@ func (t *TUI) cancelHover() {
 }
 
 // marqueeTrees 返回启用悬停跑马灯与右边缘渐隐的树列表。
-func (t *TUI) marqueeTrees() []*refTree {
-	return []*refTree{t.refList, t.worktreeList}
+func (t *TUI) marqueeTrees() []*treeView {
+	return []*treeView{t.refList, t.worktreeList}
 }
 
 // marqueeTreeAt 返回指针所在的树列表及对应节点和层级；不在任何树列表内时返回 nil。
-func (t *TUI) marqueeTreeAt(x, y int) (*refTree, *tview.TreeNode, int) {
+func (t *TUI) marqueeTreeAt(x, y int) (*treeView, *tview.TreeNode, int) {
 	for _, tree := range t.marqueeTrees() {
 		if tree == nil || !tree.InRect(x, y) {
 			continue
@@ -5465,7 +5413,7 @@ func (t *TUI) marqueeLabel(node *tview.TreeNode) (string, string, bool, bool) {
 }
 
 // startMarquee 在节点上启动跑马灯；内容在宽度内放得下时不启动。
-func (t *TUI) startMarquee(tree *refTree, node *tview.TreeNode, x, y, level int) {
+func (t *TUI) startMarquee(tree *treeView, node *tview.TreeNode, x, y, level int) {
 	prefix, name, bold, ok := t.marqueeLabel(node)
 	if !ok {
 		return
