@@ -457,7 +457,7 @@ func (t *TUI) setupUI() tview.Primitive {
 		Foreground(colorText.cell).
 		Background(colorSelection.cell)
 
-	// 对比基准行用柔和深青底，和当前选中行区分。
+	// 对比基准行用柔和深蓝底，和当前选中行区分。
 	highlightStyle := tcell.StyleDefault.
 		Foreground(colorText.cell).
 		Background(colorHighlight.cell)
