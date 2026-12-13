@@ -61,10 +61,28 @@ func TestMarqueeScrollAndWideWindow(t *testing.T) {
 		}
 	}
 
-	// frame() 当可用宽度不足时直接退回完整原文。
+	// frame() 当可用宽度不足或文本为空时直接退回完整原文。
 	m.reset(colorAccent.markup("* "), "abcdef", false)
 	if got := m.frame(2); got != m.base() {
 		t.Errorf("frame(2) = %q, want base %q", got, m.base())
+	}
+	m.reset(colorAccent.markup("* "), "", false)
+	if got := m.frame(10); got != m.base() {
+		t.Errorf("empty frame(10) = %q, want base %q", got, m.base())
+	}
+
+	// frame() 正常滚动分支：保留固定前缀与粗体样式、转义窗口内的方括号，并无缝跨越 marqueeGap 回绕。
+	m.reset(colorAccent.markup("* "), "[red]xy", true)
+	if got, want := m.frame(7), colorAccent.markup("* ")+colorText.markup(tview.Escape("[red]"), true); got != want {
+		t.Errorf("frame(7) at offset 0 = %q, want %q", got, want)
+	}
+	m.offset = 5
+	if got, want := m.frame(7), colorAccent.markup("* ")+colorText.markup("xy   ", true); got != want {
+		t.Errorf("frame(7) at offset 5 = %q, want %q", got, want)
+	}
+	m.offset = 6
+	if got, want := m.frame(7), colorAccent.markup("* ")+colorText.markup("y   [", true); got != want {
+		t.Errorf("frame(7) at offset 6 = %q, want %q", got, want)
 	}
 }
 

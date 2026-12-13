@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -219,5 +220,51 @@ func TestNotifyFocusTransition(t *testing.T) {
 	app.QueueUpdate(func() {})
 	if len(events) != 0 {
 		t.Errorf("duplicate focus(true) emitted %d extra events", len(events))
+	}
+}
+
+func TestNotifyWatchLocalFileEvent(t *testing.T) {
+	app := startTestApp(t)
+	repo := initTestGitRepo(t, "a.txt")
+	events := make(chan notifyEvent, 32)
+
+	n := &notify{
+		app:           app,
+		repo:          core.Repo{Path: repo},
+		refsInterval:  time.Hour,
+		localInterval: time.Hour,
+		focused:       true,
+		onEvent: func(ev notifyEvent) {
+			select {
+			case events <- ev:
+			default:
+			}
+		},
+	}
+	t.Cleanup(func() {
+		n.stop()
+		app.QueueUpdate(func() {})
+	})
+	n.start()
+
+	// 定时修改工作区文件直至 watchLocal 就绪并投递 notifyLocal（轮询间隔均为 1 小时，不会误触发）。
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	deadline := time.After(5 * time.Second)
+	target := filepath.Join(repo, "a.txt")
+
+	for seq := 1; ; seq++ {
+		select {
+		case ev := <-events:
+			if ev.kind == notifyLocal {
+				return
+			}
+		case <-ticker.C:
+			if err := os.WriteFile(target, []byte(fmt.Sprintf("v%d\n", seq)), 0o600); err != nil {
+				t.Fatalf("write %s: %v", target, err)
+			}
+		case <-deadline:
+			t.Fatal("timeout waiting for watchLocal notifyLocal event")
+		}
 	}
 }
