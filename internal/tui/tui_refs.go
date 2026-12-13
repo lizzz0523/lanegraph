@@ -12,12 +12,14 @@ import (
 	"github.com/rivo/tview"
 )
 
-// MARK: event
+// MARK: visible
 
 // worktreeVisible 表示仓库里有 linked worktree，需要在 sidebar 显示 worktree 面板。
 func (t *TUI) worktreeVisible() bool {
 	return len(t.Worktrees) > 1
 }
+
+// MARK: event
 
 // refreshWorktrees 按当前 Worktrees 重建面板，并调整面板高度。
 // selected 非空时选中该路径的 worktree，为空时沿用重建前的选中项；

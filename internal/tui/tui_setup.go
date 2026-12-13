@@ -7,8 +7,6 @@ import (
 	"github.com/rivo/tview"
 )
 
-// MARK: setup
-
 func (t *TUI) setupUI() tview.Primitive {
 	// 整屏使用固定的深色阶，不依赖终端默认背景色。
 	tview.Styles.PrimitiveBackgroundColor = colorPanel.cell

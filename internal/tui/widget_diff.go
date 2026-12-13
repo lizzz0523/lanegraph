@@ -7,8 +7,6 @@ import (
 	"github.com/rivo/tview"
 )
 
-// MARK: diff view
-
 // diffView 在 TextView 之上增加鼠标悬停和拖拽选择时的整行高亮。
 // hover 是逻辑行号，-1 表示当前没有高亮；anchor 为 -1 表示没有选择。
 type diffView struct {
