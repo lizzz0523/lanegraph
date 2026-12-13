@@ -3,8 +3,6 @@ package tui
 import (
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/lizzz0523/lanegraph/internal/core"
@@ -592,23 +590,6 @@ func (t *TUI) commitChanges() {
 	}
 	description := strings.TrimSpace(t.commitDescription.GetText())
 	t.executeCommit(subject, description, t.amendCheck.IsChecked())
-}
-
-// refreshHeadLabel 把提交栏左侧的标识更新为 仓库路径:HEAD；
-// 路径在 home 目录下时用 ~ 前缀缩短。
-func (t *TUI) refreshHeadLabel() {
-	if t.headLabel == nil {
-		return
-	}
-	path := t.Path
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		if path == home {
-			path = "~"
-		} else if strings.HasPrefix(path, home+string(filepath.Separator)) {
-			path = "~" + path[len(home):]
-		}
-	}
-	t.headLabel.SetText(colorMuted.markup(tview.Escape(path + ":" + t.HeadRef)))
 }
 
 // openCommit 弹窗显示当前 commit 的完整信息；j/k、PgUp/PgDn 可滚动。

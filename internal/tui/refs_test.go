@@ -295,6 +295,26 @@ func TestRefNodeLookup(t *testing.T) {
 	}
 }
 
+func TestSameStashes(t *testing.T) {
+	stashes := []core.Stash{
+		{Name: "stash@{0}", Hash: "s0", Parents: []string{"base0", "index0", "untracked0"}, Author: "Alice", Subject: "wip 0"},
+		{Name: "stash@{1}", Hash: "s1", Parents: nil, Author: "Bob", Subject: "wip 1"},
+	}
+
+	if !sameStashes(stashes, slices.Clone(stashes)) {
+		t.Error("sameStashes returned false for identical slices")
+	}
+	reordered := []core.Stash{stashes[1], stashes[0]}
+	if sameStashes(stashes, reordered) {
+		t.Error("sameStashes should detect order changes")
+	}
+	edited := slices.Clone(stashes)
+	edited[0].Subject = "changed"
+	if sameStashes(stashes, edited) {
+		t.Error("sameStashes should detect subject changes")
+	}
+}
+
 func TestWorktreeTreeAndLookup(t *testing.T) {
 	empty := buildWorktreeTree(nil, tcell.StyleDefault)
 	if len(empty.GetChildren()) != 0 {

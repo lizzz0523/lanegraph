@@ -10,6 +10,40 @@ import (
 	"github.com/rivo/tview"
 )
 
+// MARK: sync spinner
+
+// startSyncSpinner 启动 ref 前面的点阵动画；已有动画时不重复启动。
+func (t *TUI) startSyncSpinner(ref string) {
+	t.syncRef = ref
+	t.syncSpinner.start()
+}
+
+// stopSyncSpinner 停止动画并把正在同步的分支标记恢复成静止状态。
+func (t *TUI) stopSyncSpinner() {
+	// restore 仍需要 syncRef 定位节点，先停止再清空。
+	t.syncSpinner.stop()
+	t.syncRef = ""
+}
+
+// renderSyncIndicator 按当前动画帧更新正在同步的分支节点标记。
+func (t *TUI) renderSyncIndicator() {
+	if t.syncRef == "" {
+		return
+	}
+	node := t.refNode(t.syncRef)
+	if node == nil {
+		return
+	}
+	branch, ok := node.GetReference().(core.Branch)
+	if !ok {
+		return
+	}
+	if t.hoverMarquee != nil && t.hoverMarquee.node == node {
+		t.stopMarquee()
+	}
+	node.SetText(branchLabel(branch, t.RefSelection[branch.Name], t.HeadBranch, t.syncRef, t.syncSpinner.frame()))
+}
+
 // MARK: hover
 
 // trackHover 按鼠标位置更新树列表的跑马灯：同一行内移动不重启，换行或离开树时停止；

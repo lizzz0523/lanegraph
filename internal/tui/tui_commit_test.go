@@ -2,7 +2,6 @@ package tui
 
 import (
 	"errors"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -213,12 +212,9 @@ func TestSetCommitsSelectionRecoveryAndEmpty(t *testing.T) {
 	}
 }
 
-func TestShowCommitOpFormResetAndHeadLabel(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-
+func TestShowCommitOpFormReset(t *testing.T) {
 	tu := newTestTUI(t, &core.State{
-		Repo: core.Repo{Path: filepath.Join(home, "work", "repo"), Name: "repo"},
+		Repo: core.Repo{Path: "/tmp/repo", Name: "repo"},
 		Refs: core.Refs{HeadRef: "main"},
 	})
 	tu.activeTab = tabChange
@@ -245,11 +241,5 @@ func TestShowCommitOpFormResetAndHeadLabel(t *testing.T) {
 	tu.showCommitOp(commitOpRequest{op: opRebase, commit: c1}, "", &core.AutostashError{Err: errors.New("pop conflict")})
 	if got := tu.statusBar.GetText(true); !strings.HasPrefix(got, "rebased onto 1234567;") || strings.Contains(got, "failed") {
 		t.Errorf("AutostashError status = %q", got)
-	}
-
-	// 4. refreshHeadLabel 将 HOME 前缀缩写为 ~。
-	tu.refreshHeadLabel()
-	if got := tu.headLabel.GetText(true); got != "~/work/repo:main" {
-		t.Errorf("headLabel = %q, want ~/work/repo:main", got)
 	}
 }

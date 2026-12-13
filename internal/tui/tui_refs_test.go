@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -104,6 +105,20 @@ func TestToggleRefFolderAndSelection(t *testing.T) {
 	tu.toggleRefInclude(featFolder)
 	if len(tu.RefSelection) != 0 {
 		t.Errorf("non-branch nodes modified RefSelection: %+v", tu.RefSelection)
+	}
+}
+
+func TestRefreshHeadLabel(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	tu := newTestTUI(t, &core.State{
+		Repo: core.Repo{Path: filepath.Join(home, "work", "repo"), Name: "repo"},
+		Refs: core.Refs{HeadRef: "main"},
+	})
+	tu.refreshHeadLabel()
+	if got := tu.headLabel.GetText(true); got != "~/work/repo:main" {
+		t.Errorf("headLabel = %q, want ~/work/repo:main", got)
 	}
 }
 

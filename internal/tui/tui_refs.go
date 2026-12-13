@@ -12,14 +12,12 @@ import (
 	"github.com/rivo/tview"
 )
 
-// MARK: visible
+// MARK: event
 
 // worktreeVisible 表示仓库里有 linked worktree，需要在 sidebar 显示 worktree 面板。
 func (t *TUI) worktreeVisible() bool {
 	return len(t.Worktrees) > 1
 }
-
-// MARK: event
 
 // refreshWorktrees 按当前 Worktrees 重建面板，并调整面板高度。
 // selected 非空时选中该路径的 worktree，为空时沿用重建前的选中项；
@@ -540,6 +538,23 @@ func (t *TUI) renameRef(node *tview.TreeNode) {
 
 	t.promptVisible = true
 	t.openPopup(page, prompt, prompt)
+}
+
+// refreshHeadLabel 把提交栏左侧的标识更新为 仓库路径:HEAD；
+// 路径在 home 目录下时用 ~ 前缀缩短。
+func (t *TUI) refreshHeadLabel() {
+	if t.headLabel == nil {
+		return
+	}
+	path := t.Path
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if path == home {
+			path = "~"
+		} else if strings.HasPrefix(path, home+string(filepath.Separator)) {
+			path = "~" + path[len(home):]
+		}
+	}
+	t.headLabel.SetText(colorMuted.markup(tview.Escape(path + ":" + t.HeadRef)))
 }
 
 // MARK: refs
@@ -1073,38 +1088,6 @@ func (t *TUI) promptSetUpstream() {
 		})
 
 	t.setupPrompt(page, prompt)
-}
-
-// startSyncSpinner 启动 ref 前面的点阵动画；已有动画时不重复启动。
-func (t *TUI) startSyncSpinner(ref string) {
-	t.syncRef = ref
-	t.syncSpinner.start()
-}
-
-// stopSyncSpinner 停止动画并把正在同步的分支标记恢复成静止状态。
-func (t *TUI) stopSyncSpinner() {
-	// restore 仍需要 syncRef 定位节点，先停止再清空。
-	t.syncSpinner.stop()
-	t.syncRef = ""
-}
-
-// renderSyncIndicator 按当前动画帧更新正在同步的分支节点标记。
-func (t *TUI) renderSyncIndicator() {
-	if t.syncRef == "" {
-		return
-	}
-	node := t.refNode(t.syncRef)
-	if node == nil {
-		return
-	}
-	branch, ok := node.GetReference().(core.Branch)
-	if !ok {
-		return
-	}
-	if t.hoverMarquee != nil && t.hoverMarquee.node == node {
-		t.stopMarquee()
-	}
-	node.SetText(branchLabel(branch, t.RefSelection[branch.Name], t.HeadBranch, t.syncRef, t.syncSpinner.frame()))
 }
 
 // MARK: worktree lock

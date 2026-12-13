@@ -12,6 +12,8 @@ import (
 	"github.com/rivo/tview"
 )
 
+// MARK: tree
+
 var changeStatusColors = map[byte]themeColor{
 	'A': colorSuccess,
 	'M': colorSecondary,
@@ -240,6 +242,8 @@ func countLocalFiles(changes []core.FileChange, includeUntracked bool) int {
 	return len(seen)
 }
 
+// MARK: diff
+
 // renderDiff 把 diff 的 ANSI 文本转成 tview 文本，保留行级结构。
 // 转换放在后台任务里执行，避免大 diff 阻塞 UI 线程。
 func renderDiff(diff core.Diff, err error) (core.Diff, error) {
@@ -289,6 +293,8 @@ func renderANSIDiff(output string) string {
 	}
 	return out.String()
 }
+
+// MARK: ansi
 
 // ansiEscapeLen 返回 s 开头 ANSI 转义序列消耗的字节数；SGR 会就地更新 style。
 func ansiEscapeLen(s string, style *ansiStyle) int {
@@ -475,4 +481,25 @@ func rgbToHex(r, g, b int) string {
 
 func clampByte(v int) int {
 	return min(max(v, 0), 255)
+}
+
+// MARK: history
+
+// historyPopup 是文件历史弹窗的业务状态，视图由 TUI 持有的 historyView 负责。
+type historyPopup struct {
+	change  core.FileChange
+	commits []core.Commit
+}
+
+// setCommits 替换当前展示的历史提交。
+func (p *historyPopup) setCommits(commits []core.Commit) {
+	p.commits = commits
+}
+
+// commitAt 返回 index 对应的提交；越界时 ok 为 false。
+func (p *historyPopup) commitAt(index int) (core.Commit, bool) {
+	if index < 0 || index >= len(p.commits) {
+		return core.Commit{}, false
+	}
+	return p.commits[index], true
 }

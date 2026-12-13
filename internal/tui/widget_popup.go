@@ -529,6 +529,11 @@ func newConsoleView(log *core.DebugLog, stats *core.RepaintStats) *consoleView {
 	return v
 }
 
+// focusables 返回 Tab 循环的焦点顺序。
+func (v *consoleView) focusables() []tview.Primitive {
+	return []tview.Primitive{v.text}
+}
+
 // MARK: console log
 
 // consoleLog 是控制台的日志区，绘制时直接从 DebugLog 读取，日志追加后不需要外部刷新。
@@ -576,11 +581,6 @@ func (w *consoleLog) Draw(screen tcell.Screen) {
 		}
 	}
 	w.TextView.Draw(screen)
-}
-
-// focusables 返回 Tab 循环的焦点顺序。
-func (v *consoleView) focusables() []tview.Primitive {
-	return []tview.Primitive{v.text}
 }
 
 // MARK: repaint chart

@@ -341,6 +341,19 @@ func findRefNode(root *tview.TreeNode, name string) *tview.TreeNode {
 	return found
 }
 
+// sameStashes 判断两个 stash 列表是否相同；顺序变化也算变化，因为列表里的行顺序依赖它。
+func sameStashes(a, b []core.Stash) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Name != b[i].Name || a[i].Hash != b[i].Hash || a[i].Subject != b[i].Subject {
+			return false
+		}
+	}
+	return true
+}
+
 // MARK: worktree
 
 // worktreePrefix 返回 worktree 名字前固定不动的图标 markup：当前工作区用绿色对勾，
