@@ -1,0 +1,245 @@
+package tui
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lizzz0523/lanegraph/internal/core"
+)
+
+func TestRefreshCommitAndCompareLifecycle(t *testing.T) {
+	c3 := core.Commit{Hash: "3333333", Subject: "third", Author: "Alice", Date: time.Date(2026, 2, 3, 12, 0, 0, 0, time.UTC)}
+	c2 := core.Commit{Hash: "2222222", Subject: "second", Author: "Alice", Date: time.Date(2026, 2, 2, 12, 0, 0, 0, time.UTC)}
+	c1 := core.Commit{Hash: "1111111", Subject: "first", Author: "Alice", Date: time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC)}
+
+	tu := newTestTUI(t, &core.State{
+		Repo:       core.Repo{Path: "/tmp/repo", Name: "repo"},
+		AllCommits: []core.Commit{c3, c2, c1},
+	})
+	tu.refreshCommit("")
+	if tu.CurrentCommit.Hash != c3.Hash {
+		t.Fatalf("initial CurrentCommit = %q, want %q", tu.CurrentCommit.Hash, c3.Hash)
+	}
+
+	// Ctrl+点击第 2 行设为对比基准，再点击同一行取消对比；不能把自己设为对比基准。
+	tu.compareCommit(2)
+	if tu.CompareCommit == nil || tu.CompareCommit.Hash != c1.Hash || tu.commitList.marked != 2 {
+		t.Fatalf("compareCommit(2) = (%+v, marked=%d), want c1, 2", tu.CompareCommit, tu.commitList.marked)
+	}
+	tu.compareCommit(2)
+	if tu.CompareCommit != nil || tu.commitList.marked != -1 {
+		t.Fatalf("second compareCommit(2) did not clear compare: %+v, marked=%d", tu.CompareCommit, tu.commitList.marked)
+	}
+
+	tu.compareCommit(2)
+	tu.compareCommit(0) // 点到当前 commit 本身也应取消对比
+	if tu.CompareCommit != nil || tu.commitList.marked != -1 {
+		t.Fatalf("compareCommit(current) should clear compare: %+v", tu.CompareCommit)
+	}
+
+	// 切换当前选中 commit 后，原对比基准自动清除。
+	tu.compareCommit(2)
+	tu.refreshCommit(c2.Hash)
+	if tu.CurrentCommit.Hash != c2.Hash || tu.CompareCommit != nil || tu.commitList.marked != -1 {
+		t.Errorf("switching commit did not clear compare: cur=%s cmp=%+v marked=%d", tu.CurrentCommit.Hash, tu.CompareCommit, tu.commitList.marked)
+	}
+
+	// 重建提交列表时，若对比基准还在新列表里则同步更新 marked 行号，否则清除对比基准。
+	tu.compareCommit(2) // 当前在 c2，对比 c1
+	tu.setCommits([]core.Commit{c1, c2, c3})
+	if tu.CompareCommit == nil || tu.CompareCommit.Hash != c1.Hash || tu.commitList.marked != 0 {
+		t.Errorf("syncCompare did not follow moved c1: cmp=%+v marked=%d", tu.CompareCommit, tu.commitList.marked)
+	}
+	tu.setCommits([]core.Commit{c2, c3})
+	if tu.CompareCommit != nil || tu.commitList.marked != -1 {
+		t.Errorf("syncCompare did not clear missing c1: cmp=%+v marked=%d", tu.CompareCommit, tu.commitList.marked)
+	}
+}
+
+func TestJumpToParentAndChild(t *testing.T) {
+	c3 := core.Commit{
+		Hash:    "3333333",
+		Subject: "top",
+		Author:  "Alice",
+		Date:    time.Now(),
+		Links:   []core.CommitLink{{Parent: "1111111", Dotted: true}},
+	}
+	c1 := core.Commit{
+		Hash:    "1111111",
+		Subject: "base",
+		Author:  "Alice",
+		Date:    time.Now(),
+	}
+	stash := core.Stash{
+		Name:    "stash@{0}",
+		Hash:    "s000000",
+		Parents: []string{c1.Hash},
+		Author:  "Alice",
+		Subject: "wip",
+	}
+
+	tu := newTestTUI(t, &core.State{
+		Repo:       core.Repo{Path: "/tmp/repo", Name: "repo"},
+		Refs:       core.Refs{Stashes: []core.Stash{stash}},
+		AllCommits: []core.Commit{c3, c1},
+	})
+	// displayCommits 顺序应为 [c3, stash@{0}, c1]。
+	if len(tu.Commits) != 3 || !tu.Commits[1].IsStash() {
+		t.Fatalf("unexpected commit rows: %+v", tu.Commits)
+	}
+
+	// 从 c3 跳到 LinkedParent（c1），在根提交 c1 上继续跳 parent 保持不变。
+	tu.commitList.SetCurrentItem(0)
+	tu.jumpToParent()
+	if tu.commitList.CurrentItem() != 2 {
+		t.Errorf("jumpToParent from c3 landed on row %d, want 2 (c1)", tu.commitList.CurrentItem())
+	}
+	tu.jumpToParent()
+	if tu.commitList.CurrentItem() != 2 {
+		t.Errorf("jumpToParent on root moved to row %d, want 2", tu.commitList.CurrentItem())
+	}
+
+	// 从 c1 跳到 child：跳过紧邻的 stash 行，直接命中 c3；在首行 c3 继续跳保持不变。
+	tu.jumpToChild()
+	if tu.commitList.CurrentItem() != 0 {
+		t.Errorf("jumpToChild from c1 landed on row %d, want 0 (c3)", tu.commitList.CurrentItem())
+	}
+	tu.jumpToChild()
+	if tu.commitList.CurrentItem() != 0 {
+		t.Errorf("jumpToChild on top moved to row %d, want 0", tu.commitList.CurrentItem())
+	}
+}
+
+func TestDisplayCommitsFilterAndStashPlacement(t *testing.T) {
+	cAlice := core.Commit{Hash: "a1", Subject: "alice", Author: "Alice", Email: "alice@corp.com", Date: time.Now()}
+	cBob := core.Commit{Hash: "b1", Subject: "bob", Author: "Bob", Email: "bob@corp.com", Date: time.Now()}
+	sAlice1 := core.Stash{Name: "stash@{0}", Hash: "sa1", Parents: []string{cAlice.Hash}, Subject: "s-alice-1"}
+	sAlice2 := core.Stash{Name: "stash@{1}", Hash: "sa2", Parents: []string{cAlice.Hash}, Subject: "s-alice-2"}
+	sBob := core.Stash{Name: "stash@{2}", Hash: "sb1", Parents: []string{cBob.Hash}, Subject: "s-bob"}
+	sOrphan := core.Stash{Name: "stash@{3}", Hash: "so1", Parents: []string{"missing"}, Subject: "s-orphan"}
+
+	tu := newTestTUI(t, &core.State{
+		Repo: core.Repo{
+			Path: "/tmp/repo",
+			Name: "repo",
+			User: core.User{Name: "Alice", Email: "alice@corp.com"},
+		},
+		Refs:       core.Refs{Stashes: []core.Stash{sAlice1, sAlice2, sBob, sOrphan}},
+		AllCommits: []core.Commit{cAlice, cBob},
+	})
+
+	// 未过滤时：孤立 stash 置顶，挂载到基准提交的 stash 按原顺序插在基准提交上方。
+	var gotHashes []string
+	for _, c := range tu.Commits {
+		gotHashes = append(gotHashes, c.Hash)
+	}
+	wantUnfiltered := []string{"so1", "sa1", "sa2", "a1", "sb1", "b1"}
+	if !slices.Equal(gotHashes, wantUnfiltered) {
+		t.Errorf("unfiltered displayCommits = %v, want %v", gotHashes, wantUnfiltered)
+	}
+
+	// actionCommit 拒绝 stash 行，允许普通 commit 行。
+	tu.commitList.SetCurrentItem(0)
+	if _, ok := tu.actionCommit(); ok {
+		t.Error("actionCommit should reject stash row")
+	}
+	tu.commitList.SetCurrentItem(3)
+	if c, ok := tu.actionCommit(); !ok || c.Hash != cAlice.Hash {
+		t.Errorf("actionCommit on cAlice = (%+v, %v)", c, ok)
+	}
+
+	// 开启 OnlyMine：只保留 Alice 提交及其基准 stash，丢弃 Bob、Bob 的 stash 与孤立 stash。
+	tu.toggleOnlyMine()
+	if !tu.OnlyMine || tu.commitBadge() != "M" {
+		t.Errorf("OnlyMine state = (%v, badge=%q), want (true, M)", tu.OnlyMine, tu.commitBadge())
+	}
+	gotHashes = nil
+	for _, c := range tu.Commits {
+		gotHashes = append(gotHashes, c.Hash)
+	}
+	wantFiltered := []string{"sa1", "sa2", "a1"}
+	if !slices.Equal(gotHashes, wantFiltered) {
+		t.Errorf("filtered displayCommits = %v, want %v", gotHashes, wantFiltered)
+	}
+}
+
+func TestSetCommitsSelectionRecoveryAndEmpty(t *testing.T) {
+	screen := newTestScreen(t, 120, 30)
+	c3 := core.Commit{Hash: "3333333", Subject: "third", Author: "Alice", Date: time.Now(), Body: "long body text for width sync check"}
+	c2 := core.Commit{Hash: "2222222", Subject: "second", Author: "Alice", Date: time.Now()}
+	c1 := core.Commit{Hash: "1111111", Subject: "first", Author: "Alice", Date: time.Now()}
+
+	tu := newTestTUI(t, &core.State{
+		Repo:       core.Repo{Path: "/tmp/repo", Name: "repo"},
+		AllCommits: []core.Commit{c3, c2, c1},
+	})
+
+	// 1. 重排后按 hash（而非旧行号）恢复选中项。
+	tu.commitList.SetCurrentItem(1) // c2
+	tu.setCommits([]core.Commit{c1, c3, c2})
+	if tu.commitList.CurrentItem() != 2 || tu.CurrentCommit.Hash != c2.Hash {
+		t.Errorf("hash recovery landed on row %d (%s), want row 2 (c2)", tu.commitList.CurrentItem(), tu.CurrentCommit.Hash)
+	}
+
+	// 2. pendingCommit 显式指定优先于原选中项，并在消费后清空。
+	tu.pendingCommit = pendingValue(c1.Hash)
+	tu.setCommits([]core.Commit{c3, c2, c1})
+	if tu.commitList.CurrentItem() != 2 || tu.CurrentCommit.Hash != c1.Hash || tu.pendingCommit.kind != pendingKindNone {
+		t.Errorf("pendingCommit target = (row=%d, cur=%s, pending=%+v)", tu.commitList.CurrentItem(), tu.CurrentCommit.Hash, tu.pendingCommit)
+	}
+
+	// 3. 原项与 pending 均已不存在时回落第 0 行。
+	tu.setCommits([]core.Commit{c3})
+	if tu.commitList.CurrentItem() != 0 || tu.CurrentCommit.Hash != c3.Hash {
+		t.Errorf("fallback row = %d (%s), want 0 (c3)", tu.commitList.CurrentItem(), tu.CurrentCommit.Hash)
+	}
+
+	// 4. syncCommitInfoWidth 在宽变化时更新 infoWidth 并重排正文。
+	tu.root.SetRect(0, 0, 120, 30)
+	tu.root.Draw(screen)
+	if tu.infoWidth <= 0 || !strings.Contains(tu.commitInfo.GetText(true), "long body text") {
+		t.Errorf("syncCommitInfoWidth: infoWidth=%d text=%q", tu.infoWidth, tu.commitInfo.GetText(true))
+	}
+
+	// 5. 空提交列表清空当前提交详情、文件树和 diff。
+	tu.setCommits(nil)
+	if tu.CurrentCommit.Hash != "" || tu.commitInfo.GetText(true) != "" || len(tu.fileList.GetRoot().GetChildren()) != 0 || !strings.Contains(tu.fileDiff.GetText(true), "no commits") {
+		t.Errorf("empty setCommits did not clear panels: cur=%q info=%q diff=%q",
+			tu.CurrentCommit.Hash, tu.commitInfo.GetText(true), tu.fileDiff.GetText(true))
+	}
+}
+
+func TestShowCommitOpFormReset(t *testing.T) {
+	tu := newTestTUI(t, &core.State{
+		Repo: core.Repo{Path: "/tmp/repo", Name: "repo"},
+		Refs: core.Refs{HeadRef: "main"},
+	})
+	tu.activeTab = tabChange
+	tu.commitSubject.SetText("feat: wip", false)
+	tu.commitDescription.SetText("details", false)
+	tu.amendCheck.SetChecked(true)
+
+	// 1. opCommit 失败时保留用户草稿，不清空输入栏。
+	tu.showCommitOp(commitOpRequest{op: opCommit}, "", errors.New("pre-commit failed"))
+	if tu.commitSubject.GetText() != "feat: wip" || tu.commitDescription.GetText() != "details" || !tu.amendCheck.IsChecked() {
+		t.Error("failed opCommit should preserve form inputs")
+	}
+
+	// 2. opCommit 成功后清空输入栏并将焦点回到 changeList。
+	tu.app.SetFocus(tu.commitButton)
+	tu.showCommitOp(commitOpRequest{op: opCommit}, "", nil)
+	if tu.commitSubject.GetText() != "" || tu.commitDescription.GetText() != "" || tu.amendCheck.IsChecked() || !tu.changeList.HasFocus() {
+		t.Errorf("succeeded opCommit state: subj=%q desc=%q amend=%v focused=%v",
+			tu.commitSubject.GetText(), tu.commitDescription.GetText(), tu.amendCheck.IsChecked(), tu.changeList.HasFocus())
+	}
+
+	// 3. AutostashError 沿用完成文案并附带原因，不报成 failed。
+	c1 := core.Commit{Hash: "1234567890"}
+	tu.showCommitOp(commitOpRequest{op: opRebase, commit: c1}, "", &core.AutostashError{Err: errors.New("pop conflict")})
+	if got := tu.statusBar.GetText(true); !strings.HasPrefix(got, "rebased onto 1234567;") || strings.Contains(got, "failed") {
+		t.Errorf("AutostashError status = %q", got)
+	}
+}
