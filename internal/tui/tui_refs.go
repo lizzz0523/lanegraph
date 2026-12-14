@@ -310,13 +310,6 @@ func (t *TUI) fastForwardBranch(node *tview.TreeNode) {
 	t.executeFastForward(branch)
 }
 
-// createRefFromCommit 从选中的 commit 创建引用。
-func (t *TUI) createRefFromCommit(op createOp) {
-	if commit, ok := t.actionCommit(); ok {
-		t.createRef(op, &commit)
-	}
-}
-
 // createRef 弹出输入框，创建分支或标签。
 // commit 为 nil 时从 HEAD 创建，否则从该 commit 创建。
 func (t *TUI) createRef(op createOp, commit *core.Commit) {

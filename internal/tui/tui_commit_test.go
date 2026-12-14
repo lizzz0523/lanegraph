@@ -141,14 +141,25 @@ func TestDisplayCommitsFilterAndStashPlacement(t *testing.T) {
 		t.Errorf("unfiltered displayCommits = %v, want %v", gotHashes, wantUnfiltered)
 	}
 
-	// actionCommit 拒绝 stash 行，允许普通 commit 行。
+	// selectedCommit 允许取到 stash 行；commitAction 忽略 stash 行，对普通 commit 行执行。
 	tu.commitList.SetCurrentItem(0)
-	if _, ok := tu.actionCommit(); ok {
-		t.Error("actionCommit should reject stash row")
+	if c, ok := tu.selectedCommit(); !ok || !c.IsStash() {
+		t.Errorf("selectedCommit on stash row = (%+v, %v)", c, ok)
 	}
+	tu.commitAction(func(core.Commit) { t.Error("commitAction should reject stash row") })
 	tu.commitList.SetCurrentItem(3)
-	if c, ok := tu.actionCommit(); !ok || c.Hash != cAlice.Hash {
-		t.Errorf("actionCommit on cAlice = (%+v, %v)", c, ok)
+	if c, ok := tu.selectedCommit(); !ok || c.Hash != cAlice.Hash {
+		t.Errorf("selectedCommit on cAlice = (%+v, %v)", c, ok)
+	}
+	acted := false
+	tu.commitAction(func(c core.Commit) {
+		acted = true
+		if c.Hash != cAlice.Hash {
+			t.Errorf("commitAction target = %+v, want cAlice", c)
+		}
+	})
+	if !acted {
+		t.Error("commitAction did not run on cAlice")
 	}
 
 	// 开启 OnlyMine：只保留 Alice 提交及其基准 stash，丢弃 Bob、Bob 的 stash 与孤立 stash。

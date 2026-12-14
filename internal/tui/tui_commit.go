@@ -99,15 +99,10 @@ func (t *TUI) jumpToChild() {
 }
 
 // resetCommit 先弹窗选择 reset 模式，确认后把当前分支重置到选中的 commit。
-func (t *TUI) resetCommit() {
+func (t *TUI) resetCommit(commit core.Commit) {
 	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
 		return
 	}
-	commit, ok := t.actionCommit()
-	if !ok {
-		return
-	}
-
 	message := fmt.Sprintf("Reset %s to %s?\n\n%s\n\n",
 		tview.Escape(t.HeadRef), tview.Escape(commit.ShortHash()), tview.Escape(commit.Subject))
 
@@ -137,17 +132,12 @@ func (t *TUI) resetCommit() {
 }
 
 // rebaseCommit 先弹窗确认，再把当前分支 rebase 到选中的 commit。
-func (t *TUI) rebaseCommit() {
+func (t *TUI) rebaseCommit(commit core.Commit) {
 	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
 		return
 	}
-	base, ok := t.actionCommit()
-	if !ok {
-		return
-	}
-
 	message := fmt.Sprintf("Rebase %s onto %s?\n\n%s\n\n",
-		tview.Escape(t.HeadRef), tview.Escape(base.ShortHash()), tview.Escape(base.Subject))
+		tview.Escape(t.HeadRef), tview.Escape(commit.ShortHash()), tview.Escape(commit.Subject))
 
 	message += colorMuted.markup("Local changes will be stashed and restored automatically.")
 
@@ -160,7 +150,7 @@ func (t *TUI) rebaseCommit() {
 			t.promptVisible = false
 			t.closePopup(page)
 			if buttonIndex == 1 {
-				t.executeRebase(base)
+				t.executeRebase(commit)
 			}
 		})
 
@@ -168,23 +158,18 @@ func (t *TUI) rebaseCommit() {
 }
 
 // rebaseCommitInteractive 先弹窗选择每个 commit 的动作，确认后执行 interactive rebase。
-func (t *TUI) rebaseCommitInteractive() {
+func (t *TUI) rebaseCommitInteractive(commit core.Commit) {
 	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.rebaseVisible || t.tasks.busy() {
 		return
 	}
-	base, ok := t.actionCommit()
-	if !ok {
-		return
-	}
-
-	commits := rebaseCommits(t.AllCommits, t.HeadHash, base.Hash)
+	commits := rebaseCommits(t.AllCommits, t.HeadHash, commit.Hash)
 	if len(commits) == 0 {
 		t.statusDone("commit", "no commits to rebase")
 		return
 	}
 
 	state := &rebaseState{
-		base:    base,
+		base:    commit,
 		commits: commits,
 		actions: make([]core.RebaseAction, len(commits)),
 	}
@@ -193,7 +178,7 @@ func (t *TUI) rebaseCommitInteractive() {
 	}
 
 	message := fmt.Sprintf("Rebase %s onto %s?\n\n%s",
-		tview.Escape(t.HeadRef), tview.Escape(base.ShortHash()), tview.Escape(base.Subject))
+		tview.Escape(t.HeadRef), tview.Escape(commit.ShortHash()), tview.Escape(commit.Subject))
 
 	rebase := newRebaseForm(
 		message,
@@ -267,15 +252,10 @@ func (t *TUI) confirmRebaseInteractive() {
 }
 
 // rewordCommit 先弹窗编辑提交信息，确认后改写选中的 commit。
-func (t *TUI) rewordCommit() {
+func (t *TUI) rewordCommit(commit core.Commit) {
 	if t.tasks.commit == nil || t.root == nil || t.popupVisible() || t.tasks.busy() {
 		return
 	}
-	commit, ok := t.actionCommit()
-	if !ok {
-		return
-	}
-
 	state := &rewordState{commit: commit}
 
 	if message := rewordValidation(t.AllCommits, t.HeadHash, commit); message != "" {
@@ -353,15 +333,10 @@ func (t *TUI) abortRebase() {
 }
 
 // mergeCommit 先弹窗确认，再把选中的 commit merge 到当前分支。
-func (t *TUI) mergeCommit() {
+func (t *TUI) mergeCommit(commit core.Commit) {
 	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
 		return
 	}
-	commit, ok := t.actionCommit()
-	if !ok {
-		return
-	}
-
 	message := fmt.Sprintf("Merge %s into %s?\n\n%s\n\n",
 		tview.Escape(commit.ShortHash()), tview.Escape(t.HeadRef), tview.Escape(commit.Subject))
 
@@ -452,15 +427,10 @@ func (t *TUI) abortSquash() {
 }
 
 // revertCommit 先弹窗确认，再生成一条撤销选中 commit 的新提交。
-func (t *TUI) revertCommit() {
+func (t *TUI) revertCommit(commit core.Commit) {
 	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
 		return
 	}
-	commit, ok := t.actionCommit()
-	if !ok {
-		return
-	}
-
 	message := fmt.Sprintf("Revert %s on %s?\n\n%s\n\n",
 		tview.Escape(commit.ShortHash()), tview.Escape(t.HeadRef), tview.Escape(commit.Subject))
 
@@ -513,15 +483,10 @@ func (t *TUI) abortRevert() {
 }
 
 // cherryPickCommit 先弹窗确认，再把选中的 commit cherry-pick 到当前分支。
-func (t *TUI) cherryPickCommit() {
+func (t *TUI) cherryPickCommit(commit core.Commit) {
 	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
 		return
 	}
-	commit, ok := t.actionCommit()
-	if !ok {
-		return
-	}
-
 	message := fmt.Sprintf("Cherry-pick %s onto %s?\n\n%s\n\n",
 		tview.Escape(commit.ShortHash()), tview.Escape(t.HeadRef), tview.Escape(commit.Subject))
 
@@ -735,18 +700,13 @@ func (t *TUI) displayCommits() []core.Commit {
 	return rows
 }
 
-// actionCommit 返回提交列表当前选中的、可执行提交操作的 commit。
-// stash 行只用于查看，不能执行 reset / rebase 等提交操作。
-func (t *TUI) actionCommit() (core.Commit, bool) {
+// selectedCommit 返回提交列表当前行对应的 commit；允许 stash 行。
+func (t *TUI) selectedCommit() (core.Commit, bool) {
 	row := t.commitList.CurrentItem()
 	if row < 0 || row >= len(t.Commits) {
 		return core.Commit{}, false
 	}
-	commit := t.Commits[row]
-	if commit.IsStash() {
-		return core.Commit{}, false
-	}
-	return commit, true
+	return t.Commits[row], true
 }
 
 // setCommits 用 commits 重建提交列表，并按 hash 恢复选中项。
@@ -846,6 +806,15 @@ func (t *TUI) commitBadge() string {
 		return ""
 	}
 	return "M"
+}
+
+// commitAction 对当前选中的、可操作的提交执行动作；stash 行被忽略。
+func (t *TUI) commitAction(run func(core.Commit)) {
+	commit, ok := t.selectedCommit()
+	if !ok || commit.IsStash() {
+		return
+	}
+	run(commit)
 }
 
 // syncCommitInfoWidth 在 commit 信息面板宽度变化时重排文本。

@@ -456,3 +456,86 @@ func TestCommandPaletteWorktreeTargets(t *testing.T) {
 	tu.promptVisible = false
 	tu.closePopup("delete-worktree")
 }
+
+func TestCommandPaletteCommitTargets(t *testing.T) {
+	c1 := newTestCommit("1111111111", "first commit")
+	c2 := newTestCommit("2222222222", "second commit", c1.Hash)
+	c3 := newTestCommit("3333333333", "third commit", c2.Hash)
+	tu := newTestTUI(t, &core.State{
+		Repo: core.Repo{Path: "/tmp/repo", Name: "repo", User: core.User{Name: "Alice"}},
+		Refs: core.Refs{
+			HeadRef:    "main",
+			HeadHash:   c3.Hash,
+			HeadBranch: "main",
+			Stashes: []core.Stash{
+				{Name: "stash@{0}", Hash: "stash00000", Parents: []string{c3.Hash}, Subject: "wip local changes"},
+			},
+		},
+		AllCommits: []core.Commit{c3, c2, c1},
+	})
+
+	find := func(commands []paletteItem, desc string) paletteItem {
+		t.Helper()
+		for _, command := range commands {
+			if command.label == desc {
+				return command
+			}
+		}
+		t.Fatalf("command %q not found", desc)
+		return paletteItem{}
+	}
+	commands := tu.paletteCommands()
+
+	// 提交目标显示为非 stash 的 Commit 条目，且包含完整提交历史。
+	reset := find(commands, "Reset branch to commit")
+	if reset.children == nil {
+		t.Fatal("Reset branch to commit has no target list")
+	}
+	var labels []string
+	for _, target := range reset.children() {
+		labels = append(labels, target.label)
+	}
+	if len(labels) != 3 || !slices.Contains(labels, "Commit: 3333333 third commit") ||
+		!slices.Contains(labels, "Commit: 2222222 second commit") || !slices.Contains(labels, "Commit: 1111111 first commit") {
+		t.Errorf("commit targets = %v, want three non-stash commits", labels)
+	}
+	for _, label := range labels {
+		if strings.Contains(label, "wip local changes") {
+			t.Errorf("commit targets include stash row: %q", label)
+		}
+	}
+
+	// Show only my commits 是直接命令，不进入二级列表。
+	onlyMine := find(commands, "Show only my commits")
+	if onlyMine.children != nil {
+		t.Error("Show only my commits should be a direct command")
+	}
+
+	focus := func(p tview.Primitive) { tu.app.SetFocus(p) }
+
+	// 通过二级选择对目标 commit 执行 Reset，关闭面板并打开原有确认弹窗。
+	tu.app.SetFocus(tu.commitList)
+	tu.openPalette()
+	tu.paletteView.input.SetText("Reset branch to commit", false)
+	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	if len(tu.paletteView.stack) != 2 {
+		t.Fatalf("reset did not enter target level, depth=%d", len(tu.paletteView.stack))
+	}
+	tu.paletteView.input.SetText("second commit", false)
+	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	if tu.paletteVisible || !tu.promptVisible || !tu.root.HasPage("reset") {
+		t.Errorf("reset execution: palette=%v prompt=%v page=%v",
+			tu.paletteVisible, tu.promptVisible, tu.root.HasPage("reset"))
+	}
+	tu.promptVisible = false
+	tu.closePopup("reset")
+
+	// 直接执行 Show only my commits。
+	tu.app.SetFocus(tu.commitList)
+	tu.openPalette()
+	tu.paletteView.input.SetText("Show only my commits", false)
+	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	if tu.paletteVisible || !tu.OnlyMine {
+		t.Errorf("only-mine execution: palette=%v onlyMine=%v", tu.paletteVisible, tu.OnlyMine)
+	}
+}

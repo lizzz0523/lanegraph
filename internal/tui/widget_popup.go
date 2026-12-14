@@ -500,11 +500,12 @@ func (v *historyView) focusables() []tview.Primitive {
 
 // paletteItem 是命令面板中的一个条目；children 非 nil 时表示下一级条目。
 type paletteItem struct {
-	label     string
-	shortcut  string
-	available func() bool
-	children  func() []paletteItem
-	execute   func()
+	label      string
+	labelStyle func(label string) string // 可选，把纯文本 label 转成带 tview 标记的展示文本
+	shortcut   string
+	available  func() bool
+	children   func() []paletteItem
+	execute    func()
 }
 
 type paletteFrame struct {
@@ -688,6 +689,12 @@ func (p *paletteView) syncRows() {
 		if !available {
 			labelColor, shortcutColor = colorMuted, colorMuted
 		}
+		var labelText string
+		if available && item.labelStyle != nil {
+			labelText = item.labelStyle(label)
+		} else {
+			labelText = labelColor.markup(tview.Escape(label))
+		}
 		rightWidth := runewidth.StringWidth(shortcut)
 		if marker != "" {
 			rightWidth += runewidth.StringWidth(marker)
@@ -699,9 +706,7 @@ func (p *paletteView) syncRows() {
 		if gap < 1 {
 			gap = 1
 		}
-		line := " " +
-			labelColor.markup(tview.Escape(label)) +
-			strings.Repeat(" ", gap)
+		line := " " + labelText + strings.Repeat(" ", gap)
 		if shortcut != "" {
 			line += shortcutColor.markup(tview.Escape(shortcut))
 		}

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"path/filepath"
+	"strings"
 
 	"github.com/lizzz0523/lanegraph/internal/core"
 
@@ -223,6 +224,9 @@ func (t *TUI) paletteCommands() []paletteItem {
 	canLockWorktree := func() bool {
 		return t.tasks.worktreeLock != nil && !t.tasks.busy()
 	}
+	canCommit := func() bool {
+		return t.tasks.commit != nil && !t.tasks.busy()
+	}
 
 	return []paletteItem{
 		{label: "Show help", shortcut: keyLabel(keymap.help), execute: t.openHelp},
@@ -360,17 +364,95 @@ func (t *TUI) paletteCommands() []paletteItem {
 				return t.paletteWorktreeItems(nil, t.copyWorktree)
 			},
 		},
+		{
+			label:     "Reset branch to commit",
+			shortcut:  keyLabel(keymap.commitReset),
+			available: canCommit,
+			children:  func() []paletteItem { return t.paletteCommitItems(t.resetCommit) },
+		},
+		{
+			label:     "Rebase branch onto commit",
+			shortcut:  keyLabel(keymap.commitRebase),
+			available: canCommit,
+			children:  func() []paletteItem { return t.paletteCommitItems(t.rebaseCommit) },
+		},
+		{
+			label:     "Interactive rebase from commit",
+			shortcut:  keyLabel(keymap.commitInteractiveRebase),
+			available: canCommit,
+			children:  func() []paletteItem { return t.paletteCommitItems(t.rebaseCommitInteractive) },
+		},
+		{
+			label:     "Reword commit",
+			shortcut:  keyLabel(keymap.commitReword),
+			available: canCommit,
+			children:  func() []paletteItem { return t.paletteCommitItems(t.rewordCommit) },
+		},
+		{
+			label:     "Merge commit into branch",
+			shortcut:  keyLabel(keymap.commitMerge),
+			available: canCommit,
+			children:  func() []paletteItem { return t.paletteCommitItems(t.mergeCommit) },
+		},
+		{
+			label:     "Revert commit",
+			shortcut:  keyLabel(keymap.commitRevert),
+			available: canCommit,
+			children:  func() []paletteItem { return t.paletteCommitItems(t.revertCommit) },
+		},
+		{
+			label:     "Cherry-pick commit",
+			shortcut:  keyLabel(keymap.commitCherryPick),
+			available: canCommit,
+			children:  func() []paletteItem { return t.paletteCommitItems(t.cherryPickCommit) },
+		},
+		{
+			label:     "Create branch from commit",
+			shortcut:  keyLabel(keymap.commitBranch),
+			available: canCreate,
+			children: func() []paletteItem {
+				return t.paletteCommitItems(func(commit core.Commit) {
+					t.createRef(opCreateBranch, &commit)
+				})
+			},
+		},
+		{
+			label:     "Create tag from commit",
+			shortcut:  keyLabel(keymap.commitTag),
+			available: canCreate,
+			children: func() []paletteItem {
+				return t.paletteCommitItems(func(commit core.Commit) {
+					t.createRef(opCreateTag, &commit)
+				})
+			},
+		},
+		{
+			label:    "Show only my commits",
+			shortcut: keyLabel(keymap.commitOnlyMine),
+			execute:  t.toggleOnlyMine,
+		},
+		{
+			label:    "Copy commit",
+			shortcut: keyLabel(keymap.copy),
+			children: func() []paletteItem { return t.paletteCommitItems(t.copyCommit) },
+		},
 	}
 }
 
 // paletteRefItems 按类型收集 sidebar 引用作为下一级条目；localOnly 只保留本地分支。
 func (t *TUI) paletteRefItems(branches, tags, stashes, localOnly bool, run func(*tview.TreeNode)) []paletteItem {
+	style := func(label string) string {
+		prefix, value, _ := strings.Cut(label, ": ")
+		return colorMuted.markup(tview.Escape(prefix+":")) + " " +
+			colorText.markup(tview.Escape(value))
+	}
 	items := make([]paletteItem, 0, len(t.Branches)+len(t.Tags)+len(t.Stashes))
-	add := func(label string, reference any) {
+	add := func(prefix, value string, reference any) {
 		node := tview.NewTreeNode("").SetReference(reference)
 		items = append(items, paletteItem{
-			label:   label,
-			execute: func() { run(node) },
+			label:      prefix + ": " + value,
+			labelStyle: style,
+			execute:    func() { run(node) },
 		})
 	}
 	if branches {
@@ -378,17 +460,17 @@ func (t *TUI) paletteRefItems(branches, tags, stashes, localOnly bool, run func(
 			if localOnly && branch.Remote {
 				continue
 			}
-			add("Branch: "+branch.Name, branch)
+			add("Branch", branch.Name, branch)
 		}
 	}
 	if tags {
 		for _, tag := range t.Tags {
-			add("Tag: "+tag.Name, tag)
+			add("Tag", tag.Name, tag)
 		}
 	}
 	if stashes {
 		for _, stash := range t.Stashes {
-			add("Stash: "+stash.Subject, stash)
+			add("Stash", stash.Subject, stash)
 		}
 	}
 	return items
@@ -396,6 +478,11 @@ func (t *TUI) paletteRefItems(branches, tags, stashes, localOnly bool, run func(
 
 // paletteWorktreeItems 按 keep 过滤收集 worktree 作为下一级条目；keep 为 nil 时保留全部。
 func (t *TUI) paletteWorktreeItems(keep func(core.Worktree) bool, run func(*tview.TreeNode)) []paletteItem {
+	style := func(label string) string {
+		prefix, name, _ := strings.Cut(label, ": ")
+		return colorMuted.markup(tview.Escape(prefix+":")) + " " +
+			colorText.markup(tview.Escape(name))
+	}
 	items := make([]paletteItem, 0, len(t.Worktrees))
 	for _, worktree := range t.Worktrees {
 		if keep != nil && !keep(worktree) {
@@ -403,8 +490,38 @@ func (t *TUI) paletteWorktreeItems(keep func(core.Worktree) bool, run func(*tvie
 		}
 		node := tview.NewTreeNode("").SetReference(worktree)
 		items = append(items, paletteItem{
-			label:   "Worktree: " + filepath.Base(worktree.Path),
-			execute: func() { run(node) },
+			label:      "Worktree: " + filepath.Base(worktree.Path),
+			labelStyle: style,
+			execute:    func() { run(node) },
+		})
+	}
+	return items
+}
+
+// paletteCommitItems 将当前提交列表中的非 stash 提交包装为下一级条目。
+func (t *TUI) paletteCommitItems(run func(core.Commit)) []paletteItem {
+	style := func(label string) string {
+		prefix, rest, _ := strings.Cut(label, ": ")
+		hash, subject, _ := strings.Cut(rest, " ")
+		text := colorMuted.markup(tview.Escape(prefix+":")) + " " +
+			colorHash.markup(tview.Escape(hash))
+		if subject != "" {
+			text += " " + colorText.markup(tview.Escape(subject))
+		}
+		return text
+	}
+
+	items := make([]paletteItem, 0, len(t.Commits))
+	for _, commit := range t.Commits {
+		if commit.IsStash() {
+			continue
+		}
+		commit := commit
+		hash := commit.ShortHash()
+		items = append(items, paletteItem{
+			label:      "Commit: " + hash + " " + commit.Subject,
+			labelStyle: style,
+			execute:    func() { run(commit) },
 		})
 	}
 	return items

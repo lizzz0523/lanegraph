@@ -101,34 +101,36 @@ func (t *TUI) setupUI() tview.Primitive {
 				t.toggleOnlyMine()
 				return nil
 			case keymap.commitReset:
-				t.resetCommit()
+				t.commitAction(t.resetCommit)
 				return nil
 			case keymap.commitRebase:
-				t.rebaseCommit()
+				t.commitAction(t.rebaseCommit)
 				return nil
 			case keymap.commitInteractiveRebase:
-				t.rebaseCommitInteractive()
+				t.commitAction(t.rebaseCommitInteractive)
 				return nil
 			case keymap.commitReword:
-				t.rewordCommit()
+				t.commitAction(t.rewordCommit)
 				return nil
 			case keymap.commitMerge:
-				t.mergeCommit()
+				t.commitAction(t.mergeCommit)
 				return nil
 			case keymap.commitRevert:
-				t.revertCommit()
+				t.commitAction(t.revertCommit)
 				return nil
 			case keymap.commitCherryPick:
-				t.cherryPickCommit()
+				t.commitAction(t.cherryPickCommit)
 				return nil
 			case keymap.commitBranch:
-				t.createRefFromCommit(opCreateBranch)
+				t.commitAction(func(commit core.Commit) { t.createRef(opCreateBranch, &commit) })
 				return nil
 			case keymap.commitTag:
-				t.createRefFromCommit(opCreateTag)
+				t.commitAction(func(commit core.Commit) { t.createRef(opCreateTag, &commit) })
 				return nil
 			case keymap.copy:
-				t.copyCommit()
+				if commit, ok := t.selectedCommit(); ok {
+					t.copyCommit(commit)
+				}
 				return nil
 			}
 		}
