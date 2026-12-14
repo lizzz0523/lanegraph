@@ -124,8 +124,9 @@ type TUI struct {
 	refFilterText        string            // 引用过滤条件的真实状态；refFilter 控件只负责输入和展示
 	refFolderExpanded    map[string]bool   // 用户手动展开过的引用树目录，按目录 key 记录
 	changeFolderExpanded map[string]bool   // 用户手动展开过的本地变更目录，按分组名和完整路径记录
-	hoverMarquee         *hoverMarquee     // 树列表当前的跑马灯状态；nil 表示没有
+	hoverMarquee         *hoverMarquee     // 当前的跑马灯状态；nil 表示没有
 	hover                *hover            // 鼠标停稳后待启动的跑马灯；nil 表示没有
+	popupMarquee         []marqueeView     // 当前弹窗注册的跑马灯控件；无弹窗或弹窗未注册时为空
 	syncSpinner          syncSpinner       // 分支同步动画状态；未播放时 frame 返回空串
 	syncRef              string            // 当前播放同步动画的分支名
 	statusMsg            string            // 最近一次操作结果，进行中项清空后保留
@@ -175,7 +176,7 @@ func (t *TUI) Run() error {
 		EnableMouse(true)
 	defer screen.resetBackground()
 
-	// 鼠标移动只用来驱动树列表的跑马灯，其它鼠标事件原样放行。
+	// 鼠标移动只用来驱动悬停跑马灯，其它鼠标事件原样放行。
 	// 滚轮滚动时指针不动，不会产生 MouseMove，需要在这里主动取消跑马灯；
 	// 滚动本身会触发一次绘制，所以不用 ForceDraw。
 	app.SetMouseCapture(func(event *tcell.EventMouse, action tview.MouseAction) (*tcell.EventMouse, tview.MouseAction) {
@@ -188,7 +189,7 @@ func (t *TUI) Run() error {
 		case tview.MouseMove:
 			t.trackHover(x, y)
 		case tview.MouseScrollUp, tview.MouseScrollDown:
-			if tree, _, _ := t.marqueeTreeAt(x, y); tree != nil {
+			if t.inMarqueeArea(x, y) {
 				t.stopMarquee()
 			}
 		}
@@ -389,12 +390,11 @@ func (t *TUI) Run() error {
 	})
 
 	app.SetAfterDrawFunc(func(screen tcell.Screen) {
-		// 只有弹窗会压住宽字符，没有弹窗时省掉整屏扫描；主界面可见时顺带画跑马灯右边缘渐隐。
+		// 只有弹窗会压住宽字符，没有弹窗时省掉整屏扫描；最后给当前活跃列表画右边缘渐隐。
 		if t.popupVisible() {
 			t.fixWideOverlaps(screen)
-		} else {
-			t.drawMarqueeFade(screen)
 		}
+		t.drawMarqueeFade(screen)
 	})
 
 	t.app = app

@@ -32,6 +32,7 @@ type listView struct {
 	highlight      func(index int)
 	highlightStyle tcell.Style
 	activated      func()
+	marquee        func(item, line int) (marqueeLabel, bool)
 
 	cache cellCache[listCacheKey] // 按行缓存，SetItems 时清空
 }
@@ -224,6 +225,18 @@ func (v *listView) SetLines(lines []string) {
 	v.SetItems(items)
 }
 
+// SetItemLine 更新单个 item 的指定行文本并重置行缓存。
+func (v *listView) SetItemLine(item, line int, text string) {
+	if item < 0 || item >= len(v.items) || line < 0 || line >= len(v.items[item]) {
+		return
+	}
+	if v.items[item][line] == text {
+		return
+	}
+	v.items[item][line] = text
+	v.cache.reset()
+}
+
 // SetGap 设置相邻 item 之间的空行数；已有 item 会按新间距重新布局。
 func (v *listView) SetGap(gap int) {
 	if v.gap == gap {
@@ -271,6 +284,11 @@ func (v *listView) SetHighlightFunc(handler func(index int)) {
 
 func (v *listView) SetActivatedFunc(handler func()) {
 	v.activated = handler
+}
+
+// SetMarqueeFunc 设置某一行对应的跑马灯文本；未设置或返回 ok=false 的行不触发跑马灯。
+func (v *listView) SetMarqueeFunc(handler func(item, line int) (marqueeLabel, bool)) {
+	v.marquee = handler
 }
 
 func (v *listView) CurrentItem() int {
@@ -339,6 +357,20 @@ func (v *listView) itemAtLine(line int) int {
 	return -1
 }
 
+// lineAt 返回屏幕坐标对应的 item 索引和 item 内行号；不在内容区或落在空白行上时返回 (-1, -1)。
+func (v *listView) lineAt(posX, posY int) (int, int) {
+	if !v.InInnerRect(posX, posY) {
+		return -1, -1
+	}
+	_, innerY, _, _ := v.GetInnerRect()
+	absLine := v.offset + posY - innerY
+	item := v.itemAtLine(absLine)
+	if item < 0 {
+		return -1, -1
+	}
+	return item, absLine - v.starts[item]
+}
+
 // hoverAt 按鼠标位置更新悬停 item；返回是否发生变化。
 func (v *listView) hoverAt(posX, posY int) bool {
 	index := -1
@@ -381,6 +413,7 @@ type treeView struct {
 	pending  int             // 滚轮累计、尚未在绘制中生效的滚动行数
 	changed  *tview.TreeNode // 上次通知 changed 回调的节点
 	previous *tview.TreeNode // 本次按键或点击开始前的当前节点
+	marquee  func(node *tview.TreeNode) (marqueeLabel, bool)
 }
 
 func newTreeView() *treeView {
@@ -420,6 +453,12 @@ func (v *treeView) SetChangedFunc(handler func(node *tview.TreeNode)) *treeView 
 		v.changed = node
 		handler(node)
 	})
+	return v
+}
+
+// SetMarqueeFunc 设置节点对应的跑马灯文本；未设置或返回 ok=false 的节点不触发跑马灯。
+func (v *treeView) SetMarqueeFunc(handler func(node *tview.TreeNode) (marqueeLabel, bool)) *treeView {
+	v.marquee = handler
 	return v
 }
 

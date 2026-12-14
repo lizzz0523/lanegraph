@@ -444,6 +444,7 @@ func (v *historyView) SetCommits(commits []core.Commit) {
 	if len(commits) == 0 {
 		v.listPanel.SetTitle("History (0)")
 		v.list.SetItems(nil)
+		v.list.SetMarqueeFunc(nil)
 		v.diff.SetText(colorMuted.markup("(no history)"))
 		return
 	}
@@ -458,6 +459,12 @@ func (v *historyView) SetCommits(commits []core.Commit) {
 		items = append(items, []string{header, subject})
 	}
 	v.list.SetItems(items)
+	v.list.SetMarqueeFunc(func(item, line int) (marqueeLabel, bool) {
+		if line != 1 || item < 0 || item >= len(commits) {
+			return marqueeLabel{}, false
+		}
+		return marqueeLabel{prefix: " ", text: commits[item].Subject, bold: true}, true
+	})
 	v.list.SetCurrentItem(0)
 }
 
@@ -465,6 +472,7 @@ func (v *historyView) SetCommits(commits []core.Commit) {
 func (v *historyView) SetError(message string) {
 	v.listPanel.SetTitle("History")
 	v.list.SetItems(nil)
+	v.list.SetMarqueeFunc(nil)
 	v.diff.SetText(colorDanger.markup("failed to load history:") + " " + tview.Escape(message))
 }
 

@@ -15,7 +15,7 @@ import (
 func TestMarqueeScrollAndWideWindow(t *testing.T) {
 	// 带 tview 颜色标记的前缀只占 2 列显示宽度（"* "）。
 	m := &marquee{}
-	m.reset(colorAccent.markup("* "), "feature/[wip]-long", true)
+	m.reset(marqueeLabel{prefix: colorAccent.markup("* "), text: "feature/[wip]-long", bold: true})
 
 	if !m.fits(16) {
 		t.Error("expected overflowing text to need marquee at width 16")
@@ -31,7 +31,7 @@ func TestMarqueeScrollAndWideWindow(t *testing.T) {
 	}
 
 	// 推进完一整轮（文本宽度 + marqueeGap）后回到起点 0 并返回 false。
-	m.reset("", "abcd", false)
+	m.reset(marqueeLabel{text: "abcd"})
 	steps := 0
 	for m.advance() {
 		steps++
@@ -62,17 +62,17 @@ func TestMarqueeScrollAndWideWindow(t *testing.T) {
 	}
 
 	// frame() 当可用宽度不足或文本为空时直接退回完整原文。
-	m.reset(colorAccent.markup("* "), "abcdef", false)
+	m.reset(marqueeLabel{prefix: colorAccent.markup("* "), text: "abcdef"})
 	if got := m.frame(2); got != m.base() {
 		t.Errorf("frame(2) = %q, want base %q", got, m.base())
 	}
-	m.reset(colorAccent.markup("* "), "", false)
+	m.reset(marqueeLabel{prefix: colorAccent.markup("* ")})
 	if got := m.frame(10); got != m.base() {
 		t.Errorf("empty frame(10) = %q, want base %q", got, m.base())
 	}
 
 	// frame() 正常滚动分支：保留固定前缀与粗体样式、转义窗口内的方括号，并无缝跨越 marqueeGap 回绕。
-	m.reset(colorAccent.markup("* "), "[red]xy", true)
+	m.reset(marqueeLabel{prefix: colorAccent.markup("* "), text: "[red]xy", bold: true})
 	if got, want := m.frame(7), colorAccent.markup("* ")+colorText.markup(tview.Escape("[red]"), true); got != want {
 		t.Errorf("frame(7) at offset 0 = %q, want %q", got, want)
 	}
@@ -211,8 +211,12 @@ func TestHoverMarqueeAndTreeHitTest(t *testing.T) {
 
 	tree := newTreeView()
 	tree.SetRoot(root)
+	tree.SetMarqueeFunc(func(node *tview.TreeNode) (marqueeLabel, bool) {
+		return marqueeLabel{text: node.GetText()}, true
+	})
 	tree.SetRect(2, 1, 16, 4)
 	tree.Draw(screen)
+	tu.refList = tree
 
 	// root 不显示：行 0=dirExpanded(level 1), 行 1=childNode(level 2), 行 2=dirCollapsed(level 1), 行 3=shortLeaf(level 1)。
 	n, lvl := visibleNode(root, 1)
@@ -238,19 +242,19 @@ func TestHoverMarqueeAndTreeHitTest(t *testing.T) {
 	}
 
 	// 短文本在 level 1 放得下时 begin 返回 false。
-	mShort := &hoverMarquee{tree: tree, node: shortLeaf, x: 3, y: 4}
-	if mShort.begin(tu, "", "main", false, 1) {
+	mShort := &hoverMarquee{target: treeTarget{tree: tree, node: shortLeaf}, x: 3, y: 4}
+	if mShort.begin(tu, marqueeWidth(tree, 1)) {
 		t.Error("begin should return false when text fits")
 	}
 
 	// 溢出文本播放完一轮后 step 返回 false，但保留 tu.hoverMarquee 标记防止同处重播。
-	m := &hoverMarquee{tree: tree, node: childNode, x: 3, y: 2}
+	m := &hoverMarquee{target: treeTarget{tree: tree, node: childNode}, x: 3, y: 2}
 	t.Cleanup(func() {
 		app.QueueUpdate(func() { m.stop() })
 	})
 	var started bool
 	app.QueueUpdate(func() {
-		started = m.begin(tu, "", "very-long-child-branch-name", false, 2)
+		started = m.begin(tu, marqueeWidth(tree, 2))
 		m.stop()
 	})
 	if !started {
@@ -273,6 +277,81 @@ func TestHoverMarqueeAndTreeHitTest(t *testing.T) {
 	}
 	if tu.hoverMarquee != nil {
 		t.Error("step with popup visible should drop tu.hoverMarquee")
+	}
+}
+
+func TestHoverMarqueeListTarget(t *testing.T) {
+	screen := newTestScreen(t, 100, 20)
+	app := startTestApp(t)
+	session := core.NewSession(false)
+
+	hv := newHistoryView(
+		"a.go",
+		tcell.StyleDefault.Background(colorSelection.cell),
+		func() string { return "Unified" },
+		func() {}, func() {}, func() {}, func() {}, func() {}, func(int) {}, func() {},
+	)
+	commits := []core.Commit{
+		{Hash: "aaa", Author: "Alice", Date: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), Subject: "short"},
+		{Hash: "bbb", Author: "Bob", Date: time.Date(2026, 1, 1, 3, 4, 5, 0, time.UTC), Subject: "feat: very long commit subject that overflows history list"},
+	}
+	hv.SetCommits(commits)
+	hv.view.SetRect(0, 0, 100, 20)
+	hv.view.Draw(screen)
+
+	tu := &TUI{
+		State:          &core.State{},
+		Session:        &session,
+		app:            app,
+		root:           tview.NewPages(),
+		historyView:    hv,
+		historyPopup:   &historyPopup{commits: commits},
+		historyVisible: true,
+		popupMarquee:   []marqueeView{hv.list},
+	}
+
+	lx, ly, lw, _ := hv.list.GetInnerRect()
+
+	// 短 subject 放得下时 begin 返回 false。
+	mShort := &hoverMarquee{target: listTarget{list: hv.list, item: 0, line: 1}, x: lx + 1, y: ly + 1}
+	if mShort.begin(tu, lw) {
+		t.Error("begin should return false for short history subject")
+	}
+
+	// 第 1 项（起始行 3，subject 在 ly+4）溢出时启动并在 stop 后恢复原文。
+	subjectY := ly + 4
+	m := &hoverMarquee{target: listTarget{list: hv.list, item: 1, line: 1}, x: lx + 1, y: subjectY}
+	t.Cleanup(func() {
+		app.QueueUpdate(func() { m.stop() })
+	})
+	var started bool
+	app.QueueUpdate(func() {
+		started = m.begin(tu, lw)
+		m.stop()
+	})
+	if !started {
+		t.Fatal("begin should return true for overflowing history subject")
+	}
+	wantBase := " " + colorText.markup(tview.Escape(commits[1].Subject), true)
+	if got := hv.list.items[1][1]; got != wantBase {
+		t.Errorf("restored subject = %q, want %q", got, wantBase)
+	}
+
+	// 指针仍在 subject 行时 step 正常推进并保持 session；移到 header 行或弹窗切换时 drop。
+	tu.hoverMarquee = m
+	if !m.step(tu) {
+		t.Error("step on same history subject line should advance")
+	}
+	m.y = ly + 3 // header 行
+	if m.step(tu) || tu.hoverMarquee != nil {
+		t.Error("step on header line should drop marquee")
+	}
+
+	m.y = subjectY
+	tu.hoverMarquee = m
+	tu.popupMarquee = nil
+	if m.step(tu) || tu.hoverMarquee != nil {
+		t.Error("step when popup marquee views cleared should drop marquee")
 	}
 }
 

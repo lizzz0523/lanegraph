@@ -12,7 +12,7 @@ import (
 	"github.com/rivo/tview"
 )
 
-// MARK: tree
+// MARK: change
 
 var changeStatusColors = map[byte]themeColor{
 	'A': colorSuccess,
