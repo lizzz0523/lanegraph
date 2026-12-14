@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"path/filepath"
+
 	"github.com/lizzz0523/lanegraph/internal/core"
 
 	"github.com/gdamore/tcell/v2"
@@ -215,6 +217,12 @@ func (t *TUI) paletteCommands() []paletteItem {
 	canRename := func() bool {
 		return t.tasks.rename != nil && !t.tasks.busy()
 	}
+	canSwitchWorktree := func() bool {
+		return t.tasks.worktreeSwitch != nil && !t.tasks.busy()
+	}
+	canLockWorktree := func() bool {
+		return t.tasks.worktreeLock != nil && !t.tasks.busy()
+	}
 
 	return []paletteItem{
 		{label: "Show help", shortcut: keyLabel(keymap.help), execute: t.openHelp},
@@ -309,6 +317,49 @@ func (t *TUI) paletteCommands() []paletteItem {
 				return t.paletteRefItems(true, true, true, false, t.copyRef)
 			},
 		},
+		{
+			label:     "Switch to worktree",
+			shortcut:  keyLabel(keymap.worktreeSwitch),
+			available: canSwitchWorktree,
+			children: func() []paletteItem {
+				return t.paletteWorktreeItems(func(worktree core.Worktree) bool {
+					return !worktree.Current
+				}, t.switchWorktree)
+			},
+		},
+		{
+			label:     "Delete worktree",
+			shortcut:  keyLabel(keymap.worktreeDelete),
+			available: canDelete,
+			children: func() []paletteItem {
+				return t.paletteWorktreeItems(func(worktree core.Worktree) bool {
+					if len(t.Worktrees) == 0 {
+						return false
+					}
+					return worktree.Path != t.Worktrees[0].Path
+				}, t.deleteWorktree)
+			},
+		},
+		{
+			label:     "Lock or unlock worktree",
+			shortcut:  keyLabel(keymap.worktreeLock),
+			available: canLockWorktree,
+			children: func() []paletteItem {
+				return t.paletteWorktreeItems(func(worktree core.Worktree) bool {
+					if len(t.Worktrees) == 0 {
+						return false
+					}
+					return worktree.Path != t.Worktrees[0].Path
+				}, t.toggleWorktreeLock)
+			},
+		},
+		{
+			label:    "Copy worktree path",
+			shortcut: keyLabel(keymap.copy),
+			children: func() []paletteItem {
+				return t.paletteWorktreeItems(nil, t.copyWorktree)
+			},
+		},
 	}
 }
 
@@ -339,6 +390,22 @@ func (t *TUI) paletteRefItems(branches, tags, stashes, localOnly bool, run func(
 		for _, stash := range t.Stashes {
 			add("Stash: "+stash.Subject, stash)
 		}
+	}
+	return items
+}
+
+// paletteWorktreeItems 按 keep 过滤收集 worktree 作为下一级条目；keep 为 nil 时保留全部。
+func (t *TUI) paletteWorktreeItems(keep func(core.Worktree) bool, run func(*tview.TreeNode)) []paletteItem {
+	items := make([]paletteItem, 0, len(t.Worktrees))
+	for _, worktree := range t.Worktrees {
+		if keep != nil && !keep(worktree) {
+			continue
+		}
+		node := tview.NewTreeNode("").SetReference(worktree)
+		items = append(items, paletteItem{
+			label:   "Worktree: " + filepath.Base(worktree.Path),
+			execute: func() { run(node) },
+		})
 	}
 	return items
 }

@@ -370,3 +370,89 @@ func TestCommandPaletteSidebarTargets(t *testing.T) {
 		t.Error("second back did not close palette")
 	}
 }
+
+func TestCommandPaletteWorktreeTargets(t *testing.T) {
+	tu := newTestTUI(t, &core.State{
+		Repo: core.Repo{Path: "/tmp/repo", Name: "repo"},
+		Refs: core.Refs{
+			Worktrees: []core.Worktree{
+				{Path: "/tmp/repo", Branch: "main"},
+				{Path: "/tmp/repo-feat", Branch: "feat", Current: true},
+				{Path: "/tmp/repo-fix", Branch: "fix", Locked: true},
+			},
+		},
+	})
+
+	find := func(commands []paletteItem, desc string) paletteItem {
+		t.Helper()
+		for _, command := range commands {
+			if command.label == desc {
+				return command
+			}
+		}
+		t.Fatalf("command %q not found", desc)
+		return paletteItem{}
+	}
+	targetLabels := func(command paletteItem) []string {
+		t.Helper()
+		if command.children == nil {
+			t.Fatalf("command %q has no targets", command.label)
+		}
+		var labels []string
+		for _, target := range command.children() {
+			labels = append(labels, target.label)
+		}
+		return labels
+	}
+	contains := func(labels []string, want string) bool {
+		return slices.Contains(labels, want)
+	}
+
+	commands := tu.paletteCommands()
+
+	// Switch 只提供非当前 worktree。
+	switchTargets := targetLabels(find(commands, "Switch to worktree"))
+	if !contains(switchTargets, "Worktree: repo") || !contains(switchTargets, "Worktree: repo-fix") {
+		t.Errorf("switch targets = %v, want non-current worktrees", switchTargets)
+	}
+	if contains(switchTargets, "Worktree: repo-feat") {
+		t.Errorf("switch targets = %v, should not include current worktree", switchTargets)
+	}
+
+	// Delete / Lock 排除主工作区，保留 linked worktree。
+	for _, desc := range []string{"Delete worktree", "Lock or unlock worktree"} {
+		targets := targetLabels(find(commands, desc))
+		if !contains(targets, "Worktree: repo-feat") || !contains(targets, "Worktree: repo-fix") {
+			t.Errorf("%s targets = %v, want linked worktrees", desc, targets)
+		}
+		if contains(targets, "Worktree: repo") {
+			t.Errorf("%s targets = %v, should not include main worktree", desc, targets)
+		}
+	}
+
+	// Copy 包含全部 worktree。
+	copyTargets := targetLabels(find(commands, "Copy worktree path"))
+	for _, want := range []string{"Worktree: repo", "Worktree: repo-feat", "Worktree: repo-fix"} {
+		if !contains(copyTargets, want) {
+			t.Errorf("copy targets = %v, missing %q", copyTargets, want)
+		}
+	}
+
+	// 通过面板删除 linked worktree，关闭面板后打开原有的删除确认弹窗。
+	focus := func(p tview.Primitive) { tu.app.SetFocus(p) }
+	tu.app.SetFocus(tu.commitList)
+	tu.openPalette()
+	tu.paletteView.input.SetText("Delete worktree", false)
+	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	if len(tu.paletteView.stack) != 2 {
+		t.Fatalf("delete worktree did not enter target level, depth=%d", len(tu.paletteView.stack))
+	}
+	tu.paletteView.input.SetText("repo-feat", false)
+	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	if tu.paletteVisible || !tu.promptVisible || !tu.root.HasPage("delete-worktree") {
+		t.Errorf("delete worktree execution: palette=%v prompt=%v page=%v",
+			tu.paletteVisible, tu.promptVisible, tu.root.HasPage("delete-worktree"))
+	}
+	tu.promptVisible = false
+	tu.closePopup("delete-worktree")
+}
