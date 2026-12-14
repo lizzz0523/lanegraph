@@ -301,7 +301,7 @@ func (t *TUI) Run() error {
 		if t.paletteVisible {
 			switch event.Key() {
 			case tcell.KeyEscape:
-				t.closePalette()
+				t.paletteBack()
 				return nil
 			case tcell.KeyTab:
 				app.SetFocus(t.nextFocus(1))

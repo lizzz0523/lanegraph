@@ -279,8 +279,12 @@ func (t *TUI) pushStash() {
 }
 
 // applyStash 把选中的 stash 应用到工作区；stash 应用后仍保留在列表里。
-func (t *TUI) applyStash(stash core.Stash) {
+func (t *TUI) applyStash(node *tview.TreeNode) {
 	if t.tasks.apply == nil || t.tasks.busy() {
+		return
+	}
+	stash, ok := node.GetReference().(core.Stash)
+	if !ok {
 		return
 	}
 	t.executeApply(stash)

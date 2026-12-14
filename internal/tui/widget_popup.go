@@ -498,15 +498,23 @@ func (v *historyView) focusables() []tview.Primitive {
 
 // MARK: palette
 
-// paletteCommand 是命令面板中的一条命令。
-type paletteCommand struct {
-	desc      string
-	key       string
+// paletteItem 是命令面板中的一个条目；children 非 nil 时表示下一级条目。
+type paletteItem struct {
+	label     string
+	shortcut  string
 	available func() bool
+	children  func() []paletteItem
 	execute   func()
 }
 
-// paletteView 是命令面板弹窗：上方是搜索输入框，下方是可按可用性变暗的命令列表。
+type paletteFrame struct {
+	items    []paletteItem
+	filtered []int
+	query    string
+	current  int
+}
+
+// paletteView 是命令面板弹窗：上方是搜索输入框，下方是当前层级的条目列表。
 type paletteView struct {
 	*tview.Flex
 
@@ -515,16 +523,16 @@ type paletteView struct {
 	list       *listView
 	listPanel  *panelView
 
-	commands []paletteCommand
-	filtered []int
-	rowWidth int
+	stack []paletteFrame
 
-	onActivate func(index int)
+	rowWidth   int
+	inputLock  bool
+	onActivate func(execute func())
 }
 
-func newPaletteView(commands []paletteCommand, selectedStyle tcell.Style, onActivate func(index int)) *paletteView {
+func newPaletteView(items []paletteItem, selectedStyle tcell.Style, onActivate func(execute func())) *paletteView {
 	p := &paletteView{
-		commands:   commands,
+		stack:      []paletteFrame{{items: items}},
 		rowWidth:   -1,
 		onActivate: onActivate,
 	}
@@ -540,6 +548,9 @@ func newPaletteView(commands []paletteCommand, selectedStyle tcell.Style, onActi
 		SetSelectedStyle(selectedStyle)
 	input.SetBackgroundColor(colorElement.cell)
 	input.SetChangedFunc(func() {
+		if p.inputLock {
+			return
+		}
 		p.SetQuery(input.GetText())
 	})
 	input.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
@@ -560,7 +571,7 @@ func newPaletteView(commands []paletteCommand, selectedStyle tcell.Style, onActi
 			p.list.SetCurrentItem(0)
 			return nil
 		case tcell.KeyEnd:
-			p.list.SetCurrentItem(len(p.filtered) - 1)
+			p.list.SetCurrentItem(len(p.top().filtered) - 1)
 			return nil
 		case tcell.KeyEnter:
 			p.activate()
@@ -605,7 +616,7 @@ func (p *paletteView) Draw(screen tcell.Screen) {
 
 	maxHeight := screenHeight / 2
 	// 输入 panel 高 3 行，list panel 上下默认各留 1 行 padding；无结果时保留一行显示占位。
-	height := 3 + 2 + max(len(p.filtered), 1)
+	height := 3 + 2 + max(len(p.top().filtered), 1)
 	height = min(height, maxHeight)
 	if height <= 0 {
 		return
@@ -625,7 +636,7 @@ func (p *paletteView) Draw(screen tcell.Screen) {
 		p.syncRows()
 	}
 	p.Flex.Draw(screen)
-	if len(p.filtered) == 0 {
+	if len(p.top().filtered) == 0 {
 		lx, ly, lw, lh := p.list.GetInnerRect()
 		const noResult = "No Result"
 		textWidth := runewidth.StringWidth(noResult)
@@ -635,18 +646,24 @@ func (p *paletteView) Draw(screen tcell.Screen) {
 	}
 }
 
-// SetQuery 按描述过滤命令，并让选中项回到第一项。
+// SetQuery 按当前层级的条目标签过滤，并让选中项回到第一项。
 func (p *paletteView) SetQuery(query string) {
+	top := p.top()
+	top.query = query
 	query = strings.ToLower(strings.TrimSpace(query))
-	p.filtered = p.filtered[:0]
-	for i, command := range p.commands {
-		if query == "" || strings.Contains(strings.ToLower(command.desc), query) {
-			p.filtered = append(p.filtered, i)
+	top.filtered = top.filtered[:0]
+	for i, item := range top.items {
+		if query == "" || strings.Contains(strings.ToLower(item.label), query) {
+			top.filtered = append(top.filtered, i)
 		}
 	}
 	p.rowWidth = -1
 	p.syncRows()
 	p.list.SetCurrentItem(0)
+}
+
+func (p *paletteView) top() *paletteFrame {
+	return &p.stack[len(p.stack)-1]
 }
 
 func (p *paletteView) syncRows() {
@@ -656,41 +673,97 @@ func (p *paletteView) syncRows() {
 	}
 	p.rowWidth = width
 
-	items := make([][]string, 0, len(p.filtered))
-	for _, index := range p.filtered {
-		command := p.commands[index]
-		available := command.available == nil || command.available()
-		descColor, keyColor := colorText, colorAccent
-		if !available {
-			descColor, keyColor = colorMuted, colorMuted
+	top := p.top()
+	items := make([][]string, 0, len(top.filtered))
+	for _, index := range top.filtered {
+		item := top.items[index]
+		label := item.label
+		shortcut := item.shortcut
+		available := item.available == nil || item.available()
+		marker := ""
+		if item.children != nil {
+			marker = "›"
 		}
-		gap := width - 2 - runewidth.StringWidth(command.desc) - runewidth.StringWidth(command.key)
+		labelColor, shortcutColor := colorText, colorAccent
+		if !available {
+			labelColor, shortcutColor = colorMuted, colorMuted
+		}
+		rightWidth := runewidth.StringWidth(shortcut)
+		if marker != "" {
+			rightWidth += runewidth.StringWidth(marker)
+			if shortcut != "" {
+				rightWidth++
+			}
+		}
+		gap := width - 2 - runewidth.StringWidth(label) - rightWidth
 		if gap < 1 {
 			gap = 1
 		}
 		line := " " +
-			descColor.markup(tview.Escape(command.desc)) +
-			strings.Repeat(" ", gap) +
-			keyColor.markup(tview.Escape(command.key)) +
-			" "
+			labelColor.markup(tview.Escape(label)) +
+			strings.Repeat(" ", gap)
+		if shortcut != "" {
+			line += shortcutColor.markup(tview.Escape(shortcut))
+		}
+		if marker != "" {
+			if shortcut != "" {
+				line += " "
+			}
+			line += colorMuted.markup(tview.Escape(marker))
+		}
+		line += " "
 		items = append(items, []string{line})
 	}
 	p.list.SetItems(items)
 }
 
 func (p *paletteView) activate() {
-	item := p.list.CurrentItem()
-	if item < 0 || item >= len(p.filtered) {
+	top := p.top()
+	itemIndex := p.list.CurrentItem()
+	if itemIndex < 0 || itemIndex >= len(top.filtered) {
 		return
 	}
-	index := p.filtered[item]
-	command := p.commands[index]
-	if command.available != nil && !command.available() {
+	item := top.items[top.filtered[itemIndex]]
+	if item.available != nil && !item.available() {
+		return
+	}
+	if item.children != nil {
+		p.pushItems(item.children())
 		return
 	}
 	if p.onActivate != nil {
-		p.onActivate(index)
+		p.onActivate(item.execute)
 	}
+}
+
+func (p *paletteView) setInput(text string) {
+	p.inputLock = true
+	p.input.SetText(text, true)
+	p.inputLock = false
+}
+
+func (p *paletteView) pushItems(items []paletteItem) {
+	parent := p.top()
+	parent.query = p.input.GetText()
+	parent.current = p.list.CurrentItem()
+	p.stack = append(p.stack, paletteFrame{items: items})
+	p.setInput("")
+	p.SetQuery("")
+}
+
+// popItems 返回上一级并恢复该层的搜索文本和选中项；已在第一级时返回 false。
+func (p *paletteView) popItems() bool {
+	if len(p.stack) <= 1 {
+		return false
+	}
+	p.stack = p.stack[:len(p.stack)-1]
+	top := p.top()
+	p.setInput(top.query)
+	p.SetQuery(top.query)
+	if top.current >= 0 && top.current < len(top.filtered) {
+		p.list.SetCurrentItem(top.current)
+	}
+	return true
 }
 
 // focusables 返回 Tab 循环的焦点顺序。

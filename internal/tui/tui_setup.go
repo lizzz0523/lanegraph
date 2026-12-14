@@ -486,11 +486,11 @@ func (t *TUI) setupUI() tview.Primitive {
 		}
 		switch event.Rune() {
 		case keymap.refPrimary:
-			switch ref := node.GetReference().(type) {
+			switch node.GetReference().(type) {
 			case folder:
 				t.toggleRefFolder(node)
 			case core.Stash:
-				t.applyStash(ref)
+				t.applyStash(node)
 			default:
 				t.checkoutRef(node)
 			}

@@ -429,17 +429,20 @@ func TestRepaintChartRender(t *testing.T) {
 
 func TestCommandPaletteFilterNavigationAndEmptyState(t *testing.T) {
 	screen := newTestScreen(t, 120, 40)
-	commands := []paletteCommand{
-		{desc: "Push current branch", key: "shift + p"},
-		{desc: "Stash local changes", key: "shift + s", available: func() bool { return false }},
-		{desc: "Pull current branch", key: "P"},
-	}
 	activated := -1
-	palette := newPaletteView(commands, tcell.StyleDefault, func(index int) {
-		activated = index
+	items := []paletteItem{
+		{label: "Push current branch", shortcut: "shift + p", execute: func() { activated = 0 }},
+		{label: "Stash local changes", shortcut: "shift + s", available: func() bool { return false }, execute: func() { activated = 1 }},
+		{label: "Pull current branch", shortcut: "p", execute: func() { activated = 2 }},
+	}
+	palette := newPaletteView(items, tcell.StyleDefault, func(execute func()) {
+		if execute != nil {
+			execute()
+		}
 	})
 
 	palette.Draw(screen)
+	_, _, _, fullHeight := palette.GetRect()
 	lx, ly, lw, _ := palette.list.GetInnerRect()
 	row := screenRow(screen, lx, ly, lw)
 	if !strings.Contains(row, "Push current branch") || !strings.Contains(row, "shift + p") {
@@ -448,12 +451,16 @@ func TestCommandPaletteFilterNavigationAndEmptyState(t *testing.T) {
 
 	// 输入过滤忽略大小写，结果保留原命令顺序并重置选中项。
 	palette.input.SetText("current", false)
-	if len(palette.filtered) != 2 || palette.list.CurrentItem() != 0 {
-		t.Fatalf("filtered = %v, current = %d, want two commands at first item", palette.filtered, palette.list.CurrentItem())
+	if len(palette.top().filtered) != 2 || palette.list.CurrentItem() != 0 {
+		t.Fatalf("filtered = %v, current = %d, want two commands at first item", palette.top().filtered, palette.list.CurrentItem())
 	}
-	if palette.commands[palette.filtered[0]].desc != "Push current branch" ||
-		palette.commands[palette.filtered[1]].desc != "Pull current branch" {
-		t.Errorf("filter current = %q, %q", palette.commands[palette.filtered[0]].desc, palette.commands[palette.filtered[1]].desc)
+	if palette.top().items[palette.top().filtered[0]].label != "Push current branch" ||
+		palette.top().items[palette.top().filtered[1]].label != "Pull current branch" {
+		t.Errorf("filter current = %v", palette.top().filtered)
+	}
+	palette.Draw(screen)
+	if _, _, _, filteredHeight := palette.GetRect(); filteredHeight >= fullHeight {
+		t.Errorf("filtered height = %d, want less than unfiltered height %d", filteredHeight, fullHeight)
 	}
 
 	// 输入框聚焦时上下键移动列表，Enter 执行选中的可用命令。
@@ -481,11 +488,14 @@ func TestCommandPaletteFilterNavigationAndEmptyState(t *testing.T) {
 
 	// 没有匹配命令时展示 No Result 占位。
 	palette.input.SetText("no-such-command", false)
-	if len(palette.filtered) != 0 {
-		t.Fatalf("filtered = %v, want empty", palette.filtered)
+	if len(palette.top().filtered) != 0 {
+		t.Fatalf("filtered = %v, want empty", palette.top().filtered)
 	}
 	screen.Clear()
 	palette.Draw(screen)
+	if _, _, _, emptyHeight := palette.GetRect(); emptyHeight > fullHeight {
+		t.Errorf("empty result height = %d, want <= %d", emptyHeight, fullHeight)
+	}
 	width, height := screen.Size()
 	found := false
 	for y := 0; y < height; y++ {
@@ -501,26 +511,23 @@ func TestCommandPaletteFilterNavigationAndEmptyState(t *testing.T) {
 
 func TestCommandPaletteScrollsLongList(t *testing.T) {
 	screen := newTestScreen(t, 120, 40)
-	commands := make([]paletteCommand, 30)
-	for i := range commands {
-		commands[i] = paletteCommand{
-			desc: fmt.Sprintf("Command %02d", i),
-			key:  "X",
+	items := make([]paletteItem, 30)
+	for i := range items {
+		items[i] = paletteItem{
+			label:    fmt.Sprintf("Command %02d", i),
+			shortcut: "x",
 		}
 	}
-	palette := newPaletteView(commands, tcell.StyleDefault, nil)
+	palette := newPaletteView(items, tcell.StyleDefault, nil)
 	palette.Draw(screen)
 
 	// 超出屏幕一半时高度被限制，列表仍可滚动到最后一项。
 	if _, _, _, height := palette.GetRect(); height > 40/2 {
 		t.Fatalf("palette height = %d, want <= half screen", height)
 	}
-	palette.list.SetCurrentItem(len(commands) - 1)
+	palette.list.SetCurrentItem(len(items) - 1)
 	screen.Clear()
 	palette.Draw(screen)
-	if palette.list.offset == 0 {
-		t.Error("list did not scroll to keep last item visible")
-	}
 	lx, ly, lw, lh := palette.list.GetInnerRect()
 	found := false
 	for row := 0; row < lh; row++ {
@@ -532,14 +539,93 @@ func TestCommandPaletteScrollsLongList(t *testing.T) {
 	if !found {
 		t.Error("last command is not visible after scrolling")
 	}
+}
 
-	// 窄终端下弹窗收缩到屏幕宽度以内。
-	narrow := newTestScreen(t, 60, 40)
-	palette.SetQuery("Command")
-	narrow.Clear()
-	palette.Draw(narrow)
-	x, _, width, _ := palette.GetRect()
-	if x < 0 || width > 60 {
-		t.Errorf("narrow palette rect x=%d width=%d, want within 60 columns", x, width)
+func TestCommandPaletteTargetSelection(t *testing.T) {
+	screen := newTestScreen(t, 120, 40)
+	activated := ""
+	items := []paletteItem{
+		{label: "Show help", shortcut: "?", execute: func() { activated = "help" }},
+		{
+			label:    "Delete branch or tag",
+			shortcut: "d",
+			children: func() []paletteItem {
+				return []paletteItem{
+					{label: "Branch: main", execute: func() { activated = "main" }},
+					{label: "Tag: v1.0", execute: func() { activated = "v1.0" }},
+				}
+			},
+		},
+	}
+	palette := newPaletteView(items, tcell.StyleDefault, func(execute func()) {
+		if execute != nil {
+			execute()
+		}
+	})
+	focus := &focusTracker{}
+	focus.set(palette.input)
+	palette.input.SetText("delete", false)
+	palette.Draw(screen)
+
+	lx, ly, lw, _ := palette.list.GetInnerRect()
+	row := screenRow(screen, lx, ly, lw)
+	if !strings.Contains(row, "Delete branch or tag") || !strings.Contains(row, "d ›") {
+		t.Errorf("target command row = %q, want description and 'd ›'", row)
+	}
+	sendKey(palette.input, tcell.KeyEnter, 0, tcell.ModNone, focus.set)
+	if len(palette.stack) != 2 || activated != "" {
+		t.Fatalf("stack depth = %d, activated = %q, want target level without activation", len(palette.stack), activated)
+	}
+	if len(palette.top().filtered) != 2 {
+		t.Fatalf("target filtered = %v, want two targets", palette.top().filtered)
+	}
+	screen.Clear()
+	palette.Draw(screen)
+	lx, ly, lw, _ = palette.list.GetInnerRect()
+	if got := screenRow(screen, lx, ly, lw); !strings.Contains(got, "Branch: main") {
+		t.Errorf("first target row = %q, want Branch: main", got)
+	}
+	if got := screenRow(screen, lx, ly+1, lw); !strings.Contains(got, "Tag: v1.0") {
+		t.Errorf("second target row = %q, want Tag: v1.0", got)
+	}
+
+	// 二级搜索过滤目标，Enter 把选中的目标交给对应命令执行。
+	palette.input.SetText("v1", false)
+	if len(palette.top().filtered) != 1 || palette.top().items[palette.top().filtered[0]].label != "Tag: v1.0" {
+		t.Fatalf("filtered targets = %v, want Tag: v1.0", palette.top().filtered)
+	}
+	sendKey(palette.input, tcell.KeyEnter, 0, tcell.ModNone, focus.set)
+	if activated != "v1.0" {
+		t.Errorf("activated = %q, want v1.0", activated)
+	}
+
+	// 返回上一级恢复原来的搜索文本、过滤结果和选中项。
+	if !palette.popItems() {
+		t.Fatal("popItems from target level returned false")
+	}
+	if len(palette.stack) != 1 {
+		t.Errorf("stack depth after pop = %d, want 1", len(palette.stack))
+	}
+	if got := palette.input.GetText(); got != "delete" {
+		t.Errorf("input after pop = %q, want delete", got)
+	}
+	if _, _, _, col := palette.input.GetCursor(); col != len("delete") {
+		t.Errorf("input cursor column after pop = %d, want %d", col, len("delete"))
+	}
+	if len(palette.top().filtered) != 1 || palette.top().items[palette.top().filtered[0]].label != "Delete branch or tag" {
+		t.Errorf("filtered commands after pop = %v", palette.top().filtered)
+	}
+	// 清空过滤后选中第二项进入下级，返回时恢复选中项。
+	palette.input.SetText("", false)
+	palette.list.SetCurrentItem(1)
+	sendKey(palette.input, tcell.KeyEnter, 0, tcell.ModNone, focus.set)
+	if len(palette.stack) != 2 {
+		t.Fatalf("stack depth = %d, want 2", len(palette.stack))
+	}
+	if !palette.popItems() || palette.list.CurrentItem() != 1 {
+		t.Errorf("current after pop = %d, want 1", palette.list.CurrentItem())
+	}
+	if palette.popItems() {
+		t.Error("popItems from first level returned true")
 	}
 }

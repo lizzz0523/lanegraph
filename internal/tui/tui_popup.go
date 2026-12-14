@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"github.com/lizzz0523/lanegraph/internal/core"
+
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 )
@@ -151,14 +153,11 @@ func (t *TUI) openPalette() {
 		return
 	}
 
-	commands := t.paletteCommands()
-	view := newPaletteView(commands, t.selectedStyle, func(index int) {
-		if index < 0 || index >= len(commands) {
-			return
-		}
+	items := t.paletteCommands()
+	view := newPaletteView(items, t.selectedStyle, func(execute func()) {
 		t.closePalette()
-		if commands[index].execute != nil {
-			commands[index].execute()
+		if execute != nil {
+			execute()
 		}
 	})
 
@@ -177,8 +176,16 @@ func (t *TUI) closePalette() {
 	t.closePopup("palette")
 }
 
-// paletteCommands 返回 Global 分组快捷键对应的命令及可用性判断。
-func (t *TUI) paletteCommands() []paletteCommand {
+// paletteBack 从任意下级返回上一级；已经在第一级时关闭命令面板。
+func (t *TUI) paletteBack() {
+	if t.paletteView != nil && t.paletteView.popItems() {
+		return
+	}
+	t.closePalette()
+}
+
+// paletteCommands 返回 Global 和 Sidebar 快捷键对应的命令及可用性判断。
+func (t *TUI) paletteCommands() []paletteItem {
 	canSync := func() bool {
 		return t.tasks.sync != nil && !t.tasks.busy()
 	}
@@ -199,30 +206,141 @@ func (t *TUI) paletteCommands() []paletteCommand {
 		_, _, _, abortFunc := t.inProgressActions()
 		return abortFunc != nil
 	}
+	canCheckout := func() bool {
+		return t.tasks.checkout != nil && t.tasks.apply != nil && !t.tasks.busy()
+	}
+	canDelete := func() bool {
+		return t.tasks.delete != nil && !t.tasks.busy()
+	}
+	canRename := func() bool {
+		return t.tasks.rename != nil && !t.tasks.busy()
+	}
 
-	return []paletteCommand{
-		{desc: "Show help", key: keyLabel(keymap.help), execute: t.openHelp},
-		{desc: "Quit", key: keyLabel(keymap.quit), execute: t.quit},
-		{desc: "Suspend to background", key: "ctrl + z", execute: t.suspend},
-		{desc: "Pull current branch", key: keyLabel(keymap.globalPull), available: canSync, execute: func() { t.syncBranch(opPull) }},
-		{desc: "Push current branch", key: keyLabel(keymap.globalPush), available: canSync, execute: func() { t.syncBranch(opPush) }},
-		{desc: "Fetch remotes", key: keyLabel(keymap.globalFetch), available: canSync, execute: func() { t.syncBranch(opFetch) }},
-		{desc: "New worktree from HEAD", key: keyLabel(keymap.globalCreateWorktree), available: func() bool { return canCreate() && len(t.Worktrees) > 0 }, execute: func() { t.createWorktree(nil) }},
-		{desc: "Create branch from HEAD", key: keyLabel(keymap.globalCreateBranch), available: canCreate, execute: func() { t.createRef(opCreateBranch, nil) }},
-		{desc: "Create tag from HEAD", key: keyLabel(keymap.globalCreateTag), available: canCreate, execute: func() { t.createRef(opCreateTag, nil) }},
-		{desc: "Stash local changes", key: keyLabel(keymap.globalStash), available: canStash, execute: t.pushStash},
-		{desc: "Continue unfinished operation", key: keyLabel(keymap.globalContinue), available: canContinue, execute: func() {
+	return []paletteItem{
+		{label: "Show help", shortcut: keyLabel(keymap.help), execute: t.openHelp},
+		{label: "Quit", shortcut: keyLabel(keymap.quit), execute: t.quit},
+		{label: "Suspend to background", shortcut: "ctrl + z", execute: t.suspend},
+		{label: "Pull current branch", shortcut: keyLabel(keymap.globalPull), available: canSync, execute: func() { t.syncBranch(opPull) }},
+		{label: "Push current branch", shortcut: keyLabel(keymap.globalPush), available: canSync, execute: func() { t.syncBranch(opPush) }},
+		{label: "Fetch remotes", shortcut: keyLabel(keymap.globalFetch), available: canSync, execute: func() { t.syncBranch(opFetch) }},
+		{label: "New worktree from HEAD", shortcut: keyLabel(keymap.globalCreateWorktree), available: func() bool { return canCreate() && len(t.Worktrees) > 0 }, execute: func() { t.createWorktree(nil) }},
+		{label: "Create branch from HEAD", shortcut: keyLabel(keymap.globalCreateBranch), available: canCreate, execute: func() { t.createRef(opCreateBranch, nil) }},
+		{label: "Create tag from HEAD", shortcut: keyLabel(keymap.globalCreateTag), available: canCreate, execute: func() { t.createRef(opCreateTag, nil) }},
+		{label: "Stash local changes", shortcut: keyLabel(keymap.globalStash), available: canStash, execute: t.pushStash},
+		{label: "Continue unfinished operation", shortcut: keyLabel(keymap.globalContinue), available: canContinue, execute: func() {
 			if _, _, continueFunc, _ := t.inProgressActions(); continueFunc != nil {
 				continueFunc()
 			}
 		}},
-		{desc: "Abort unfinished operation", key: keyLabel(keymap.globalAbort), available: canAbort, execute: func() {
+		{label: "Abort unfinished operation", shortcut: keyLabel(keymap.globalAbort), available: canAbort, execute: func() {
 			if _, _, _, abortFunc := t.inProgressActions(); abortFunc != nil {
 				abortFunc()
 			}
 		}},
-		{desc: "Toggle amend", key: "ctrl + a", available: canAmend, execute: t.toggleAmend},
+		{label: "Toggle amend", shortcut: "ctrl + a", available: canAmend, execute: t.toggleAmend},
+		{
+			label:     "Checkout branch, tag or stash",
+			shortcut:  keyLabel(keymap.refPrimary),
+			available: canCheckout,
+			children: func() []paletteItem {
+				return t.paletteRefItems(true, true, true, false, func(node *tview.TreeNode) {
+					if _, ok := node.GetReference().(core.Stash); ok {
+						t.applyStash(node)
+						return
+					}
+					t.checkoutRef(node)
+				})
+			},
+		},
+		{
+			label:     "Delete branch, tag or stash",
+			shortcut:  keyLabel(keymap.refDelete),
+			available: canDelete,
+			children: func() []paletteItem {
+				return t.paletteRefItems(true, true, true, false, t.deleteRef)
+			},
+		},
+		{
+			label:     "Rename branch or tag",
+			shortcut:  keyLabel(keymap.refRename),
+			available: canRename,
+			children: func() []paletteItem {
+				return t.paletteRefItems(true, true, false, true, t.renameRef)
+			},
+		},
+		{
+			label:     "Fast-forward branch",
+			shortcut:  keyLabel(keymap.refFastForward),
+			available: canSync,
+			children: func() []paletteItem {
+				return t.paletteRefItems(true, false, false, true, t.fastForwardBranch)
+			},
+		},
+		{
+			label:    "Include branch commits",
+			shortcut: keyLabel(keymap.refInclude),
+			children: func() []paletteItem {
+				return t.paletteRefItems(true, false, false, false, func(node *tview.TreeNode) {
+					t.toggleRefSelection(node, core.RefSelectInclude)
+				})
+			},
+		},
+		{
+			label:    "Exclude branch commits",
+			shortcut: keyLabel(keymap.refExclude),
+			children: func() []paletteItem {
+				return t.paletteRefItems(true, false, false, false, func(node *tview.TreeNode) {
+					t.toggleRefSelection(node, core.RefSelectExclude)
+				})
+			},
+		},
+		{
+			label:     "Create worktree from branch",
+			shortcut:  keyLabel(keymap.refWorktree),
+			available: canCreate,
+			children: func() []paletteItem {
+				return t.paletteRefItems(true, false, false, true, t.createWorktreeFromBranch)
+			},
+		},
+		{
+			label:    "Copy ref name",
+			shortcut: keyLabel(keymap.copy),
+			children: func() []paletteItem {
+				return t.paletteRefItems(true, true, true, false, t.copyRef)
+			},
+		},
 	}
+}
+
+// paletteRefItems 按类型收集 sidebar 引用作为下一级条目；localOnly 只保留本地分支。
+func (t *TUI) paletteRefItems(branches, tags, stashes, localOnly bool, run func(*tview.TreeNode)) []paletteItem {
+	items := make([]paletteItem, 0, len(t.Branches)+len(t.Tags)+len(t.Stashes))
+	add := func(label string, reference any) {
+		node := tview.NewTreeNode("").SetReference(reference)
+		items = append(items, paletteItem{
+			label:   label,
+			execute: func() { run(node) },
+		})
+	}
+	if branches {
+		for _, branch := range t.Branches {
+			if localOnly && branch.Remote {
+				continue
+			}
+			add("Branch: "+branch.Name, branch)
+		}
+	}
+	if tags {
+		for _, tag := range t.Tags {
+			add("Tag: "+tag.Name, tag)
+		}
+	}
+	if stashes {
+		for _, stash := range t.Stashes {
+			add("Stash: "+stash.Subject, stash)
+		}
+	}
+	return items
 }
 
 // MARK: console

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lizzz0523/lanegraph/internal/core"
@@ -161,12 +162,12 @@ func TestCommandPalettePopupLifecycleAndExecution(t *testing.T) {
 		t.Error("palette allowed another popup to stack over it")
 	}
 
-	// q 是输入框的过滤字符，不会关闭面板。
+	// 输入过滤 q 仍保持面板打开，只留下 Quit 命令。
 	tu.paletteView.input.SetText("q", false)
-	if !tu.paletteVisible || len(tu.paletteView.filtered) != 1 {
-		t.Fatalf("typing q closed palette or did not filter: visible=%v filtered=%v", tu.paletteVisible, tu.paletteView.filtered)
+	if !tu.paletteVisible || len(tu.paletteView.top().filtered) != 1 {
+		t.Fatalf("typing q closed palette or did not filter: visible=%v filtered=%v", tu.paletteVisible, tu.paletteView.top().filtered)
 	}
-	if desc := tu.paletteView.commands[tu.paletteView.filtered[0]].desc; desc != "Quit" {
+	if desc := tu.paletteView.top().items[tu.paletteView.top().filtered[0]].label; desc != "Quit" {
 		t.Errorf("filter q matched %q, want Quit", desc)
 	}
 
@@ -184,10 +185,10 @@ func TestCommandPalettePopupLifecycleAndExecution(t *testing.T) {
 	// commit tab 下 Toggle amend 不可用：Enter 不执行也不关闭面板。
 	tu.openPalette()
 	tu.paletteView.input.SetText("amend", false)
-	if len(tu.paletteView.filtered) != 1 {
-		t.Fatalf("amend filter = %v, want one command", tu.paletteView.filtered)
+	if len(tu.paletteView.top().filtered) != 1 {
+		t.Fatalf("amend filter = %v, want one command", tu.paletteView.top().filtered)
 	}
-	amendCommand := tu.paletteView.commands[tu.paletteView.filtered[0]]
+	amendCommand := tu.paletteView.top().items[tu.paletteView.top().filtered[0]]
 	if amendCommand.available == nil || amendCommand.available() {
 		t.Fatal("Toggle amend should be unavailable on commit tab")
 	}
@@ -223,15 +224,15 @@ func TestCommandPalettePopupLifecycleAndExecution(t *testing.T) {
 	tu.closeHelp()
 
 	// 可用性随全局状态变化：Stash/Toggle amend 跟随 tab，Continue/Abort 跟随未完成操作。
-	find := func(commands []paletteCommand, desc string) paletteCommand {
+	find := func(commands []paletteItem, desc string) paletteItem {
 		t.Helper()
 		for _, command := range commands {
-			if command.desc == desc {
+			if command.label == desc {
 				return command
 			}
 		}
 		t.Fatalf("command %q not found", desc)
-		return paletteCommand{}
+		return paletteItem{}
 	}
 	tu.activeTab = tabCommit
 	commands := tu.paletteCommands()
@@ -249,5 +250,123 @@ func TestCommandPalettePopupLifecycleAndExecution(t *testing.T) {
 	}
 	if !find(commands, "Continue unfinished operation").available() || !find(commands, "Abort unfinished operation").available() {
 		t.Error("continue/abort should be available while rebasing")
+	}
+}
+
+func TestCommandPaletteSidebarTargets(t *testing.T) {
+	tu := newTestTUI(t, &core.State{
+		Repo: core.Repo{Path: "/tmp/repo", Name: "repo"},
+		Refs: core.Refs{
+			HeadBranch: "main",
+			Branches: []core.Branch{
+				{Name: "main", Hash: "1111111"},
+				{Name: "feat", Hash: "2222222"},
+				{Name: "origin/main", Remote: true, RemoteName: "origin", Hash: "3333333"},
+			},
+			Tags:    []core.Tag{{Name: "v1.0", Hash: "4444444"}},
+			Stashes: []core.Stash{{Name: "stash@{0}", Subject: "wip local changes"}},
+		},
+	})
+
+	find := func(commands []paletteItem, desc string) paletteItem {
+		t.Helper()
+		for _, command := range commands {
+			if command.label == desc {
+				return command
+			}
+		}
+		t.Fatalf("command %q not found", desc)
+		return paletteItem{}
+	}
+	targetLabels := func(command paletteItem) []string {
+		t.Helper()
+		if command.children == nil {
+			t.Fatalf("command %q has no targets", command.label)
+		}
+		var labels []string
+		for _, target := range command.children() {
+			labels = append(labels, target.label)
+		}
+		return labels
+	}
+	contains := func(labels []string, want string) bool {
+		return slices.Contains(labels, want)
+	}
+
+	commands := tu.paletteCommands()
+
+	// 不同 Sidebar 命令只提供其合法目标类型。
+	rename := targetLabels(find(commands, "Rename branch or tag"))
+	if !contains(rename, "Branch: main") || !contains(rename, "Branch: feat") || !contains(rename, "Tag: v1.0") {
+		t.Errorf("rename targets = %v, want local branches and tags", rename)
+	}
+	if contains(rename, "Branch: origin/main") || contains(rename, "Stash: wip local changes") {
+		t.Errorf("rename targets = %v, should not include remote branch or stash", rename)
+	}
+	fastForward := targetLabels(find(commands, "Fast-forward branch"))
+	if !contains(fastForward, "Branch: main") || contains(fastForward, "Tag: v1.0") ||
+		contains(fastForward, "Branch: origin/main") || contains(fastForward, "Stash: wip local changes") {
+		t.Errorf("fast-forward targets = %v, want local branches only", fastForward)
+	}
+	worktree := targetLabels(find(commands, "Create worktree from branch"))
+	if !contains(worktree, "Branch: feat") || contains(worktree, "Branch: origin/main") ||
+		contains(worktree, "Tag: v1.0") || contains(worktree, "Stash: wip local changes") {
+		t.Errorf("worktree targets = %v, want local branches only", worktree)
+	}
+	checkout := targetLabels(find(commands, "Checkout branch, tag or stash"))
+	if !contains(checkout, "Branch: origin/main") || !contains(checkout, "Tag: v1.0") || !contains(checkout, "Stash: wip local changes") {
+		t.Errorf("checkout targets = %v, want branches, tags and stash subject", checkout)
+	}
+	for _, label := range checkout {
+		if strings.Contains(label, "stash@{0}") {
+			t.Errorf("stash target %q should not contain stash@{0}", label)
+		}
+	}
+	copyTargets := targetLabels(find(commands, "Copy ref name"))
+	if !contains(copyTargets, "Branch: feat") || !contains(copyTargets, "Tag: v1.0") || !contains(copyTargets, "Stash: wip local changes") {
+		t.Errorf("copy targets = %v, want all ref kinds", copyTargets)
+	}
+
+	focus := func(p tview.Primitive) { tu.app.SetFocus(p) }
+
+	// 通过二级选择执行 Include branch commits。
+	tu.app.SetFocus(tu.commitList)
+	tu.openPalette()
+	tu.paletteView.input.SetText("Include branch commits", false)
+	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	if len(tu.paletteView.stack) != 2 {
+		t.Fatalf("include did not enter target level, depth=%d", len(tu.paletteView.stack))
+	}
+	tu.paletteView.input.SetText("feat", false)
+	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	if tu.paletteVisible || tu.RefSelection["feat"] != core.RefSelectInclude {
+		t.Errorf("include execution: visible=%v selection=%v", tu.paletteVisible, tu.RefSelection)
+	}
+
+	// 通过二级选择执行 Delete，关闭面板后打开原有的删除确认弹窗。
+	tu.app.SetFocus(tu.commitList)
+	tu.openPalette()
+	tu.paletteView.input.SetText("Delete branch, tag or stash", false)
+	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	tu.paletteView.input.SetText("feat", false)
+	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	if tu.paletteVisible || !tu.promptVisible || !tu.root.HasPage("delete-ref") {
+		t.Errorf("delete execution: palette=%v prompt=%v page=%v", tu.paletteVisible, tu.promptVisible, tu.root.HasPage("delete-ref"))
+	}
+	tu.promptVisible = false
+	tu.closePopup("delete-ref")
+
+	// paletteBack 在二级返回上一级并恢复第一级输入，第一级才关闭面板。
+	tu.app.SetFocus(tu.commitList)
+	tu.openPalette()
+	tu.paletteView.input.SetText("Delete", false)
+	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	tu.paletteBack()
+	if !tu.paletteVisible || len(tu.paletteView.stack) != 1 || tu.paletteView.input.GetText() != "Delete" {
+		t.Errorf("back to command level: visible=%v depth=%d input=%q", tu.paletteVisible, len(tu.paletteView.stack), tu.paletteView.input.GetText())
+	}
+	tu.paletteBack()
+	if tu.paletteVisible || tu.paletteView != nil {
+		t.Error("second back did not close palette")
 	}
 }
