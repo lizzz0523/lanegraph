@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/lizzz0523/lanegraph/internal/core"
@@ -133,5 +134,120 @@ func TestHelpAndConsolePopupGuards(t *testing.T) {
 	tu.closeConsole()
 	if tu.consoleVisible || tu.consoleView != nil || tu.root.HasPage("console") || tu.app.GetFocus() != tu.commitList {
 		t.Errorf("closeConsole state: visible=%v view=%v page=%v", tu.consoleVisible, tu.consoleView, tu.root.HasPage("console"))
+	}
+}
+
+func TestCommandPalettePopupLifecycleAndExecution(t *testing.T) {
+	tu := newTestTUI(t, nil)
+	tu.app.SetFocus(tu.commitList)
+
+	tu.openPalette()
+	if !tu.paletteVisible || tu.paletteView == nil || !tu.popupVisible() {
+		t.Fatal("openPalette did not open palette popup")
+	}
+	if !tu.root.HasPage("palette") || !tu.root.HasPage("palette-backdrop") {
+		t.Error("openPalette missing palette or backdrop page")
+	}
+	if !tu.paletteView.input.HasFocus() {
+		t.Errorf("palette focus = %T, want input", tu.app.GetFocus())
+	}
+	if got := tu.focusChain(); !slices.Equal(got, tu.paletteView.focusables()) {
+		t.Errorf("palette focusChain = %v, want %v", got, tu.paletteView.focusables())
+	}
+	// 面板打开时不允许再次打开或叠加其他弹窗。
+	tu.openPalette()
+	tu.openHelp()
+	if tu.helpVisible || !tu.paletteVisible {
+		t.Error("palette allowed another popup to stack over it")
+	}
+
+	// q 是输入框的过滤字符，不会关闭面板。
+	tu.paletteView.input.SetText("q", false)
+	if !tu.paletteVisible || len(tu.paletteView.filtered) != 1 {
+		t.Fatalf("typing q closed palette or did not filter: visible=%v filtered=%v", tu.paletteVisible, tu.paletteView.filtered)
+	}
+	if desc := tu.paletteView.commands[tu.paletteView.filtered[0]].desc; desc != "Quit" {
+		t.Errorf("filter q matched %q, want Quit", desc)
+	}
+
+	// 关闭后移除页面并恢复打开前的焦点。
+	tu.closePalette()
+	if tu.paletteVisible || tu.paletteView != nil || tu.root.HasPage("palette") || tu.root.HasPage("palette-backdrop") {
+		t.Error("closePalette did not clear palette state/pages")
+	}
+	if !tu.commitList.HasFocus() {
+		t.Errorf("focus after closePalette = %T, want commitList", tu.app.GetFocus())
+	}
+
+	focus := func(p tview.Primitive) { tu.app.SetFocus(p) }
+
+	// commit tab 下 Toggle amend 不可用：Enter 不执行也不关闭面板。
+	tu.openPalette()
+	tu.paletteView.input.SetText("amend", false)
+	if len(tu.paletteView.filtered) != 1 {
+		t.Fatalf("amend filter = %v, want one command", tu.paletteView.filtered)
+	}
+	amendCommand := tu.paletteView.commands[tu.paletteView.filtered[0]]
+	if amendCommand.available == nil || amendCommand.available() {
+		t.Fatal("Toggle amend should be unavailable on commit tab")
+	}
+	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	if !tu.paletteVisible || tu.amendCheck.IsChecked() {
+		t.Errorf("disabled command executed: visible=%v amend=%v", tu.paletteVisible, tu.amendCheck.IsChecked())
+	}
+	tu.closePalette()
+
+	// 切到 change tab 后相同命令可用，Enter 关闭面板并切换 Amend。
+	tu.activeTab = tabChange
+	tu.app.SetFocus(tu.changeList)
+	tu.openPalette()
+	tu.paletteView.input.SetText("amend", false)
+	tu.paletteView.list.SetCurrentItem(0)
+	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	if tu.paletteVisible || !tu.amendCheck.IsChecked() {
+		t.Errorf("amend command execution: visible=%v amend=%v", tu.paletteVisible, tu.amendCheck.IsChecked())
+	}
+	if !tu.changeList.HasFocus() {
+		t.Errorf("focus after amend command = %T, want changeList", tu.app.GetFocus())
+	}
+
+	// Show help 先关闭面板再打开帮助，不能被 popupVisible 挡掉。
+	tu.app.SetFocus(tu.changeList)
+	tu.openPalette()
+	tu.paletteView.input.SetText("Show help", false)
+	tu.paletteView.list.SetCurrentItem(0)
+	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	if tu.paletteVisible || !tu.helpVisible || !tu.root.HasPage("help") {
+		t.Errorf("help command execution: palette=%v help=%v page=%v", tu.paletteVisible, tu.helpVisible, tu.root.HasPage("help"))
+	}
+	tu.closeHelp()
+
+	// 可用性随全局状态变化：Stash/Toggle amend 跟随 tab，Continue/Abort 跟随未完成操作。
+	find := func(commands []paletteCommand, desc string) paletteCommand {
+		t.Helper()
+		for _, command := range commands {
+			if command.desc == desc {
+				return command
+			}
+		}
+		t.Fatalf("command %q not found", desc)
+		return paletteCommand{}
+	}
+	tu.activeTab = tabCommit
+	commands := tu.paletteCommands()
+	if find(commands, "Stash local changes").available() || find(commands, "Toggle amend").available() {
+		t.Error("change-tab commands should be unavailable on commit tab")
+	}
+	if find(commands, "Continue unfinished operation").available() || find(commands, "Abort unfinished operation").available() {
+		t.Error("continue/abort should be unavailable without in-progress operation")
+	}
+	tu.activeTab = tabChange
+	tu.Rebasing = true
+	commands = tu.paletteCommands()
+	if !find(commands, "Stash local changes").available() || !find(commands, "Toggle amend").available() {
+		t.Error("change-tab commands should be available on change tab")
+	}
+	if !find(commands, "Continue unfinished operation").available() || !find(commands, "Abort unfinished operation").available() {
+		t.Error("continue/abort should be available while rebasing")
 	}
 }

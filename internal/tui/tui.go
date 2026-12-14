@@ -106,6 +106,7 @@ type TUI struct {
 	rebaseForm  *rebaseForm     // interactive rebase 弹窗
 	rewordForm  *rewordForm     // 单条 commit reword 弹窗
 	historyView *historyView    // 文件历史弹窗
+	paletteView *paletteView    // 命令面板弹窗
 	consoleView *consoleView    // Debug 控制台弹窗
 	returnFocus tview.Primitive // 打开弹窗前聚焦的控件，关闭弹窗后恢复
 
@@ -141,6 +142,7 @@ type TUI struct {
 	rewordVisible  bool          // 单条 commit reword 弹窗是否正在显示
 	commitVisible  bool          // commit 详情弹窗是否正在显示
 	historyVisible bool          // 文件历史弹窗是否正在显示
+	paletteVisible bool          // 命令面板是否正在显示
 	consoleVisible bool          // Debug 控制台是否正在显示
 
 	// switching 表示正在预加载新 worktree；期间旧界面保持不变，输入暂时屏蔽。
@@ -295,6 +297,21 @@ func (t *TUI) Run() error {
 			}
 		}
 
+		// 命令面板中 q 是过滤输入，只处理 Esc 关闭和焦点循环。
+		if t.paletteVisible {
+			switch event.Key() {
+			case tcell.KeyEscape:
+				t.closePalette()
+				return nil
+			case tcell.KeyTab:
+				app.SetFocus(t.nextFocus(1))
+				return nil
+			case tcell.KeyBacktab:
+				app.SetFocus(t.nextFocus(-1))
+				return nil
+			}
+		}
+
 		if t.consoleVisible {
 			switch event.Key() {
 			case tcell.KeyEscape, tcell.KeyF12:
@@ -312,8 +329,9 @@ func (t *TUI) Run() error {
 
 		filtering := t.refFilter != nil && t.refFilter.HasFocus()
 		committing := (t.commitSubject != nil && t.commitSubject.HasFocus()) || (t.commitDescription != nil && t.commitDescription.HasFocus())
-		// filter 和 commit 输入框里要能正常输入字母；Ctrl+C 仍然随时可退出。
-		typing := filtering || committing
+		paletteTyping := t.paletteVisible && t.paletteView != nil && t.paletteView.input.HasFocus()
+		// filter、commit 和命令面板输入框里要能正常输入字母；Ctrl+C 仍然随时可退出。
+		typing := filtering || committing || paletteTyping
 		switch {
 		case event.Key() == tcell.KeyCtrlC || (event.Key() == tcell.KeyRune && event.Rune() == keymap.quit && !typing && !t.popupVisible()):
 			t.quit()
@@ -325,6 +343,9 @@ func (t *TUI) Run() error {
 		// Ctrl+A 在 Local Changes 标签页切换 Amend；a 留给 diff 的完整文件视图。
 		case event.Key() == tcell.KeyCtrlA && !typing && !t.popupVisible() && t.activeTab == tabChange:
 			t.toggleAmend()
+			return nil
+		case event.Key() == tcell.KeyCtrlP && !t.popupVisible():
+			t.openPalette()
 			return nil
 		case event.Key() == tcell.KeyF12 && t.Debug && !t.popupVisible():
 			t.openConsole()
@@ -484,6 +505,9 @@ func (t *TUI) focusChain() []tview.Primitive {
 	}
 	if t.historyVisible {
 		return t.historyView.focusables()
+	}
+	if t.paletteVisible {
+		return t.paletteView.focusables()
 	}
 	if t.consoleVisible {
 		return t.consoleView.focusables()

@@ -65,7 +65,7 @@ func (t *TUI) closePopup(name string) {
 
 // popupVisible 表示有弹窗正在显示；用于屏蔽底层快捷键和防止弹窗叠加。
 func (t *TUI) popupVisible() bool {
-	return t.helpVisible || t.promptVisible || t.rebaseVisible || t.rewordVisible || t.historyVisible || t.commitVisible || t.consoleVisible
+	return t.helpVisible || t.promptVisible || t.rebaseVisible || t.rewordVisible || t.historyVisible || t.commitVisible || t.paletteVisible || t.consoleVisible
 }
 
 // fixWideOverlaps 让被弹窗压住半个格子的宽字符让位。
@@ -141,6 +141,88 @@ func (t *TUI) closeHelp() {
 	}
 	t.helpVisible = false
 	t.closePopup("help")
+}
+
+// MARK: palette
+
+// openPalette 打开命令面板，展示当前可用状态下的全局命令。
+func (t *TUI) openPalette() {
+	if t.root == nil || t.popupVisible() || t.switching {
+		return
+	}
+
+	commands := t.paletteCommands()
+	view := newPaletteView(commands, t.selectedStyle, func(index int) {
+		if index < 0 || index >= len(commands) {
+			return
+		}
+		t.closePalette()
+		if commands[index].execute != nil {
+			commands[index].execute()
+		}
+	})
+
+	t.paletteView = view
+	t.paletteVisible = true
+	t.openPopup("palette", view, view.input)
+}
+
+// closePalette 关闭命令面板，把焦点还给打开前的控件。
+func (t *TUI) closePalette() {
+	if !t.paletteVisible {
+		return
+	}
+	t.paletteVisible = false
+	t.paletteView = nil
+	t.closePopup("palette")
+}
+
+// paletteCommands 返回 Global 分组快捷键对应的命令及可用性判断。
+func (t *TUI) paletteCommands() []paletteCommand {
+	canSync := func() bool {
+		return t.tasks.sync != nil && !t.tasks.busy()
+	}
+	canCreate := func() bool {
+		return t.tasks.create != nil && !t.tasks.busy()
+	}
+	canStash := func() bool {
+		return t.activeTab == tabChange && t.tasks.stash != nil && t.changeList != nil && !t.tasks.busy() && !t.tasks.localFiles.Running()
+	}
+	canAmend := func() bool {
+		return t.activeTab == tabChange && t.amendCheck != nil
+	}
+	canContinue := func() bool {
+		_, _, continueFunc, _ := t.inProgressActions()
+		return continueFunc != nil
+	}
+	canAbort := func() bool {
+		_, _, _, abortFunc := t.inProgressActions()
+		return abortFunc != nil
+	}
+
+	return []paletteCommand{
+		{desc: "Show help", key: keyLabel(keymap.help), execute: t.openHelp},
+		{desc: "Quit", key: keyLabel(keymap.quit), execute: t.quit},
+		{desc: "Suspend to background", key: "ctrl + z", execute: t.suspend},
+		{desc: "Pull current branch", key: keyLabel(keymap.globalPull), available: canSync, execute: func() { t.syncBranch(opPull) }},
+		{desc: "Push current branch", key: keyLabel(keymap.globalPush), available: canSync, execute: func() { t.syncBranch(opPush) }},
+		{desc: "Fetch remotes", key: keyLabel(keymap.globalFetch), available: canSync, execute: func() { t.syncBranch(opFetch) }},
+		{desc: "New worktree from HEAD", key: keyLabel(keymap.globalCreateWorktree), available: func() bool { return canCreate() && len(t.Worktrees) > 0 }, execute: func() { t.createWorktree(nil) }},
+		{desc: "Create branch from HEAD", key: keyLabel(keymap.globalCreateBranch), available: canCreate, execute: func() { t.createRef(opCreateBranch, nil) }},
+		{desc: "Create tag from HEAD", key: keyLabel(keymap.globalCreateTag), available: canCreate, execute: func() { t.createRef(opCreateTag, nil) }},
+		{desc: "Stash local changes", key: keyLabel(keymap.globalStash), available: canStash, execute: t.pushStash},
+		{desc: "Continue unfinished operation", key: keyLabel(keymap.globalContinue), available: canContinue, execute: func() {
+			if _, _, continueFunc, _ := t.inProgressActions(); continueFunc != nil {
+				continueFunc()
+			}
+		}},
+		{desc: "Abort unfinished operation", key: keyLabel(keymap.globalAbort), available: canAbort, execute: func() {
+			if _, _, _, abortFunc := t.inProgressActions(); abortFunc != nil {
+				abortFunc()
+			}
+		}},
+		{desc: "Toggle amend", key: "ctrl + a", available: canAmend, execute: t.toggleAmend},
+	}
 }
 
 // MARK: console

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -423,5 +424,122 @@ func TestRepaintChartRender(t *testing.T) {
 	chart.Draw(screen)
 	if narrowHeader := screenRow(screen, 0, 0, 18); strings.Contains(narrowHeader, "max ") {
 		t.Errorf("narrow header should omit max scale, got %q", narrowHeader)
+	}
+}
+
+func TestCommandPaletteFilterNavigationAndEmptyState(t *testing.T) {
+	screen := newTestScreen(t, 120, 40)
+	commands := []paletteCommand{
+		{desc: "Push current branch", key: "shift + p"},
+		{desc: "Stash local changes", key: "shift + s", available: func() bool { return false }},
+		{desc: "Pull current branch", key: "P"},
+	}
+	activated := -1
+	palette := newPaletteView(commands, tcell.StyleDefault, func(index int) {
+		activated = index
+	})
+
+	palette.Draw(screen)
+	lx, ly, lw, _ := palette.list.GetInnerRect()
+	row := screenRow(screen, lx, ly, lw)
+	if !strings.Contains(row, "Push current branch") || !strings.Contains(row, "shift + p") {
+		t.Errorf("first command row = %q, want description and shortcut", row)
+	}
+
+	// 输入过滤忽略大小写，结果保留原命令顺序并重置选中项。
+	palette.input.SetText("current", false)
+	if len(palette.filtered) != 2 || palette.list.CurrentItem() != 0 {
+		t.Fatalf("filtered = %v, current = %d, want two commands at first item", palette.filtered, palette.list.CurrentItem())
+	}
+	if palette.commands[palette.filtered[0]].desc != "Push current branch" ||
+		palette.commands[palette.filtered[1]].desc != "Pull current branch" {
+		t.Errorf("filter current = %q, %q", palette.commands[palette.filtered[0]].desc, palette.commands[palette.filtered[1]].desc)
+	}
+
+	// 输入框聚焦时上下键移动列表，Enter 执行选中的可用命令。
+	focus := &focusTracker{}
+	focus.set(palette.input)
+	sendKey(palette.input, tcell.KeyDown, 0, tcell.ModNone, focus.set)
+	if palette.list.CurrentItem() != 1 {
+		t.Errorf("current after Down = %d, want 1", palette.list.CurrentItem())
+	}
+	sendKey(palette.input, tcell.KeyUp, 0, tcell.ModNone, focus.set)
+	if palette.list.CurrentItem() != 0 {
+		t.Errorf("current after Up = %d, want 0", palette.list.CurrentItem())
+	}
+	sendKey(palette.input, tcell.KeyEnter, 0, tcell.ModNone, focus.set)
+	if activated != 0 {
+		t.Errorf("activated = %d, want 0", activated)
+	}
+
+	// 不可用命令即使被选中，Enter 也不执行。
+	palette.input.SetText("stash", false)
+	sendKey(palette.input, tcell.KeyEnter, 0, tcell.ModNone, focus.set)
+	if activated != 0 {
+		t.Errorf("disabled command activated index %d, want unchanged 0", activated)
+	}
+
+	// 没有匹配命令时展示 No Result 占位。
+	palette.input.SetText("no-such-command", false)
+	if len(palette.filtered) != 0 {
+		t.Fatalf("filtered = %v, want empty", palette.filtered)
+	}
+	screen.Clear()
+	palette.Draw(screen)
+	width, height := screen.Size()
+	found := false
+	for y := 0; y < height; y++ {
+		if strings.Contains(screenRow(screen, 0, y, width), "No Result") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Error("empty result did not display No Result")
+	}
+}
+
+func TestCommandPaletteScrollsLongList(t *testing.T) {
+	screen := newTestScreen(t, 120, 40)
+	commands := make([]paletteCommand, 30)
+	for i := range commands {
+		commands[i] = paletteCommand{
+			desc: fmt.Sprintf("Command %02d", i),
+			key:  "X",
+		}
+	}
+	palette := newPaletteView(commands, tcell.StyleDefault, nil)
+	palette.Draw(screen)
+
+	// 超出屏幕一半时高度被限制，列表仍可滚动到最后一项。
+	if _, _, _, height := palette.GetRect(); height > 40/2 {
+		t.Fatalf("palette height = %d, want <= half screen", height)
+	}
+	palette.list.SetCurrentItem(len(commands) - 1)
+	screen.Clear()
+	palette.Draw(screen)
+	if palette.list.offset == 0 {
+		t.Error("list did not scroll to keep last item visible")
+	}
+	lx, ly, lw, lh := palette.list.GetInnerRect()
+	found := false
+	for row := 0; row < lh; row++ {
+		if strings.Contains(screenRow(screen, lx, ly+row, lw), "Command 29") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Error("last command is not visible after scrolling")
+	}
+
+	// 窄终端下弹窗收缩到屏幕宽度以内。
+	narrow := newTestScreen(t, 60, 40)
+	palette.SetQuery("Command")
+	narrow.Clear()
+	palette.Draw(narrow)
+	x, _, width, _ := palette.GetRect()
+	if x < 0 || width > 60 {
+		t.Errorf("narrow palette rect x=%d width=%d, want within 60 columns", x, width)
 	}
 }

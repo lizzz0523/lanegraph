@@ -139,11 +139,17 @@ func TestKeymapNoConflicts(t *testing.T) {
 }
 
 func TestRenderKeyBindingsFormatting(t *testing.T) {
-	if got := keyLabel(' '); got != "Space" {
-		t.Errorf("keyLabel(' ') = %q, want Space", got)
+	if got := keyLabel(' '); got != "space" {
+		t.Errorf("keyLabel(' ') = %q, want space", got)
 	}
 	if got := keyLabel('q'); got != "q" {
 		t.Errorf("keyLabel('q') = %q, want q", got)
+	}
+	if got := keyLabel('p'); got != "p" {
+		t.Errorf("keyLabel('p') = %q, want p", got)
+	}
+	if got := keyLabel('P'); got != "shift + p" {
+		t.Errorf("keyLabel('P') = %q, want shift + p", got)
 	}
 
 	rendered := renderKeyBindings()

@@ -9,6 +9,7 @@ import (
 	"github.com/lizzz0523/lanegraph/internal/core"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/mattn/go-runewidth"
 	"github.com/rivo/tview"
 )
 
@@ -493,6 +494,208 @@ func (v *historyView) SetText(path, text string) {
 // focusables 返回 Tab 循环的焦点顺序。
 func (v *historyView) focusables() []tview.Primitive {
 	return []tview.Primitive{v.list, v.diff}
+}
+
+// MARK: palette
+
+// paletteCommand 是命令面板中的一条命令。
+type paletteCommand struct {
+	desc      string
+	key       string
+	available func() bool
+	execute   func()
+}
+
+// paletteView 是命令面板弹窗：上方是搜索输入框，下方是可按可用性变暗的命令列表。
+type paletteView struct {
+	*tview.Flex
+
+	input      *textArea
+	inputPanel *panelView
+	list       *listView
+	listPanel  *panelView
+
+	commands []paletteCommand
+	filtered []int
+	rowWidth int
+
+	onActivate func(index int)
+}
+
+func newPaletteView(commands []paletteCommand, selectedStyle tcell.Style, onActivate func(index int)) *paletteView {
+	p := &paletteView{
+		commands:   commands,
+		rowWidth:   -1,
+		onActivate: onActivate,
+	}
+
+	elementStyle := tcell.StyleDefault.
+		Foreground(colorText.cell).
+		Background(colorElement.cell)
+
+	input := newTextArea()
+	input.SetPlaceholder("Search").
+		SetPlaceholderStyle(elementStyle.Foreground(colorMuted.cell)).
+		SetTextStyle(elementStyle).
+		SetSelectedStyle(selectedStyle)
+	input.SetBackgroundColor(colorElement.cell)
+	input.SetChangedFunc(func() {
+		p.SetQuery(input.GetText())
+	})
+	input.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		switch event.Key() {
+		case tcell.KeyUp:
+			p.list.move(-1)
+			return nil
+		case tcell.KeyDown:
+			p.list.move(1)
+			return nil
+		case tcell.KeyPgUp:
+			p.list.move(-p.list.pageItems())
+			return nil
+		case tcell.KeyPgDn:
+			p.list.move(p.list.pageItems())
+			return nil
+		case tcell.KeyHome:
+			p.list.SetCurrentItem(0)
+			return nil
+		case tcell.KeyEnd:
+			p.list.SetCurrentItem(len(p.filtered) - 1)
+			return nil
+		case tcell.KeyEnter:
+			p.activate()
+			return nil
+		}
+		return event
+	})
+
+	inputPanel := newPanelView().
+		SetBackgroundColor(colorElement.cell).
+		SetFocusBackgroundColor(colorElementFocus.cell).
+		SetContent(input)
+
+	list := newListView(selectedStyle, tcell.StyleDefault)
+	list.SetHoverEnabled(false)
+	list.SetActivatedFunc(p.activate)
+
+	listPanel := newPanelView().
+		SetContent(list)
+
+	flex := tview.NewFlex().
+		SetDirection(tview.FlexRow).
+		AddItem(inputPanel, 3, 0, false).
+		AddItem(listPanel, 0, 1, true)
+	flex.Box = tview.NewBox().SetBackgroundColor(colorPopup.cell)
+
+	p.Flex = flex
+	p.input = input
+	p.inputPanel = inputPanel
+	p.list = list
+	p.listPanel = listPanel
+	p.SetQuery("")
+	return p
+}
+
+func (p *paletteView) Draw(screen tcell.Screen) {
+	screenWidth, screenHeight := screen.Size()
+	width := min(80, screenWidth)
+	if width <= 0 || screenHeight <= 0 {
+		return
+	}
+
+	maxHeight := screenHeight / 2
+	// 输入 panel 高 3 行，list panel 上下默认各留 1 行 padding；无结果时保留一行显示占位。
+	height := 3 + 2 + max(len(p.filtered), 1)
+	height = min(height, maxHeight)
+	if height <= 0 {
+		return
+	}
+
+	x := (screenWidth - width) / 2
+	// 顶部留 1/4 屏高，高度达到上限 1/2 屏高时正好垂直居中。
+	y := screenHeight / 4
+	if y+height > screenHeight {
+		y = max(screenHeight-height, 0)
+	}
+	p.SetRect(x, y, width, height)
+
+	contentWidth := max(width-2, 1)
+	if contentWidth != p.rowWidth {
+		p.rowWidth = contentWidth
+		p.syncRows()
+	}
+	p.Flex.Draw(screen)
+	if len(p.filtered) == 0 {
+		lx, ly, lw, lh := p.list.GetInnerRect()
+		const noResult = "No Result"
+		textWidth := runewidth.StringWidth(noResult)
+		if lw >= textWidth && lh > 0 {
+			tview.Print(screen, noResult, lx+(lw-textWidth)/2, ly, textWidth, tview.AlignLeft, colorMuted.cell)
+		}
+	}
+}
+
+// SetQuery 按描述过滤命令，并让选中项回到第一项。
+func (p *paletteView) SetQuery(query string) {
+	query = strings.ToLower(strings.TrimSpace(query))
+	p.filtered = p.filtered[:0]
+	for i, command := range p.commands {
+		if query == "" || strings.Contains(strings.ToLower(command.desc), query) {
+			p.filtered = append(p.filtered, i)
+		}
+	}
+	p.rowWidth = -1
+	p.syncRows()
+	p.list.SetCurrentItem(0)
+}
+
+func (p *paletteView) syncRows() {
+	width := p.rowWidth
+	if width <= 0 {
+		width = 80 - 2
+	}
+	p.rowWidth = width
+
+	items := make([][]string, 0, len(p.filtered))
+	for _, index := range p.filtered {
+		command := p.commands[index]
+		available := command.available == nil || command.available()
+		descColor, keyColor := colorText, colorAccent
+		if !available {
+			descColor, keyColor = colorMuted, colorMuted
+		}
+		gap := width - 2 - runewidth.StringWidth(command.desc) - runewidth.StringWidth(command.key)
+		if gap < 1 {
+			gap = 1
+		}
+		line := " " +
+			descColor.markup(tview.Escape(command.desc)) +
+			strings.Repeat(" ", gap) +
+			keyColor.markup(tview.Escape(command.key)) +
+			" "
+		items = append(items, []string{line})
+	}
+	p.list.SetItems(items)
+}
+
+func (p *paletteView) activate() {
+	item := p.list.CurrentItem()
+	if item < 0 || item >= len(p.filtered) {
+		return
+	}
+	index := p.filtered[item]
+	command := p.commands[index]
+	if command.available != nil && !command.available() {
+		return
+	}
+	if p.onActivate != nil {
+		p.onActivate(index)
+	}
+}
+
+// focusables 返回 Tab 循环的焦点顺序。
+func (p *paletteView) focusables() []tview.Primitive {
+	return []tview.Primitive{p.input, p.list}
 }
 
 // MARK: console view
