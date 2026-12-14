@@ -162,8 +162,8 @@ func (t *TUI) stopMarquee() {
 
 // MARK: fading
 
-// drawMarqueeFade 给当前可见列表中超出宽度的行（含正在滚动的行）右边缘叠加渐隐压暗。
-func (t *TUI) drawMarqueeFade(screen tcell.Screen) {
+// drawMarqueeFading 给当前可见列表中超出宽度的行（含正在滚动的行）右边缘叠加渐隐压暗。
+func (t *TUI) drawMarqueeFading(screen tcell.Screen) {
 	var active marqueeTarget
 	if m := t.hoverMarquee; m != nil && m.playing() {
 		active = m.target

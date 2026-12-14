@@ -394,7 +394,7 @@ func (t *TUI) Run() error {
 		if t.popupVisible() {
 			t.fixWideOverlaps(screen)
 		}
-		t.drawMarqueeFade(screen)
+		t.drawMarqueeFading(screen)
 	})
 
 	t.app = app

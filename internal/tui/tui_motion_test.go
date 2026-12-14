@@ -174,7 +174,7 @@ func TestMarqueeLabelByReference(t *testing.T) {
 	}
 }
 
-func TestDrawMarqueeFadeSelective(t *testing.T) {
+func TestDrawMarqueeFadingSelective(t *testing.T) {
 	screen := newTestScreen(t, 20, 6)
 	session := core.NewSession(false)
 
@@ -198,7 +198,7 @@ func TestDrawMarqueeFadeSelective(t *testing.T) {
 		Session: &session,
 		refList: refList,
 	}
-	tu.drawMarqueeFade(screen)
+	tu.drawMarqueeFading(screen)
 
 	// 第 0 行（"main"，宽度未超出 16）：不应被渐隐压暗。
 	if fg := cellFG(screen, 3, 0); fg != colorText.cell {
@@ -373,7 +373,7 @@ func TestListTargetMarqueeLabel(t *testing.T) {
 	}
 }
 
-func TestDrawMarqueeFadeHistoryList(t *testing.T) {
+func TestDrawMarqueeFadingHistoryList(t *testing.T) {
 	commits := []core.Commit{
 		{Hash: "aaa", Author: "Alice", Date: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC), Subject: "selected: very-long-commit-subject-overflowing-edge"},
 		{Hash: "bbb", Author: "Bob", Date: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), Subject: "short"},
@@ -383,7 +383,7 @@ func TestDrawMarqueeFadeHistoryList(t *testing.T) {
 	hv := tu.historyView
 	lx, ly, lw, _ := hv.list.GetInnerRect()
 
-	tu.drawMarqueeFade(screen)
+	tu.drawMarqueeFading(screen)
 
 	// 背景 refList 的溢出长行（位于 (0..15, 0)）在弹窗打开时不得被渐隐。
 	if fg := cellFG(screen, 15, 0); fg != colorText.cell {
@@ -414,7 +414,7 @@ func TestDrawMarqueeFadeHistoryList(t *testing.T) {
 	// 切换到没有注册跑马灯控件的弹窗后，historyView.list 不再叠加渐隐。
 	hv.view.Draw(screen)
 	tu.popupMarquee = nil
-	tu.drawMarqueeFade(screen)
+	tu.drawMarqueeFading(screen)
 	if fg := cellFG(screen, lx+lw-1, ly+7); fg != colorText.cell {
 		t.Errorf("history list faded when popup marquee views cleared: fg=%v, want colorText", fg)
 	}
