@@ -81,7 +81,7 @@ func (t *TUI) openHistory(node *tview.TreeNode) {
 	t.historyPopup = &historyPopup{change: change}
 	t.historyView = view
 	t.historyVisible = true
-	t.openPopup("history", view.view, view.list)
+	t.openPopup("history", view.view, view.list, view.list)
 
 	t.requestHistory(change.Path)
 }
@@ -654,6 +654,7 @@ func (t *TUI) showHistory(req historyRequest, commits []core.Commit, err error) 
 		t.statusCancel("history")
 		return
 	}
+	t.stopMarquee()
 	t.historyPopup.setCommits(commits)
 
 	message := "history: " + req.path

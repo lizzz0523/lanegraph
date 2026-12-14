@@ -2,6 +2,7 @@ package tui
 
 import (
 	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -18,12 +19,16 @@ const marqueeInterval = 100 * time.Millisecond
 // marqueeGap 是两份滚动文本之间隔开的空格数。
 const marqueeGap = 3
 
-// marquee 是一行文本的横向滚动状态。
-// prefix 固定不动（可以带 markup，如图标），text 是需要滚动的纯文本。
-type marquee struct {
+// marqueeLabel 描述一行可滚动文本的固定前缀（可以带 markup，如图标）、纯文本内容和加粗样式。
+type marqueeLabel struct {
 	prefix string
 	text   string
 	bold   bool
+}
+
+// marquee 是一行文本的横向滚动状态。
+type marquee struct {
+	marqueeLabel
 	offset int
 }
 
@@ -43,10 +48,8 @@ func (m *marquee) base() string {
 }
 
 // reset 替换滚动内容并回到起点。
-func (m *marquee) reset(prefix, text string, bold bool) {
-	m.prefix = prefix
-	m.text = text
-	m.bold = bold
+func (m *marquee) reset(label marqueeLabel) {
+	m.marqueeLabel = label
 	m.offset = 0
 }
 
@@ -238,32 +241,183 @@ func (s *syncSpinner) start() {
 
 // MARK: hover marquee
 
-// hoverDelay 是鼠标停在树节点上多久后才开始跑马灯；移动经过的行不会触发。
+// hoverDelay 是鼠标停在列表行上多久后才开始跑马灯；移动经过的行不会触发。
 const hoverDelay = 300 * time.Millisecond
 
-// hover 是鼠标停在树节点上、等待触发跑马灯的待定状态。
-type hover struct {
-	tree  *treeView
-	node  *tview.TreeNode
-	x, y  int
-	timer *time.Timer
+// marqueeTarget 标识一个可播放悬停跑马灯的具体行（如树节点或列表行）。
+// 具体实现须为可比较的值类型，以便直接用 == 判断是否指向同一目标。
+type marqueeTarget interface {
+	label() (marqueeLabel, bool)
+	setText(text string)
 }
 
-// hoverMarquee 是某个树列表当前的跑马灯状态。
+// marqueeView 是支持悬停跑马灯与行尾渐隐的列表控件。
+type marqueeView interface {
+	InRect(x, y int) bool
+	drawFading(screen tcell.Screen, active marqueeTarget)
+	marqueeTargetAt(x, y int) (marqueeTarget, int)
+}
+
+// treeTarget 是树列表中单个节点的悬停跑马灯目标。
+type treeTarget struct {
+	tree *treeView
+	node *tview.TreeNode
+}
+
+func (t treeTarget) label() (marqueeLabel, bool) {
+	if t.tree == nil || t.node == nil || t.tree.marquee == nil {
+		return marqueeLabel{}, false
+	}
+	return t.tree.marquee(t.node)
+}
+
+func (t treeTarget) setText(text string) {
+	if t.node != nil {
+		t.node.SetText(text)
+	}
+}
+
+// drawFading 给树列表中超出宽度的可见行（含正在滚动的行）右边缘叠加渐隐压暗。
+func (v *treeView) drawFading(screen tcell.Screen, active marqueeTarget) {
+	root := v.GetRoot()
+	if root == nil {
+		return
+	}
+	x, y, width, height := v.GetInnerRect()
+	if width <= 0 || height <= 0 {
+		return
+	}
+	offset := v.GetScrollOffset()
+	row := 0
+	var walk func(node *tview.TreeNode, depth int) bool
+	walk = func(node *tview.TreeNode, depth int) bool {
+		if row >= offset+height {
+			return false
+		}
+		if row >= offset {
+			textWidth := (depth-1)*2 + tview.TaggedStringWidth(node.GetText())
+			if textWidth > width || active == (treeTarget{tree: v, node: node}) {
+				fading(screen, x, y+row-offset, width, v.GetBackgroundColor())
+			}
+		}
+		row++
+		if !node.IsExpanded() {
+			return true
+		}
+		for _, child := range node.GetChildren() {
+			if !walk(child, depth+1) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, node := range root.GetChildren() {
+		if !walk(node, 1) {
+			break
+		}
+	}
+}
+
+// marqueeTargetAt 返回树列表内坐标对应的可滚动节点目标和可用列宽；不在有效行内或节点不可滚动时返回 nil。
+func (v *treeView) marqueeTargetAt(x, y int) (marqueeTarget, int) {
+	node, level := marqueeNodeAt(v, x, y)
+	if node == nil {
+		return nil, 0
+	}
+	target := treeTarget{tree: v, node: node}
+	if _, ok := target.label(); !ok {
+		return nil, 0
+	}
+	return target, marqueeWidth(v, level)
+}
+
+// listTarget 是列表控件中单个 item 内指定行的悬停跑马灯目标。
+type listTarget struct {
+	list *listView
+	item int
+	line int
+}
+
+func (t listTarget) label() (marqueeLabel, bool) {
+	if t.list == nil || t.list.marquee == nil {
+		return marqueeLabel{}, false
+	}
+	return t.list.marquee(t.item, t.line)
+}
+
+func (t listTarget) setText(text string) {
+	if t.list != nil {
+		t.list.SetItemLine(t.item, t.line, text)
+	}
+}
+
+// drawFading 给列表中超出宽度的可见行（含正在滚动的行）右边缘叠加渐隐压暗。
+func (v *listView) drawFading(screen tcell.Screen, active marqueeTarget) {
+	x, y, width, height := v.GetInnerRect()
+	if width <= 0 || height <= 0 {
+		return
+	}
+	first := sort.Search(len(v.items), func(i int) bool {
+		return v.starts[i]+len(v.items[i]) > v.offset
+	})
+	defaultBg := v.GetBackgroundColor()
+	for i := first; i < len(v.items); i++ {
+		for j, line := range v.items[i] {
+			row := v.starts[i] + j - v.offset
+			if row < 0 {
+				continue
+			}
+			if row >= height {
+				return
+			}
+			if tview.TaggedStringWidth(line) > width || active == (listTarget{list: v, item: i, line: j}) {
+				fading(screen, x, y+row, width, defaultBg)
+			}
+		}
+	}
+}
+
+// marqueeTargetAt 返回列表内坐标对应的可滚动行目标和可用列宽；不在有效行内或该行不可滚动时返回 nil。
+func (v *listView) marqueeTargetAt(x, y int) (marqueeTarget, int) {
+	item, line := v.lineAt(x, y)
+	if item < 0 {
+		return nil, 0
+	}
+	target := listTarget{list: v, item: item, line: line}
+	if _, ok := target.label(); !ok {
+		return nil, 0
+	}
+	_, _, width, _ := v.GetInnerRect()
+	return target, width
+}
+
+// hover 是鼠标停在列表行上、等待触发跑马灯的待定状态。
+type hover struct {
+	target marqueeTarget
+	x, y   int
+	timer  *time.Timer
+}
+
+// hoverMarquee 是当前正在播放（或刚播完）的跑马灯状态。
 type hoverMarquee struct {
 	marquee
 	anim
 
-	tree  *treeView
-	node  *tview.TreeNode
-	x, y  int
-	width int
+	target marqueeTarget
+	x, y   int
+	width  int
 }
 
-// begin 绑定节点并开始滚动；内容在 level 层对应的宽度内放得下时返回 false。
-func (m *hoverMarquee) begin(t *TUI, prefix, text string, bold bool, level int) bool {
-	m.reset(prefix, text, bold)
-	width := marqueeWidth(m.tree, level)
+// begin 绑定目标并开始滚动；目标不可滚动或内容在 width 列内放得下时返回 false。
+func (m *hoverMarquee) begin(t *TUI, width int) bool {
+	if m.target == nil {
+		return false
+	}
+	label, ok := m.target.label()
+	if !ok {
+		return false
+	}
+	m.reset(label)
 	if !m.fits(width) {
 		return false
 	}
@@ -272,21 +426,17 @@ func (m *hoverMarquee) begin(t *TUI, prefix, text string, bold bool, level int) 
 		app:      t.app,
 		interval: marqueeInterval,
 		next:     func() bool { return m.step(t) },
-		render:   func() { m.node.SetText(m.frame(m.width)) },
-		restore:  func() { m.node.SetText(m.base()) },
+		render:   func() { m.target.setText(m.frame(m.width)) },
+		restore:  func() { m.target.setText(m.base()) },
 	}
 	m.start()
 	return true
 }
 
-// step 重新确认鼠标仍在同一节点后前进一帧；目标失效或一轮播完时结束。
+// step 重新确认鼠标仍在同一目标后前进一帧；目标失效或一轮播完时结束。
 func (m *hoverMarquee) step(t *TUI) bool {
-	node, level := marqueeNodeAt(m.tree, m.x, m.y)
-	if node != m.node || t.popupVisible() {
-		return m.drop(t)
-	}
-	width := marqueeWidth(m.tree, level)
-	if !m.fits(width) {
+	target, width := t.marqueeTargetAt(m.x, m.y)
+	if target != m.target || !m.fits(width) {
 		return m.drop(t)
 	}
 	m.width = width

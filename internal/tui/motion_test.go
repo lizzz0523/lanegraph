@@ -15,7 +15,7 @@ import (
 func TestMarqueeScrollAndWideWindow(t *testing.T) {
 	// 带 tview 颜色标记的前缀只占 2 列显示宽度（"* "）。
 	m := &marquee{}
-	m.reset(colorAccent.markup("* "), "feature/[wip]-long", true)
+	m.reset(marqueeLabel{prefix: colorAccent.markup("* "), text: "feature/[wip]-long", bold: true})
 
 	if !m.fits(16) {
 		t.Error("expected overflowing text to need marquee at width 16")
@@ -31,7 +31,7 @@ func TestMarqueeScrollAndWideWindow(t *testing.T) {
 	}
 
 	// 推进完一整轮（文本宽度 + marqueeGap）后回到起点 0 并返回 false。
-	m.reset("", "abcd", false)
+	m.reset(marqueeLabel{text: "abcd"})
 	steps := 0
 	for m.advance() {
 		steps++
@@ -62,17 +62,17 @@ func TestMarqueeScrollAndWideWindow(t *testing.T) {
 	}
 
 	// frame() 当可用宽度不足或文本为空时直接退回完整原文。
-	m.reset(colorAccent.markup("* "), "abcdef", false)
+	m.reset(marqueeLabel{prefix: colorAccent.markup("* "), text: "abcdef"})
 	if got := m.frame(2); got != m.base() {
 		t.Errorf("frame(2) = %q, want base %q", got, m.base())
 	}
-	m.reset(colorAccent.markup("* "), "", false)
+	m.reset(marqueeLabel{prefix: colorAccent.markup("* ")})
 	if got := m.frame(10); got != m.base() {
 		t.Errorf("empty frame(10) = %q, want base %q", got, m.base())
 	}
 
 	// frame() 正常滚动分支：保留固定前缀与粗体样式、转义窗口内的方括号，并无缝跨越 marqueeGap 回绕。
-	m.reset(colorAccent.markup("* "), "[red]xy", true)
+	m.reset(marqueeLabel{prefix: colorAccent.markup("* "), text: "[red]xy", bold: true})
 	if got, want := m.frame(7), colorAccent.markup("* ")+colorText.markup(tview.Escape("[red]"), true); got != want {
 		t.Errorf("frame(7) at offset 0 = %q, want %q", got, want)
 	}
@@ -211,8 +211,12 @@ func TestHoverMarqueeAndTreeHitTest(t *testing.T) {
 
 	tree := newTreeView()
 	tree.SetRoot(root)
+	tree.SetMarqueeFunc(func(node *tview.TreeNode) (marqueeLabel, bool) {
+		return marqueeLabel{text: node.GetText()}, true
+	})
 	tree.SetRect(2, 1, 16, 4)
 	tree.Draw(screen)
+	tu.refList = tree
 
 	// root 不显示：行 0=dirExpanded(level 1), 行 1=childNode(level 2), 行 2=dirCollapsed(level 1), 行 3=shortLeaf(level 1)。
 	n, lvl := visibleNode(root, 1)
@@ -238,19 +242,19 @@ func TestHoverMarqueeAndTreeHitTest(t *testing.T) {
 	}
 
 	// 短文本在 level 1 放得下时 begin 返回 false。
-	mShort := &hoverMarquee{tree: tree, node: shortLeaf, x: 3, y: 4}
-	if mShort.begin(tu, "", "main", false, 1) {
+	mShort := &hoverMarquee{target: treeTarget{tree: tree, node: shortLeaf}, x: 3, y: 4}
+	if mShort.begin(tu, marqueeWidth(tree, 1)) {
 		t.Error("begin should return false when text fits")
 	}
 
 	// 溢出文本播放完一轮后 step 返回 false，但保留 tu.hoverMarquee 标记防止同处重播。
-	m := &hoverMarquee{tree: tree, node: childNode, x: 3, y: 2}
+	m := &hoverMarquee{target: treeTarget{tree: tree, node: childNode}, x: 3, y: 2}
 	t.Cleanup(func() {
 		app.QueueUpdate(func() { m.stop() })
 	})
 	var started bool
 	app.QueueUpdate(func() {
-		started = m.begin(tu, "", "very-long-child-branch-name", false, 2)
+		started = m.begin(tu, marqueeWidth(tree, 2))
 		m.stop()
 	})
 	if !started {
@@ -273,6 +277,50 @@ func TestHoverMarqueeAndTreeHitTest(t *testing.T) {
 	}
 	if tu.hoverMarquee != nil {
 		t.Error("step with popup visible should drop tu.hoverMarquee")
+	}
+}
+
+func TestListTargetAndHitTest(t *testing.T) {
+	list := newListView(tcell.StyleDefault, tcell.StyleDefault)
+	list.SetGap(1)
+	list.SetItems([][]string{{"hdr0", "sub0"}, {"hdr1", "sub1"}})
+	list.SetRect(2, 1, 16, 6)
+
+	// 未绑定或空 target 不得触发跑马灯。
+	if _, ok := (listTarget{}).label(); ok {
+		t.Error("zero listTarget should not be marquee-able")
+	}
+	if _, ok := (listTarget{list: list, item: 0, line: 1}).label(); ok {
+		t.Error("list without marquee handler should not be marquee-able")
+	}
+	if target, _ := list.marqueeTargetAt(3, 2); target != nil {
+		t.Errorf("marqueeTargetAt without handler = %v, want nil", target)
+	}
+
+	list.SetMarqueeFunc(func(item, line int) (marqueeLabel, bool) {
+		if line != 1 {
+			return marqueeLabel{}, false
+		}
+		return marqueeLabel{prefix: " ", text: list.items[item][line], bold: true}, true
+	})
+
+	// 坐标系：innerY=1；行 1..2 为 item 0，行 3 为 gap，行 4 为 item 1 header，行 5 为 item 1 subject。
+	want := listTarget{list: list, item: 1, line: 1}
+	if target, width := list.marqueeTargetAt(3, 5); target != want || width != 16 {
+		t.Errorf("marqueeTargetAt(3, 5) = (%+v, %d), want (%+v, 16)", target, width, want)
+	}
+	for _, pt := range [][2]int{{3, 4}, {3, 3}, {0, 0}} {
+		if target, _ := list.marqueeTargetAt(pt[0], pt[1]); target != nil {
+			t.Errorf("marqueeTargetAt(%d, %d) = %+v, want nil", pt[0], pt[1], target)
+		}
+	}
+
+	if label, ok := want.label(); !ok || label.prefix != " " || label.text != "sub1" || !label.bold {
+		t.Errorf("listTarget.label() = (%+v, %v)", label, ok)
+	}
+	want.setText("scrolled")
+	if got := list.items[1][1]; got != "scrolled" {
+		t.Errorf("setText wrote %q, want scrolled", got)
 	}
 }
 

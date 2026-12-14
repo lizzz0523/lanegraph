@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"path/filepath"
+
 	"github.com/lizzz0523/lanegraph/internal/core"
 
 	"github.com/gdamore/tcell/v2"
@@ -459,6 +461,18 @@ func (t *TUI) setupUI() tview.Primitive {
 	})
 
 	refList := newTreeView()
+	refList.SetMarqueeFunc(func(node *tview.TreeNode) (marqueeLabel, bool) {
+		switch ref := node.GetReference().(type) {
+		case core.Branch:
+			prefix := branchPrefix(ref, t.RefSelection[ref.Name], t.HeadBranch, t.syncRef, t.syncSpinner.frame())
+			return marqueeLabel{prefix: prefix, text: refLabel(ref.LocalName()), bold: isBranchHead(ref, t.HeadBranch)}, true
+		case core.Tag:
+			return marqueeLabel{text: refLabel(ref.Name)}, true
+		case core.Stash:
+			return marqueeLabel{text: ref.Subject}, true
+		}
+		return marqueeLabel{}, false
+	})
 
 	// 空格 checkout 分支或标签、应用 stash，d 删除引用，r 重命名本地分支或标签，目录切换展开状态。
 	// TreeView 默认把空格当选中，必须在这里先截获。
@@ -526,6 +540,12 @@ func (t *TUI) setupUI() tview.Primitive {
 
 	// worktree 面板：主工作区是父节点，linked worktree 缩进挂在下面。
 	worktreeList := newTreeView()
+	worktreeList.SetMarqueeFunc(func(node *tview.TreeNode) (marqueeLabel, bool) {
+		if worktree, ok := node.GetReference().(core.Worktree); ok {
+			return marqueeLabel{prefix: worktreePrefix(worktree), text: filepath.Base(worktree.Path), bold: worktree.Current}, true
+		}
+		return marqueeLabel{}, false
+	})
 
 	// 空格把仓库上下文切到选中的 worktree；d 删除非主工作区；l 切换锁定状态。
 	worktreeList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {

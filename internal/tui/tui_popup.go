@@ -29,13 +29,16 @@ func (t *TUI) setupPrompt(name string, prompt *tview.Modal) {
 
 // openPopup 记录打开前的焦点，并把弹窗页面覆盖到主界面上。
 // page 是添加到 Pages 的容器，focus 是实际接收键盘的控件；两者相同时传同一个值。
+// marquee 是该弹窗内启用悬停跑马灯与行尾渐隐的列表控件。
 // 弹窗下面先垫一层 backdropView：把背后主界面压暗，并吞掉弹窗未消费的鼠标事件，
 // 防止 MouseLeftUp / MouseLeftClick 等穿透到下面的列表。
-func (t *TUI) openPopup(name string, page, focus tview.Primitive) {
+func (t *TUI) openPopup(name string, page, focus tview.Primitive, marquee ...marqueeView) {
+	t.stopMarquee()
 	if t.returnFocus == nil {
 		t.returnFocus = t.app.GetFocus()
 	}
 
+	t.popupMarquee = marquee
 	t.root.AddPage(name+"-backdrop", newBackdropView(), true, true)
 	t.root.AddPage(name, page, true, true)
 	t.app.SetFocus(focus)
@@ -44,6 +47,8 @@ func (t *TUI) openPopup(name string, page, focus tview.Primitive) {
 // closePopup 关闭弹窗页面，并把焦点还给打开前的控件。
 // 打开时焦点为空时，回到当前 tab 的列表。
 func (t *TUI) closePopup(name string) {
+	t.stopMarquee()
+	t.popupMarquee = nil
 	t.root.RemovePage(name)
 	t.root.RemovePage(name + "-backdrop")
 	if t.returnFocus != nil {

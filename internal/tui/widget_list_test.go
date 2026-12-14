@@ -158,6 +158,54 @@ func TestListViewMultiLineAndGapLayout(t *testing.T) {
 	}
 }
 
+func TestListViewLineAtAndSetItemLine(t *testing.T) {
+	screen := newTestScreen(t, 28, 6)
+	list := newListView(tcell.StyleDefault.Background(colorSelection.cell), tcell.StyleDefault)
+	list.SetGap(1)
+	list.SetItems([][]string{
+		{"Alice 10:00", " first commit"},
+		{"Bob   11:00", " second commit"},
+	})
+	list.SetRect(1, 1, 24, 4)
+	list.Draw(screen)
+
+	// 坐标命中第 0 项第 0/1 行、gap 行和第 1 项第 0 行。
+	if item, line := list.lineAt(2, 1); item != 0 || line != 0 {
+		t.Errorf("lineAt(header 0) = (%d, %d), want (0, 0)", item, line)
+	}
+	if item, line := list.lineAt(2, 2); item != 0 || line != 1 {
+		t.Errorf("lineAt(subject 0) = (%d, %d), want (0, 1)", item, line)
+	}
+	if item, line := list.lineAt(2, 3); item != -1 || line != -1 {
+		t.Errorf("lineAt(gap) = (%d, %d), want (-1, -1)", item, line)
+	}
+	if item, line := list.lineAt(2, 4); item != 1 || line != 0 {
+		t.Errorf("lineAt(header 1) = (%d, %d), want (1, 0)", item, line)
+	}
+	// 矩形外返回 (-1, -1)。
+	if item, line := list.lineAt(0, 1); item != -1 || line != -1 {
+		t.Errorf("lineAt(outside) = (%d, %d), want (-1, -1)", item, line)
+	}
+
+	// 滚动 offset=1 后，第 0 行显示第 0 项的第 1 行。
+	list.offset = 1
+	if item, line := list.lineAt(2, 1); item != 0 || line != 1 {
+		t.Errorf("lineAt(scrolled top) = (%d, %d), want (0, 1)", item, line)
+	}
+	list.offset = 0
+
+	// SetItemLine 必须让 cellCache 失效，重绘能看到新文本；越界或相同文本调用应安全无副作用。
+	list.SetItemLine(0, 1, " updated commit")
+	list.SetItemLine(0, 1, " updated commit")
+	list.SetItemLine(-1, 0, "ignored")
+	list.SetItemLine(0, 5, "ignored")
+	screen.Clear()
+	list.Draw(screen)
+	if got := strings.TrimSpace(screenRow(screen, 1, 2, 24)); got != "updated commit" {
+		t.Errorf("row after SetItemLine = %q, want 'updated commit'", got)
+	}
+}
+
 func TestListViewKeyboardAndMouseInteraction(t *testing.T) {
 	var focus focusTracker
 	list := newListView(tcell.StyleDefault, tcell.StyleDefault)
