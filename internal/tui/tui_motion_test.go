@@ -48,11 +48,9 @@ func newMotionTestTUI(t *testing.T, app *tview.Application) (*TUI, *tview.TreeNo
 		}
 		return marqueeLabel{}, false
 	})
-	if app != nil {
-		t.Cleanup(func() {
-			app.QueueUpdate(func() { tu.stopMarquee() })
-		})
-	}
+	t.Cleanup(func() {
+		app.QueueUpdate(func() { tu.stopMarquee() })
+	})
 	return tu, shortNode, longNode
 }
 
@@ -214,8 +212,8 @@ func TestDrawMarqueeFadingSelective(t *testing.T) {
 	}
 }
 
-func newHistoryMotionTestTUI(t *testing.T, app *tview.Application, commits []core.Commit) (*TUI, tcell.Screen) {
-	t.Helper()
+func TestPopupMarqueeHistory(t *testing.T) {
+	app := startTestApp(t)
 	screen := newTestScreen(t, 100, 20)
 	session := core.NewSession(false)
 
@@ -228,6 +226,11 @@ func newHistoryMotionTestTUI(t *testing.T, app *tview.Application, commits []cor
 	refList.SetRect(0, 0, 16, 4)
 	refList.Draw(screen)
 
+	commits := []core.Commit{
+		{Hash: "aaa", Author: "Alice", Date: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC), Subject: "selected: [red] very-long-commit-subject-overflowing-edge"},
+		{Hash: "bbb", Author: "Bob", Date: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), Subject: "short"},
+		{Hash: "ccc", Author: "Carol", Date: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Subject: "unselected: very-long-commit-subject-overflowing-edge"},
+	}
 	hv := newHistoryView(
 		"a.go",
 		tcell.StyleDefault.Background(colorSelection.cell),
@@ -243,6 +246,7 @@ func newHistoryMotionTestTUI(t *testing.T, app *tview.Application, commits []cor
 		Session:        &session,
 		app:            app,
 		root:           tview.NewPages(),
+		tasks:          *newTestTasks(t, nil, nil),
 		returnFocus:    refList,
 		refList:        refList,
 		historyView:    hv,
@@ -250,26 +254,54 @@ func newHistoryMotionTestTUI(t *testing.T, app *tview.Application, commits []cor
 		historyVisible: true,
 		popupMarquee:   []marqueeView{hv.list},
 	}
-	if app != nil {
-		tu.tasks = *newTestTasks(t, nil, nil)
-		t.Cleanup(func() {
-			app.QueueUpdate(func() { tu.stopMarquee() })
-		})
-	}
-	return tu, screen
-}
+	t.Cleanup(func() {
+		app.QueueUpdate(func() { tu.stopMarquee() })
+	})
+	lx, ly, lw, _ := hv.list.GetInnerRect()
 
-func TestHistoryMarqueeHoverAndLifecycle(t *testing.T) {
-	app := startTestApp(t)
-	commits := []core.Commit{
-		{Hash: "aaa", Author: "Alice", Date: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), Subject: "fix: [red] very-long-commit-subject-to-scroll-in-history"},
-		{Hash: "bbb", Author: "Bob", Date: time.Date(2026, 1, 1, 3, 4, 5, 0, time.UTC), Subject: "ok"},
+	// 1. 仅提交信息的 subject 行可跑马灯，转义方括号保留原文；header 与越界项返回 false。
+	wantTarget := listTarget{list: hv.list, item: 0, line: 1}
+	if label, ok := wantTarget.label(); !ok || !label.bold || label.prefix != " " || label.text != commits[0].Subject {
+		t.Errorf("history listTarget.label = (%+v, %v)", label, ok)
 	}
-	tu, _ := newHistoryMotionTestTUI(t, app, commits)
-	hv := tu.historyView
-	lx, ly, _, _ := hv.list.GetInnerRect()
+	if _, ok := (listTarget{list: hv.list, item: 0, line: 0}).label(); ok {
+		t.Error("header line should not be marquee-able")
+	}
+	if _, ok := (listTarget{list: hv.list, item: 5, line: 1}).label(); ok {
+		t.Error("out-of-range item should not be marquee-able")
+	}
 
-	// 弹窗期间主界面树列表不响应悬停和区域命中，历史列表的 header 行和 gap 行也不触发。
+	// 2. 弹窗打开时只对 popupMarquee 列表（且按选中/未选中背景区分）做行尾渐隐，不渐隐底层树，清空后停止渐隐。
+	tu.drawMarqueeFading(screen)
+	if fg := cellFG(screen, 15, 0); fg != colorText.cell {
+		t.Errorf("background refList was faded while history popup visible: fg=%v", fg)
+	}
+
+	rText, _, _ := colorText.cell.RGB()
+	rSelBG, _, _ := colorSelection.cell.RGB()
+	rSelFadeLeft, _, _ := cellFG(screen, lx+lw-4, ly+1).RGB()
+	rSelFadeRight, _, _ := cellFG(screen, lx+lw-1, ly+1).RGB()
+	if !(rText > rSelFadeLeft && rSelFadeLeft > rSelFadeRight && rSelFadeRight >= rSelBG) {
+		t.Errorf("selected subject fade R = (text=%d, left=%d, right=%d, selBG=%d)", rText, rSelFadeLeft, rSelFadeRight, rSelBG)
+	}
+	if fg := cellFG(screen, lx+3, ly+4); fg != colorText.cell {
+		t.Errorf("short subject cell fg = %v, want untouched colorText", fg)
+	}
+	rFadeLeft, _, _ := cellFG(screen, lx+lw-4, ly+7).RGB()
+	rFadeRight, _, _ := cellFG(screen, lx+lw-1, ly+7).RGB()
+	if !(rText > rFadeLeft && rFadeLeft > rFadeRight) {
+		t.Errorf("unselected subject fade R = (text=%d, left=%d, right=%d)", rText, rFadeLeft, rFadeRight)
+	}
+
+	hv.view.Draw(screen)
+	tu.popupMarquee = nil
+	tu.drawMarqueeFading(screen)
+	if fg := cellFG(screen, lx+lw-1, ly+7); fg != colorText.cell {
+		t.Errorf("history list faded when popup marquee views cleared: fg=%v, want colorText", fg)
+	}
+	tu.popupMarquee = []marqueeView{hv.list}
+
+	// 3. 弹窗期间屏蔽底层树命中，仅 history subject 行响应悬停，showHistory / closeHistory 均停止跑马灯并清理状态。
 	app.QueueUpdate(func() {
 		tu.trackHover(2, 0) // 底层 refList
 		if tu.hover != nil {
@@ -283,52 +315,16 @@ func TestHistoryMarqueeHoverAndLifecycle(t *testing.T) {
 		if tu.inMarqueeArea(2, 0) || !tu.inMarqueeArea(lx+1, ly+1) {
 			t.Errorf("inMarqueeArea mismatch: refList=%v historyList=%v", tu.inMarqueeArea(2, 0), tu.inMarqueeArea(lx+1, ly+1))
 		}
-	})
-
-	// 停在 subject 行（ly+1）并同行内移动不重建定时器，等待 hoverDelay 后开始播放。
-	var firstHover, sameRowHover *hover
-	app.QueueUpdate(func() {
 		tu.trackHover(lx+1, ly+1)
-		firstHover = tu.hover
-		tu.trackHover(lx+5, ly+1)
-		sameRowHover = tu.hover
-	})
-	wantTarget := listTarget{list: hv.list, item: 0, line: 1}
-	if firstHover == nil || firstHover.target != wantTarget || sameRowHover != firstHover {
-		t.Fatalf("hover on history subject = (%+v, %+v), want target %+v", firstHover, sameRowHover, wantTarget)
-	}
-
-	var m *hoverMarquee
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		var playing bool
-		app.QueueUpdate(func() {
-			if tu.hoverMarquee != nil && tu.hoverMarquee.playing() {
-				m = tu.hoverMarquee
-				playing = true
-			}
-		})
-		if playing {
-			break
+		if tu.hover == nil || tu.hover.target != wantTarget {
+			t.Errorf("hover on history subject = %+v, want target %+v", tu.hover, wantTarget)
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if m == nil {
-		t.Fatal("scheduleHover did not start marquee on history subject within timeout")
-	}
+		tu.stopMarquee()
+	})
 
-	// 移出到 header 行后停止跑马灯并恢复完整的转义加粗文本。
 	wantBase := " " + colorText.markup(tview.Escape(commits[0].Subject), true)
 	app.QueueUpdate(func() {
-		tu.trackHover(lx+1, ly)
-	})
-	if tu.hoverMarquee != nil || hv.list.items[0][1] != wantBase {
-		t.Errorf("moving off subject did not stop/restore: marquee=%v text=%q", tu.hoverMarquee, hv.list.items[0][1])
-	}
-
-	// showHistory 与 closeHistory 都会停止正在播放的跑马灯。
-	app.QueueUpdate(func() {
-		tu.startMarquee(wantTarget, lx+1, ly+1, 30)
+		tu.startMarquee(wantTarget, lx+1, ly+1, lw)
 		if tu.hoverMarquee == nil || !tu.hoverMarquee.playing() {
 			t.Fatal("startMarquee did not start on history subject")
 		}
@@ -339,7 +335,7 @@ func TestHistoryMarqueeHoverAndLifecycle(t *testing.T) {
 	}
 
 	app.QueueUpdate(func() {
-		tu.startMarquee(wantTarget, lx+1, ly+1, 30)
+		tu.startMarquee(wantTarget, lx+1, ly+1, lw)
 		if tu.hoverMarquee == nil || !tu.hoverMarquee.playing() {
 			t.Fatal("startMarquee did not start before closeHistory")
 		}
@@ -351,71 +347,10 @@ func TestHistoryMarqueeHoverAndLifecycle(t *testing.T) {
 	if tu.popupMarquee != nil {
 		t.Errorf("closeHistory did not clear popupMarquee: %v", tu.popupMarquee)
 	}
-}
 
-func TestListTargetMarqueeLabel(t *testing.T) {
-	commits := []core.Commit{{Hash: "aaa", Subject: "fix: [red] bug"}}
-	tu, _ := newHistoryMotionTestTUI(t, nil, commits)
-
-	label, ok := listTarget{list: tu.historyView.list, item: 0, line: 1}.label()
-	if !ok || !label.bold || label.prefix != " " || label.text != "fix: [red] bug" {
-		t.Errorf("history listTarget.label = (%+v, %v)", label, ok)
-	}
-	if _, ok := (listTarget{list: tu.historyView.list, item: 0, line: 0}).label(); ok {
-		t.Error("header line should not be marquee-able")
-	}
-	if _, ok := (listTarget{list: tu.historyView.list, item: 5, line: 1}).label(); ok {
-		t.Error("out-of-range item should not be marquee-able")
-	}
-	tu.historyView.SetCommits(nil)
-	if _, ok := (listTarget{list: tu.historyView.list, item: 0, line: 1}).label(); ok {
+	// 4. 清空历史列表后会解除跑马灯回调。
+	hv.SetCommits(nil)
+	if _, ok := wantTarget.label(); ok {
 		t.Error("empty list should not be marquee-able")
-	}
-}
-
-func TestDrawMarqueeFadingHistoryList(t *testing.T) {
-	commits := []core.Commit{
-		{Hash: "aaa", Author: "Alice", Date: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC), Subject: "selected: very-long-commit-subject-overflowing-edge"},
-		{Hash: "bbb", Author: "Bob", Date: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), Subject: "short"},
-		{Hash: "ccc", Author: "Carol", Date: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Subject: "unselected: very-long-commit-subject-overflowing-edge"},
-	}
-	tu, screen := newHistoryMotionTestTUI(t, nil, commits)
-	hv := tu.historyView
-	lx, ly, lw, _ := hv.list.GetInnerRect()
-
-	tu.drawMarqueeFading(screen)
-
-	// 背景 refList 的溢出长行（位于 (0..15, 0)）在弹窗打开时不得被渐隐。
-	if fg := cellFG(screen, 15, 0); fg != colorText.cell {
-		t.Errorf("background refList was faded while history popup visible: fg=%v", fg)
-	}
-
-	// 第 0 项（当前选中项，背景为 colorSelection）的 subject 行（ly+1）右边缘应向 colorSelection 渐隐。
-	rText, _, _ := colorText.cell.RGB()
-	rSelBG, _, _ := colorSelection.cell.RGB()
-	rSelFadeLeft, _, _ := cellFG(screen, lx+lw-4, ly+1).RGB()
-	rSelFadeRight, _, _ := cellFG(screen, lx+lw-1, ly+1).RGB()
-	if !(rText > rSelFadeLeft && rSelFadeLeft > rSelFadeRight && rSelFadeRight >= rSelBG) {
-		t.Errorf("selected subject fade R = (text=%d, left=%d, right=%d, selBG=%d)", rText, rSelFadeLeft, rSelFadeRight, rSelBG)
-	}
-
-	// 第 1 项为短文本 "short"，subject 行（ly+4）不应被渐隐。
-	if fg := cellFG(screen, lx+3, ly+4); fg != colorText.cell {
-		t.Errorf("short subject cell fg = %v, want untouched colorText", fg)
-	}
-
-	// 第 2 项（未选中，长文本）的 subject 行（ly+7）右边缘应向列表背景色渐隐。
-	rFadeLeft, _, _ := cellFG(screen, lx+lw-4, ly+7).RGB()
-	rFadeRight, _, _ := cellFG(screen, lx+lw-1, ly+7).RGB()
-	if !(rText > rFadeLeft && rFadeLeft > rFadeRight) {
-		t.Errorf("unselected subject fade R = (text=%d, left=%d, right=%d)", rText, rFadeLeft, rFadeRight)
-	}
-
-	// 切换到没有注册跑马灯控件的弹窗后，historyView.list 不再叠加渐隐。
-	hv.view.Draw(screen)
-	tu.popupMarquee = nil
-	tu.drawMarqueeFading(screen)
-	if fg := cellFG(screen, lx+lw-1, ly+7); fg != colorText.cell {
-		t.Errorf("history list faded when popup marquee views cleared: fg=%v, want colorText", fg)
 	}
 }

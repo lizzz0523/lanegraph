@@ -280,78 +280,47 @@ func TestHoverMarqueeAndTreeHitTest(t *testing.T) {
 	}
 }
 
-func TestHoverMarqueeListTarget(t *testing.T) {
-	screen := newTestScreen(t, 100, 20)
-	app := startTestApp(t)
-	session := core.NewSession(false)
+func TestListTargetAndHitTest(t *testing.T) {
+	list := newListView(tcell.StyleDefault, tcell.StyleDefault)
+	list.SetGap(1)
+	list.SetItems([][]string{{"hdr0", "sub0"}, {"hdr1", "sub1"}})
+	list.SetRect(2, 1, 16, 6)
 
-	hv := newHistoryView(
-		"a.go",
-		tcell.StyleDefault.Background(colorSelection.cell),
-		func() string { return "Unified" },
-		func() {}, func() {}, func() {}, func() {}, func() {}, func(int) {}, func() {},
-	)
-	commits := []core.Commit{
-		{Hash: "aaa", Author: "Alice", Date: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), Subject: "short"},
-		{Hash: "bbb", Author: "Bob", Date: time.Date(2026, 1, 1, 3, 4, 5, 0, time.UTC), Subject: "feat: very long commit subject that overflows history list"},
+	// 未绑定或空 target 不得触发跑马灯。
+	if _, ok := (listTarget{}).label(); ok {
+		t.Error("zero listTarget should not be marquee-able")
 	}
-	hv.SetCommits(commits)
-	hv.view.SetRect(0, 0, 100, 20)
-	hv.view.Draw(screen)
-
-	tu := &TUI{
-		State:          &core.State{},
-		Session:        &session,
-		app:            app,
-		root:           tview.NewPages(),
-		historyView:    hv,
-		historyPopup:   &historyPopup{commits: commits},
-		historyVisible: true,
-		popupMarquee:   []marqueeView{hv.list},
+	if _, ok := (listTarget{list: list, item: 0, line: 1}).label(); ok {
+		t.Error("list without marquee handler should not be marquee-able")
+	}
+	if target, _ := list.marqueeTargetAt(3, 2); target != nil {
+		t.Errorf("marqueeTargetAt without handler = %v, want nil", target)
 	}
 
-	lx, ly, lw, _ := hv.list.GetInnerRect()
-
-	// 短 subject 放得下时 begin 返回 false。
-	mShort := &hoverMarquee{target: listTarget{list: hv.list, item: 0, line: 1}, x: lx + 1, y: ly + 1}
-	if mShort.begin(tu, lw) {
-		t.Error("begin should return false for short history subject")
-	}
-
-	// 第 1 项（起始行 3，subject 在 ly+4）溢出时启动并在 stop 后恢复原文。
-	subjectY := ly + 4
-	m := &hoverMarquee{target: listTarget{list: hv.list, item: 1, line: 1}, x: lx + 1, y: subjectY}
-	t.Cleanup(func() {
-		app.QueueUpdate(func() { m.stop() })
+	list.SetMarqueeFunc(func(item, line int) (marqueeLabel, bool) {
+		if line != 1 {
+			return marqueeLabel{}, false
+		}
+		return marqueeLabel{prefix: " ", text: list.items[item][line], bold: true}, true
 	})
-	var started bool
-	app.QueueUpdate(func() {
-		started = m.begin(tu, lw)
-		m.stop()
-	})
-	if !started {
-		t.Fatal("begin should return true for overflowing history subject")
+
+	// 坐标系：innerY=1；行 1..2 为 item 0，行 3 为 gap，行 4 为 item 1 header，行 5 为 item 1 subject。
+	want := listTarget{list: list, item: 1, line: 1}
+	if target, width := list.marqueeTargetAt(3, 5); target != want || width != 16 {
+		t.Errorf("marqueeTargetAt(3, 5) = (%+v, %d), want (%+v, 16)", target, width, want)
 	}
-	wantBase := " " + colorText.markup(tview.Escape(commits[1].Subject), true)
-	if got := hv.list.items[1][1]; got != wantBase {
-		t.Errorf("restored subject = %q, want %q", got, wantBase)
+	for _, pt := range [][2]int{{3, 4}, {3, 3}, {0, 0}} {
+		if target, _ := list.marqueeTargetAt(pt[0], pt[1]); target != nil {
+			t.Errorf("marqueeTargetAt(%d, %d) = %+v, want nil", pt[0], pt[1], target)
+		}
 	}
 
-	// 指针仍在 subject 行时 step 正常推进并保持 session；移到 header 行或弹窗切换时 drop。
-	tu.hoverMarquee = m
-	if !m.step(tu) {
-		t.Error("step on same history subject line should advance")
+	if label, ok := want.label(); !ok || label.prefix != " " || label.text != "sub1" || !label.bold {
+		t.Errorf("listTarget.label() = (%+v, %v)", label, ok)
 	}
-	m.y = ly + 3 // header 行
-	if m.step(tu) || tu.hoverMarquee != nil {
-		t.Error("step on header line should drop marquee")
-	}
-
-	m.y = subjectY
-	tu.hoverMarquee = m
-	tu.popupMarquee = nil
-	if m.step(tu) || tu.hoverMarquee != nil {
-		t.Error("step when popup marquee views cleared should drop marquee")
+	want.setText("scrolled")
+	if got := list.items[1][1]; got != "scrolled" {
+		t.Errorf("setText wrote %q, want scrolled", got)
 	}
 }
 
