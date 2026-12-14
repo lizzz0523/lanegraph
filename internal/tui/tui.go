@@ -132,9 +132,9 @@ type TUI struct {
 	statusMsg            string            // 最近一次操作结果，进行中项清空后保留
 	statusBusy           map[string]string // statusBar 当前展示的进行中项，key 为槽位
 
-	rebasePopup    *rebasePopup  // interactive rebase 的业务状态
-	rewordPopup    *rewordPopup  // 单条 commit reword 的业务状态
-	historyPopup   *historyPopup // 文件历史弹窗的业务状态
+	rebaseState    *rebaseState  // interactive rebase 的业务状态
+	rewordState    *rewordState  // 单条 commit reword 的业务状态
+	historyState   *historyState // 文件历史弹窗的业务状态
 	helpVisible    bool          // 快捷键帮助弹窗是否正在显示
 	promptVisible  bool          // 确认弹窗是否正在显示
 	rebaseVisible  bool          // interactive rebase 弹窗是否正在显示

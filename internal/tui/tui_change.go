@@ -78,7 +78,7 @@ func (t *TUI) openHistory(node *tview.TreeNode) {
 		t.toggleFullContext,
 	)
 
-	t.historyPopup = &historyPopup{change: change}
+	t.historyState = &historyState{change: change}
 	t.historyView = view
 	t.historyVisible = true
 	t.openPopup("history", view.view, view.list, view.list)
@@ -96,7 +96,7 @@ func (t *TUI) closeHistory() {
 	t.tasks.fileHistoryDiff.Cancel()
 	t.statusCancel("history")
 	t.statusCancel("history-diff")
-	t.historyPopup = nil
+	t.historyState = nil
 	t.historyView = nil
 	t.closePopup("history")
 }
@@ -106,7 +106,7 @@ func (t *TUI) selectHistory() {
 	if !t.historyVisible {
 		return
 	}
-	commit, ok := t.historyPopup.commitAt(t.historyView.list.CurrentItem())
+	commit, ok := t.historyState.commitAt(t.historyView.list.CurrentItem())
 	if !ok {
 		return
 	}
@@ -118,7 +118,7 @@ func (t *TUI) locateHistory() {
 	if !t.historyVisible {
 		return
 	}
-	commit, ok := t.historyPopup.commitAt(t.historyView.list.CurrentItem())
+	commit, ok := t.historyState.commitAt(t.historyView.list.CurrentItem())
 	if !ok {
 		return
 	}
@@ -378,7 +378,7 @@ func (t *TUI) refreshActiveDiff() {
 
 // refreshHistoryDiff 按当前选中的历史 commit 重新请求 diff。
 func (t *TUI) refreshHistoryDiff() {
-	commit, ok := t.historyPopup.commitAt(t.historyView.list.CurrentItem())
+	commit, ok := t.historyState.commitAt(t.historyView.list.CurrentItem())
 	if ok {
 		t.requestHistoryDiff(commit)
 	}
@@ -650,12 +650,12 @@ func (t *TUI) showHistoryRunning(req historyRequest) {
 
 // showHistory 用文件历史填充弹窗左侧列表，默认选中第一条并请求 diff。
 func (t *TUI) showHistory(req historyRequest, commits []core.Commit, err error) {
-	if !t.historyVisible || t.historyPopup == nil || t.historyView == nil {
+	if !t.historyVisible || t.historyState == nil || t.historyView == nil {
 		t.statusCancel("history")
 		return
 	}
 	t.stopMarquee()
-	t.historyPopup.setCommits(commits)
+	t.historyState.setCommits(commits)
 
 	message := "history: " + req.path
 	switch {
@@ -678,7 +678,7 @@ func (t *TUI) showHistory(req historyRequest, commits []core.Commit, err error) 
 // MARK: history diff
 
 func (t *TUI) requestHistoryDiff(commit core.Commit) {
-	if t.historyPopup == nil || t.historyView == nil {
+	if t.historyState == nil || t.historyView == nil {
 		return
 	}
 	options := t.diffOptions(t.historyView.diff)
@@ -689,7 +689,7 @@ func (t *TUI) requestHistoryDiff(commit core.Commit) {
 	t.tasks.fileHistoryDiff.Execute(historyDiffRequest{
 		repo:    t.Repo,
 		commit:  commit,
-		change:  core.FileChange{Path: t.historyPopup.change.Path},
+		change:  core.FileChange{Path: t.historyState.change.Path},
 		options: options,
 	})
 }

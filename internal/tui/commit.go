@@ -506,16 +506,16 @@ var rebaseActionOrder = []core.RebaseAction{
 	core.RebaseDrop,
 }
 
-// rebasePopup 是 interactive rebase 的业务状态，视图由 TUI 持有的 rebaseForm 负责。
+// rebaseState 是 interactive rebase 的业务状态，视图由 TUI 持有的 rebaseForm 负责。
 // 列表与 commit list 一样按新到旧显示，squash / fixup 会合入下方（更旧）的提交。
-type rebasePopup struct {
+type rebaseState struct {
 	base    core.Commit
 	commits []core.Commit
 	actions []core.RebaseAction
 }
 
 // cycleAction 按 delta 在动作之间循环，只修改 row 对应的动作。
-func (p *rebasePopup) cycleAction(row, delta int) {
+func (p *rebaseState) cycleAction(row, delta int) {
 	if row < 0 || row >= len(p.actions) {
 		return
 	}
@@ -532,7 +532,7 @@ func (p *rebasePopup) cycleAction(row, delta int) {
 
 // move 把 row 对应的 commit 和动作一起移动到 row+delta，返回移动后的行号。
 // 越界时保持原位并返回原行号。
-func (p *rebasePopup) move(row, delta int) int {
+func (p *rebaseState) move(row, delta int) int {
 	target := row + delta
 	if row < 0 || row >= len(p.commits) || target < 0 || target >= len(p.commits) {
 		return row
@@ -543,7 +543,7 @@ func (p *rebasePopup) move(row, delta int) int {
 }
 
 // order 按 git todo 的顺序（旧到新）返回 commit hash；UI 列表是新到旧。
-func (p *rebasePopup) order() []string {
+func (p *rebaseState) order() []string {
 	order := make([]string, len(p.commits))
 	for i, commit := range p.commits {
 		order[len(p.commits)-1-i] = commit.Hash
@@ -553,7 +553,7 @@ func (p *rebasePopup) order() []string {
 
 // validateActions 校验动作并汇总为 full hash → action 的映射。
 // 排除 drop 后最旧的提交必须可被 pick，否则它前面没有可供合并的提交。
-func (p *rebasePopup) validateActions() (map[string]core.RebaseAction, error) {
+func (p *rebaseState) validateActions() (map[string]core.RebaseAction, error) {
 	for i := len(p.actions) - 1; i >= 0; i-- {
 		if p.actions[i] == core.RebaseDrop {
 			continue
@@ -628,8 +628,8 @@ func renderRebaseGraph(commits []core.Commit) []string {
 
 // MARK: reword
 
-// rewordPopup 是单条 commit reword 的业务状态。
-type rewordPopup struct {
+// rewordState 是单条 commit reword 的业务状态。
+type rewordState struct {
 	commit core.Commit
 }
 

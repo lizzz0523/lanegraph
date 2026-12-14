@@ -485,19 +485,19 @@ func clampByte(v int) int {
 
 // MARK: history
 
-// historyPopup 是文件历史弹窗的业务状态，视图由 TUI 持有的 historyView 负责。
-type historyPopup struct {
+// historyState 是文件历史弹窗的业务状态，视图由 TUI 持有的 historyView 负责。
+type historyState struct {
 	change  core.FileChange
 	commits []core.Commit
 }
 
 // setCommits 替换当前展示的历史提交。
-func (p *historyPopup) setCommits(commits []core.Commit) {
+func (p *historyState) setCommits(commits []core.Commit) {
 	p.commits = commits
 }
 
 // commitAt 返回 index 对应的提交；越界时 ok 为 false。
-func (p *historyPopup) commitAt(index int) (core.Commit, bool) {
+func (p *historyState) commitAt(index int) (core.Commit, bool) {
 	if index < 0 || index >= len(p.commits) {
 		return core.Commit{}, false
 	}

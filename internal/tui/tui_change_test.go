@@ -32,16 +32,16 @@ func TestHistoryLocateAndClose(t *testing.T) {
 	// 打开历史弹窗、关闭后收到迟到的 showHistory 回调应安全退出。
 	fileNode := newLeafNode("a.go", core.FileChange{Path: "a.go"})
 	tu.openHistory(fileNode)
-	if !tu.historyVisible || tu.historyView == nil || tu.historyPopup == nil {
+	if !tu.historyVisible || tu.historyView == nil || tu.historyState == nil {
 		t.Fatal("openHistory did not open history popup")
 	}
 	tu.closeHistory()
-	if tu.historyVisible || tu.historyView != nil || tu.historyPopup != nil {
+	if tu.historyVisible || tu.historyView != nil || tu.historyState != nil {
 		t.Fatal("closeHistory did not clear history state")
 	}
 	tu.statusStart("history", "loading file history a.go")
 	tu.showHistory(historyRequest{path: "a.go"}, []core.Commit{c3, c1}, nil)
-	if tu.historyVisible || tu.historyView != nil || tu.historyPopup != nil {
+	if tu.historyVisible || tu.historyView != nil || tu.historyState != nil {
 		t.Fatal("late showHistory reopened closed history popup")
 	}
 	if _, busy := tu.statusBusy["history"]; busy {

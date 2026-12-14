@@ -183,13 +183,13 @@ func (t *TUI) rebaseCommitInteractive() {
 		return
 	}
 
-	popup := &rebasePopup{
+	state := &rebaseState{
 		base:    base,
 		commits: commits,
 		actions: make([]core.RebaseAction, len(commits)),
 	}
-	for i := range popup.actions {
-		popup.actions[i] = core.RebasePick
+	for i := range state.actions {
+		state.actions[i] = core.RebasePick
 	}
 
 	message := fmt.Sprintf("Rebase %s onto %s?\n\n%s",
@@ -198,7 +198,7 @@ func (t *TUI) rebaseCommitInteractive() {
 	rebase := newRebaseForm(
 		message,
 		renderRebaseGraph(commits),
-		popup.actions,
+		state.actions,
 		t.selectedStyle,
 		t.moveRebaseCommit,
 		t.cycleRebaseAction,
@@ -206,7 +206,7 @@ func (t *TUI) rebaseCommitInteractive() {
 		t.confirmRebaseInteractive,
 	)
 
-	t.rebasePopup = popup
+	t.rebaseState = state
 	t.rebaseForm = rebase
 	t.rebaseVisible = true
 	t.openPopup("interactive-rebase", rebase.view, rebase.list)
@@ -217,8 +217,8 @@ func (t *TUI) cycleRebaseAction(delta int) {
 	if !t.rebaseVisible {
 		return
 	}
-	t.rebasePopup.cycleAction(t.rebaseForm.list.CurrentItem(), delta)
-	t.rebaseForm.SetActions(t.rebasePopup.actions)
+	t.rebaseState.cycleAction(t.rebaseForm.list.CurrentItem(), delta)
+	t.rebaseForm.SetActions(t.rebaseState.actions)
 	t.rebaseForm.ResetHint()
 }
 
@@ -228,12 +228,12 @@ func (t *TUI) moveRebaseCommit(delta int) {
 		return
 	}
 	row := t.rebaseForm.list.CurrentItem()
-	target := t.rebasePopup.move(row, delta)
+	target := t.rebaseState.move(row, delta)
 	if target == row {
 		return
 	}
-	lines := renderRebaseGraph(t.rebasePopup.commits)
-	t.rebaseForm.SetCommits(lines, t.rebasePopup.actions)
+	lines := renderRebaseGraph(t.rebaseState.commits)
+	t.rebaseForm.SetCommits(lines, t.rebaseState.actions)
 	t.rebaseForm.list.SetCurrentItem(target)
 	t.rebaseForm.ResetHint()
 }
@@ -243,7 +243,7 @@ func (t *TUI) closeRebaseInteractive() {
 	if !t.rebaseVisible {
 		return
 	}
-	t.rebasePopup = nil
+	t.rebaseState = nil
 	t.rebaseForm = nil
 	t.rebaseVisible = false
 	t.closePopup("interactive-rebase")
@@ -254,14 +254,14 @@ func (t *TUI) confirmRebaseInteractive() {
 	if !t.rebaseVisible {
 		return
 	}
-	popup, form := t.rebasePopup, t.rebaseForm
-	actions, err := popup.validateActions()
+	state, form := t.rebaseState, t.rebaseForm
+	actions, err := state.validateActions()
 	if err != nil {
 		form.SetErrorHint(err.Error())
 		return
 	}
-	base := popup.base
-	order := popup.order()
+	base := state.base
+	order := state.order()
 	t.closeRebaseInteractive()
 	t.executeRebaseInteractive(base, actions, order)
 }
@@ -276,7 +276,7 @@ func (t *TUI) rewordCommit() {
 		return
 	}
 
-	popup := &rewordPopup{commit: commit}
+	state := &rewordState{commit: commit}
 
 	if message := rewordValidation(t.AllCommits, t.HeadHash, commit); message != "" {
 		t.statusDone("commit", message)
@@ -289,7 +289,7 @@ func (t *TUI) rewordCommit() {
 		t.closeReword,
 		t.confirmReword,
 	)
-	t.rewordPopup = popup
+	t.rewordState = state
 	t.rewordForm = reword
 	t.rewordVisible = true
 	t.openPopup("reword", reword.view, reword.subject)
@@ -300,7 +300,7 @@ func (t *TUI) closeReword() {
 	if !t.rewordVisible {
 		return
 	}
-	t.rewordPopup = nil
+	t.rewordState = nil
 	t.rewordForm = nil
 	t.rewordVisible = false
 	t.closePopup("reword")
@@ -317,7 +317,7 @@ func (t *TUI) confirmReword() {
 		return
 	}
 	description := strings.TrimSpace(t.rewordForm.description.GetText())
-	commit := t.rewordPopup.commit
+	commit := t.rewordState.commit
 	t.closeReword()
 	t.executeReword(commit, subject, description)
 }

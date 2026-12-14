@@ -273,7 +273,7 @@ func TestRebasePopupCycleAndMove(t *testing.T) {
 	c2 := newTestCommit("2222222222", "second", "1111111111")
 	c1 := newTestCommit("1111111111", "first")
 
-	p := &rebasePopup{
+	p := &rebaseState{
 		commits: []core.Commit{c3, c2, c1},
 		actions: []core.RebaseAction{core.RebasePick, core.RebasePick, core.RebasePick},
 	}
@@ -321,7 +321,7 @@ func TestRebasePopupValidateActions(t *testing.T) {
 	c1 := newTestCommit("1111111111", "c1")
 
 	t.Run("valid_with_squash_and_drop", func(t *testing.T) {
-		p := &rebasePopup{
+		p := &rebaseState{
 			commits: []core.Commit{c3, c2, c1},
 			actions: []core.RebaseAction{core.RebaseFixup, core.RebasePick, core.RebaseDrop},
 		}
@@ -335,7 +335,7 @@ func TestRebasePopupValidateActions(t *testing.T) {
 	})
 
 	t.Run("all_drop_allowed", func(t *testing.T) {
-		p := &rebasePopup{
+		p := &rebaseState{
 			commits: []core.Commit{c2, c1},
 			actions: []core.RebaseAction{core.RebaseDrop, core.RebaseDrop},
 		}
@@ -346,7 +346,7 @@ func TestRebasePopupValidateActions(t *testing.T) {
 
 	t.Run("oldest_kept_cannot_squash_or_fixup", func(t *testing.T) {
 		for _, bad := range []core.RebaseAction{core.RebaseSquash, core.RebaseFixup} {
-			p := &rebasePopup{
+			p := &rebaseState{
 				commits: []core.Commit{c3, c2, c1},
 				actions: []core.RebaseAction{core.RebasePick, bad, core.RebaseDrop},
 			}
