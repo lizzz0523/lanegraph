@@ -1,12 +1,12 @@
 package tui
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 
 	"github.com/lizzz0523/lanegraph/internal/core"
 
+	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 )
 
@@ -190,61 +190,47 @@ func (s *ansiStyle) applySGR(params string) {
 		case n == 27:
 			s.reverse = false
 		case n >= 30 && n <= 37:
-			s.fg = ansi256ToHex(n - 30)
+			s.fg = ansiColor(tcell.PaletteColor(n - 30))
 		case n == 38:
 			if i+2 < len(nums) && nums[i+1] == 5 {
-				s.fg = ansi256ToHex(nums[i+2])
+				s.fg = ansiColor(tcell.PaletteColor(clampByte(nums[i+2])))
 				i += 2
 			} else if i+4 < len(nums) && nums[i+1] == 2 {
-				s.fg = rgbToHex(nums[i+2], nums[i+3], nums[i+4])
+				s.fg = ansiColor(tcell.NewRGBColor(
+					int32(clampByte(nums[i+2])),
+					int32(clampByte(nums[i+3])),
+					int32(clampByte(nums[i+4])),
+				))
 				i += 4
 			}
 		case n == 39:
 			s.fg = ""
 		case n >= 40 && n <= 47:
-			s.bg = ansi256ToHex(n - 40)
+			s.bg = ansiColor(tcell.PaletteColor(n - 40))
 		case n == 48:
 			if i+2 < len(nums) && nums[i+1] == 5 {
-				s.bg = ansi256ToHex(nums[i+2])
+				s.bg = ansiColor(tcell.PaletteColor(clampByte(nums[i+2])))
 				i += 2
 			} else if i+4 < len(nums) && nums[i+1] == 2 {
-				s.bg = rgbToHex(nums[i+2], nums[i+3], nums[i+4])
+				s.bg = ansiColor(tcell.NewRGBColor(
+					int32(clampByte(nums[i+2])),
+					int32(clampByte(nums[i+3])),
+					int32(clampByte(nums[i+4])),
+				))
 				i += 4
 			}
 		case n == 49:
 			s.bg = ""
 		case n >= 90 && n <= 97:
-			s.fg = ansi256ToHex(n - 90 + 8)
+			s.fg = ansiColor(tcell.PaletteColor(n - 90 + 8))
 		case n >= 100 && n <= 107:
-			s.bg = ansi256ToHex(n - 100 + 8)
+			s.bg = ansiColor(tcell.PaletteColor(n - 100 + 8))
 		}
 	}
 }
 
-var ansiPalette = [16]string{
-	"#000000", "#800000", "#008000", "#808000",
-	"#000080", "#800080", "#008080", "#c0c0c0",
-	"#808080", "#ff0000", "#00ff00", "#ffff00",
-	"#0000ff", "#ff00ff", "#00ffff", "#ffffff",
-}
-
-var colorCube = [6]int{0, 95, 135, 175, 215, 255}
-
-func ansi256ToHex(index int) string {
-	switch {
-	case index < 16:
-		return ansiPalette[index]
-	case index < 232:
-		index -= 16
-		return rgbToHex(colorCube[index/36], colorCube[(index/6)%6], colorCube[index%6])
-	default:
-		v := min(8+(index-232)*10, 255)
-		return rgbToHex(v, v, v)
-	}
-}
-
-func rgbToHex(r, g, b int) string {
-	return fmt.Sprintf("#%02x%02x%02x", clampByte(r), clampByte(g), clampByte(b))
+func ansiColor(c tcell.Color) string {
+	return strings.ToLower(c.CSS())
 }
 
 func clampByte(v int) int {
