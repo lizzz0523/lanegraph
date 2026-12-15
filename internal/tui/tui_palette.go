@@ -2,6 +2,7 @@ package tui
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lizzz0523/lanegraph/internal/core"
@@ -138,7 +139,7 @@ func (t *TUI) paletteActivate() {
 	}
 }
 
-// paletteCommands 返回 Global 和 Sidebar 快捷键对应的命令及可用性判断。
+// paletteCommands 返回 Global 和 Sidebar 快捷键对应的命令及可用性判断，按 label 字母顺序排列。
 func (t *TUI) paletteCommands() []paletteItem {
 	canSync := func() bool {
 		return t.tasks.sync != nil && !t.tasks.busy()
@@ -179,7 +180,7 @@ func (t *TUI) paletteCommands() []paletteItem {
 		return t.tasks.commit != nil && !t.tasks.busy()
 	}
 
-	return []paletteItem{
+	commands := []paletteItem{
 		{label: "Show help", shortcut: keyLabel(keymap.help), execute: t.openHelp},
 		{label: "Quit", shortcut: keyLabel(keymap.quit), execute: t.quit},
 		{label: "Suspend to background", shortcut: "ctrl + z", execute: t.suspend},
@@ -388,6 +389,10 @@ func (t *TUI) paletteCommands() []paletteItem {
 			children: func() []paletteItem { return t.paletteCommitItems(t.copyCommit) },
 		},
 	}
+	slices.SortStableFunc(commands, func(a, b paletteItem) int {
+		return strings.Compare(strings.ToLower(a.label), strings.ToLower(b.label))
+	})
+	return commands
 }
 
 // paletteRefItems 按类型收集 sidebar 引用作为下一级条目；localOnly 只保留本地分支。

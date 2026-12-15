@@ -109,6 +109,11 @@ func TestCommandPalettePopupLifecycleAndExecution(t *testing.T) {
 	}
 	tu.activeTab = tabCommit
 	commands := tu.paletteCommands()
+	for i := 1; i < len(commands); i++ {
+		if strings.ToLower(commands[i-1].label) > strings.ToLower(commands[i].label) {
+			t.Errorf("paletteCommands not sorted at %d: %q before %q", i, commands[i-1].label, commands[i].label)
+		}
+	}
 	if find(commands, "Stash local changes").available() || find(commands, "Toggle amend").available() {
 		t.Error("change-tab commands should be unavailable on commit tab")
 	}
