@@ -416,4 +416,20 @@ func TestCommandPaletteCommitTargets(t *testing.T) {
 	if tu.paletteVisible || !tu.OnlyMine {
 		t.Errorf("only-mine execution: palette=%v onlyMine=%v", tu.paletteVisible, tu.OnlyMine)
 	}
+
+	// 通过二级选择打开指定 commit 的详情弹窗（展示选中项而非 CurrentCommit）。
+	tu.app.SetFocus(tu.commitList)
+	tu.openPalette()
+	tu.paletteView.input.SetText("Show commit detail", false)
+	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	tu.paletteView.input.SetText("second commit", false)
+	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	if tu.paletteVisible || !tu.commitVisible || !tu.root.HasPage("commit") {
+		t.Errorf("show commit detail: palette=%v commit=%v page=%v",
+			tu.paletteVisible, tu.commitVisible, tu.root.HasPage("commit"))
+	}
+	if view, ok := tu.app.GetFocus().(*textView); !ok || !strings.Contains(view.GetText(true), c2.Hash) {
+		t.Errorf("commit detail view did not render %s", c2.Hash)
+	}
+	tu.closeCommit()
 }

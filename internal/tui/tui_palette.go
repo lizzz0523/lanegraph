@@ -139,7 +139,7 @@ func (t *TUI) paletteActivate() {
 	}
 }
 
-// paletteCommands 返回 Global 和 Sidebar 快捷键对应的命令及可用性判断，按 label 字母顺序排列。
+// paletteCommands 返回命令面板的一级命令及可用性判断，按 label 字母顺序排列。
 func (t *TUI) paletteCommands() []paletteItem {
 	canSync := func() bool {
 		return t.tasks.sync != nil && !t.tasks.busy()
@@ -387,6 +387,11 @@ func (t *TUI) paletteCommands() []paletteItem {
 			label:    "Copy commit",
 			shortcut: keyLabel(keymap.copy),
 			children: func() []paletteItem { return t.paletteCommitItems(t.copyCommit) },
+		},
+		{
+			label:    "Show commit detail",
+			shortcut: keyLabel(keymap.commitDetail),
+			children: func() []paletteItem { return t.paletteCommitItems(t.openCommit) },
 		},
 	}
 	slices.SortStableFunc(commands, func(a, b paletteItem) int {

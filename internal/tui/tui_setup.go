@@ -167,7 +167,7 @@ func (t *TUI) setupUI() tview.Primitive {
 	// 空格弹窗查看完整的 commit 信息。
 	commitInfo.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		if event.Key() == tcell.KeyRune && event.Rune() == keymap.commitDetail {
-			t.openCommit()
+			t.openCommit(t.CurrentCommit)
 			return nil
 		}
 		return event

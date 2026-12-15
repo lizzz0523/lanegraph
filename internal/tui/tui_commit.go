@@ -557,12 +557,11 @@ func (t *TUI) commitChanges() {
 	t.executeCommit(subject, description, t.amendCheck.IsChecked())
 }
 
-// openCommit 弹窗显示当前 commit 的完整信息；j/k、PgUp/PgDn 可滚动。
-func (t *TUI) openCommit() {
-	if t.root == nil || t.promptVisible || t.historyVisible || t.commitVisible {
+// openCommit 弹窗显示指定 commit 的完整信息；j/k、PgUp/PgDn 可滚动。
+func (t *TUI) openCommit(commit core.Commit) {
+	if t.root == nil || t.popupVisible() {
 		return
 	}
-	commit := t.CurrentCommit
 	if commit.Hash == "" {
 		return
 	}
