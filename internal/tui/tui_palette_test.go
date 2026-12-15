@@ -694,3 +694,129 @@ func TestCommandPaletteLocalFileTargets(t *testing.T) {
 	tu.promptVisible = false
 	tu.closePopup("discard")
 }
+
+
+func TestCommandPaletteContextualShortcuts(t *testing.T) {
+	tu := newTestTUI(t, nil)
+
+	panelCases := []struct {
+		name  string
+		focus tview.Primitive
+		want  map[string]string
+		hide  []string
+	}{
+		{
+			name:  "refList",
+			focus: tu.refList,
+			want: map[string]string{
+				"Pull current branch":        "p",
+				"Help":                       "",
+				"Checkout branch, tag or stash": "space",
+				"Delete branch, tag or stash":   "d",
+				"Copy ref name":                 "y",
+			},
+			hide: []string{"Delete worktree", "Reset branch to commit", "Show commit detail", "Discard file changes"},
+		},
+		{
+			name:  "worktreeList",
+			focus: tu.worktreeList,
+			want: map[string]string{
+				"Pull current branch": "p",
+				"Switch to worktree":  "space",
+				"Delete worktree":     "d",
+				"Copy worktree path":  "y",
+			},
+			hide: []string{"Delete branch, tag or stash", "Copy ref name", "Reset branch to commit"},
+		},
+		{
+			name:  "commitList",
+			focus: tu.commitList,
+			want: map[string]string{
+				"Pull current branch":    "p",
+				"Reset branch to commit": "shift + r",
+				"Show only my commits":   "shift + m",
+				"Copy commit":            "y",
+			},
+			hide: []string{"Show commit detail", "Delete branch, tag or stash", "Open commit file"},
+		},
+		{
+			name:  "commitInfo",
+			focus: tu.commitInfo,
+			want: map[string]string{
+				"Pull current branch": "p",
+				"Show commit detail":  "space",
+			},
+			hide: []string{"Reset branch to commit", "Copy commit", "Delete branch, tag or stash"},
+		},
+		{
+			name:  "fileList",
+			focus: tu.fileList,
+			want: map[string]string{
+				"Pull current branch":     "p",
+				"Open commit file":        "o",
+				"Show commit file history": "h",
+				"Copy commit file path":   "y",
+			},
+			hide: []string{"Open local file", "Reset branch to commit", "Delete branch, tag or stash"},
+		},
+		{
+			name:  "changeList",
+			focus: tu.changeList,
+			want: map[string]string{
+				"Pull current branch":  "p",
+				"Stage file":           "space",
+				"Unstage file":         "space",
+				"Discard file changes": "d",
+				"Copy local file path": "y",
+			},
+			hide: []string{"Open commit file", "Delete branch, tag or stash", "Delete worktree"},
+		},
+		{
+			name:  "nil",
+			focus: nil,
+			want: map[string]string{
+				"Pull current branch": "p",
+				"Quit":                "q",
+				"Help":                "",
+			},
+			hide: []string{"Delete branch, tag or stash", "Reset branch to commit", "Show commit detail", "Stage file"},
+		},
+	}
+
+	for _, tc := range panelCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tu.app.SetFocus(tc.focus)
+			commands := tu.paletteCommands()
+			for label, want := range tc.want {
+				if got := findPaletteCommand(t, commands, label).shortcut; got != want {
+					t.Errorf("shortcut(%q) = %q, want %q", label, got, want)
+				}
+			}
+			for _, label := range tc.hide {
+				if got := findPaletteCommand(t, commands, label).shortcut; got != "" {
+					t.Errorf("shortcut(%q) = %q, want empty when focus is %s", label, got, tc.name)
+				}
+			}
+		})
+	}
+
+	// 验证真实 openPalette() 流程在焦点切换进面板输入前就按当前焦点生成快捷键。
+	tu.app.SetFocus(tu.refList)
+	tu.openPalette()
+	entryShortcut := func(label string) string {
+		for _, entry := range tu.paletteState.entries() {
+			if entry.item.label == label {
+				return entry.item.shortcut
+			}
+		}
+		t.Fatalf("entry %q not found", label)
+		return ""
+	}
+	if got := entryShortcut("Delete branch, tag or stash"); got != "d" {
+		t.Errorf("openPalette Delete branch shortcut = %q, want d", got)
+	}
+	if got := entryShortcut("Delete worktree"); got != "" {
+		t.Errorf("openPalette Delete worktree shortcut = %q, want empty", got)
+	}
+	tu.closePalette()
+}

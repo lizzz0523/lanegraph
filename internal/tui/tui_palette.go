@@ -190,6 +190,17 @@ func (t *TUI) paletteCommands() []paletteItem {
 		return canLocalFiles() && t.tasks.change != nil && !t.tasks.busy()
 	}
 
+	focus := t.returnFocus
+	if focus == nil && t.app != nil {
+		focus = t.app.GetFocus()
+	}
+	shortcutFor := func(target tview.Primitive, key rune) string {
+		if target != nil && focus == target {
+			return keyLabel(key)
+		}
+		return ""
+	}
+
 	commands := []paletteItem{
 		{label: "Help", execute: t.openHelp},
 		{label: "Quit", shortcut: keyLabel(keymap.quit), execute: t.quit},
@@ -214,7 +225,7 @@ func (t *TUI) paletteCommands() []paletteItem {
 		}},
 		{
 			label:     "Checkout branch, tag or stash",
-			shortcut:  keyLabel(keymap.refPrimary),
+			shortcut:  shortcutFor(t.refList, keymap.refPrimary),
 			available: canCheckout,
 			children: func() []paletteItem {
 				return t.paletteRefItems(true, true, true, false, func(node *tview.TreeNode) {
@@ -228,7 +239,7 @@ func (t *TUI) paletteCommands() []paletteItem {
 		},
 		{
 			label:     "Delete branch, tag or stash",
-			shortcut:  keyLabel(keymap.refDelete),
+			shortcut:  shortcutFor(t.refList, keymap.refDelete),
 			available: canDelete,
 			children: func() []paletteItem {
 				return t.paletteRefItems(true, true, true, false, t.deleteRef)
@@ -236,7 +247,7 @@ func (t *TUI) paletteCommands() []paletteItem {
 		},
 		{
 			label:     "Rename branch or tag",
-			shortcut:  keyLabel(keymap.refRename),
+			shortcut:  shortcutFor(t.refList, keymap.refRename),
 			available: canRename,
 			children: func() []paletteItem {
 				return t.paletteRefItems(true, true, false, true, t.renameRef)
@@ -244,7 +255,7 @@ func (t *TUI) paletteCommands() []paletteItem {
 		},
 		{
 			label:     "Fast-forward branch",
-			shortcut:  keyLabel(keymap.refFastForward),
+			shortcut:  shortcutFor(t.refList, keymap.refFastForward),
 			available: canSync,
 			children: func() []paletteItem {
 				return t.paletteRefItems(true, false, false, true, t.fastForwardBranch)
@@ -252,7 +263,7 @@ func (t *TUI) paletteCommands() []paletteItem {
 		},
 		{
 			label:    "Include branch commits",
-			shortcut: keyLabel(keymap.refInclude),
+			shortcut: shortcutFor(t.refList, keymap.refInclude),
 			children: func() []paletteItem {
 				return t.paletteRefItems(true, false, false, false, func(node *tview.TreeNode) {
 					t.toggleRefSelection(node, core.RefSelectInclude)
@@ -261,7 +272,7 @@ func (t *TUI) paletteCommands() []paletteItem {
 		},
 		{
 			label:    "Exclude branch commits",
-			shortcut: keyLabel(keymap.refExclude),
+			shortcut: shortcutFor(t.refList, keymap.refExclude),
 			children: func() []paletteItem {
 				return t.paletteRefItems(true, false, false, false, func(node *tview.TreeNode) {
 					t.toggleRefSelection(node, core.RefSelectExclude)
@@ -270,7 +281,7 @@ func (t *TUI) paletteCommands() []paletteItem {
 		},
 		{
 			label:     "Create worktree from branch",
-			shortcut:  keyLabel(keymap.refWorktree),
+			shortcut:  shortcutFor(t.refList, keymap.refWorktree),
 			available: canCreate,
 			children: func() []paletteItem {
 				return t.paletteRefItems(true, false, false, true, t.createWorktreeFromBranch)
@@ -278,14 +289,14 @@ func (t *TUI) paletteCommands() []paletteItem {
 		},
 		{
 			label:    "Copy ref name",
-			shortcut: keyLabel(keymap.copy),
+			shortcut: shortcutFor(t.refList, keymap.copy),
 			children: func() []paletteItem {
 				return t.paletteRefItems(true, true, true, false, t.copyRef)
 			},
 		},
 		{
 			label:     "Switch to worktree",
-			shortcut:  keyLabel(keymap.worktreeSwitch),
+			shortcut:  shortcutFor(t.worktreeList, keymap.worktreeSwitch),
 			available: canSwitchWorktree,
 			children: func() []paletteItem {
 				return t.paletteWorktreeItems(func(worktree core.Worktree) bool {
@@ -295,7 +306,7 @@ func (t *TUI) paletteCommands() []paletteItem {
 		},
 		{
 			label:     "Delete worktree",
-			shortcut:  keyLabel(keymap.worktreeDelete),
+			shortcut:  shortcutFor(t.worktreeList, keymap.worktreeDelete),
 			available: canDelete,
 			children: func() []paletteItem {
 				return t.paletteWorktreeItems(func(worktree core.Worktree) bool {
@@ -308,7 +319,7 @@ func (t *TUI) paletteCommands() []paletteItem {
 		},
 		{
 			label:     "Lock or unlock worktree",
-			shortcut:  keyLabel(keymap.worktreeLock),
+			shortcut:  shortcutFor(t.worktreeList, keymap.worktreeLock),
 			available: canLockWorktree,
 			children: func() []paletteItem {
 				return t.paletteWorktreeItems(func(worktree core.Worktree) bool {
@@ -321,56 +332,56 @@ func (t *TUI) paletteCommands() []paletteItem {
 		},
 		{
 			label:    "Copy worktree path",
-			shortcut: keyLabel(keymap.copy),
+			shortcut: shortcutFor(t.worktreeList, keymap.copy),
 			children: func() []paletteItem {
 				return t.paletteWorktreeItems(nil, t.copyWorktree)
 			},
 		},
 		{
 			label:     "Reset branch to commit",
-			shortcut:  keyLabel(keymap.commitReset),
+			shortcut:  shortcutFor(t.commitList, keymap.commitReset),
 			available: canCommit,
 			children:  func() []paletteItem { return t.paletteCommitItems(t.resetCommit) },
 		},
 		{
 			label:     "Rebase branch onto commit",
-			shortcut:  keyLabel(keymap.commitRebase),
+			shortcut:  shortcutFor(t.commitList, keymap.commitRebase),
 			available: canCommit,
 			children:  func() []paletteItem { return t.paletteCommitItems(t.rebaseCommit) },
 		},
 		{
 			label:     "Interactive rebase from commit",
-			shortcut:  keyLabel(keymap.commitInteractiveRebase),
+			shortcut:  shortcutFor(t.commitList, keymap.commitInteractiveRebase),
 			available: canCommit,
 			children:  func() []paletteItem { return t.paletteCommitItems(t.rebaseCommitInteractive) },
 		},
 		{
 			label:     "Reword commit",
-			shortcut:  keyLabel(keymap.commitReword),
+			shortcut:  shortcutFor(t.commitList, keymap.commitReword),
 			available: canCommit,
 			children:  func() []paletteItem { return t.paletteCommitItems(t.rewordCommit) },
 		},
 		{
 			label:     "Merge commit into branch",
-			shortcut:  keyLabel(keymap.commitMerge),
+			shortcut:  shortcutFor(t.commitList, keymap.commitMerge),
 			available: canCommit,
 			children:  func() []paletteItem { return t.paletteCommitItems(t.mergeCommit) },
 		},
 		{
 			label:     "Revert commit",
-			shortcut:  keyLabel(keymap.commitRevert),
+			shortcut:  shortcutFor(t.commitList, keymap.commitRevert),
 			available: canCommit,
 			children:  func() []paletteItem { return t.paletteCommitItems(t.revertCommit) },
 		},
 		{
 			label:     "Cherry-pick commit",
-			shortcut:  keyLabel(keymap.commitCherryPick),
+			shortcut:  shortcutFor(t.commitList, keymap.commitCherryPick),
 			available: canCommit,
 			children:  func() []paletteItem { return t.paletteCommitItems(t.cherryPickCommit) },
 		},
 		{
 			label:     "Create branch from commit",
-			shortcut:  keyLabel(keymap.commitBranch),
+			shortcut:  shortcutFor(t.commitList, keymap.commitBranch),
 			available: canCreate,
 			children: func() []paletteItem {
 				return t.paletteCommitItems(func(commit core.Commit) {
@@ -380,7 +391,7 @@ func (t *TUI) paletteCommands() []paletteItem {
 		},
 		{
 			label:     "Create tag from commit",
-			shortcut:  keyLabel(keymap.commitTag),
+			shortcut:  shortcutFor(t.commitList, keymap.commitTag),
 			available: canCreate,
 			children: func() []paletteItem {
 				return t.paletteCommitItems(func(commit core.Commit) {
@@ -390,70 +401,70 @@ func (t *TUI) paletteCommands() []paletteItem {
 		},
 		{
 			label:    "Show only my commits",
-			shortcut: keyLabel(keymap.commitOnlyMine),
+			shortcut: shortcutFor(t.commitList, keymap.commitOnlyMine),
 			execute:  t.toggleOnlyMine,
 		},
 		{
 			label:    "Copy commit",
-			shortcut: keyLabel(keymap.copy),
+			shortcut: shortcutFor(t.commitList, keymap.copy),
 			children: func() []paletteItem { return t.paletteCommitItems(t.copyCommit) },
 		},
 		{
 			label:    "Show commit detail",
-			shortcut: keyLabel(keymap.commitDetail),
+			shortcut: shortcutFor(t.commitInfo, keymap.commitDetail),
 			children: func() []paletteItem { return t.paletteCommitItems(t.openCommit) },
 		},
 		{
 			label:     "Open commit file",
-			shortcut:  keyLabel(keymap.fileOpen),
+			shortcut:  shortcutFor(t.fileList, keymap.fileOpen),
 			available: canCommitFiles,
 			children:  func() []paletteItem { return t.paletteFileItems(true, false, false, false, t.openFile) },
 		},
 		{
 			label:     "Show commit file history",
-			shortcut:  keyLabel(keymap.fileHistory),
+			shortcut:  shortcutFor(t.fileList, keymap.fileHistory),
 			available: canCommitFiles,
 			children:  func() []paletteItem { return t.paletteFileItems(true, false, false, false, t.openHistory) },
 		},
 		{
 			label:     "Copy commit file path",
-			shortcut:  keyLabel(keymap.copy),
+			shortcut:  shortcutFor(t.fileList, keymap.copy),
 			available: canCommitFiles,
 			children:  func() []paletteItem { return t.paletteFileItems(true, false, false, false, t.copyFilePath) },
 		},
 		{
 			label:     "Stage file",
-			shortcut:  keyLabel(keymap.changeStage),
+			shortcut:  shortcutFor(t.changeList, keymap.changeStage),
 			available: canLocalChange,
 			children:  func() []paletteItem { return t.paletteFileItems(false, true, false, false, t.toggleLocalChange) },
 		},
 		{
 			label:     "Unstage file",
-			shortcut:  keyLabel(keymap.changeStage),
+			shortcut:  shortcutFor(t.changeList, keymap.changeStage),
 			available: canLocalChange,
 			children:  func() []paletteItem { return t.paletteFileItems(false, false, true, false, t.toggleLocalChange) },
 		},
 		{
 			label:     "Discard file changes",
-			shortcut:  keyLabel(keymap.changeDiscard),
+			shortcut:  shortcutFor(t.changeList, keymap.changeDiscard),
 			available: canLocalChange,
 			children:  func() []paletteItem { return t.paletteFileItems(false, true, true, false, t.discardLocalChange) },
 		},
 		{
 			label:     "Open local file",
-			shortcut:  keyLabel(keymap.fileOpen),
+			shortcut:  shortcutFor(t.changeList, keymap.fileOpen),
 			available: canLocalFiles,
 			children:  func() []paletteItem { return t.paletteFileItems(false, true, true, true, t.openFile) },
 		},
 		{
 			label:     "Show local file history",
-			shortcut:  keyLabel(keymap.fileHistory),
+			shortcut:  shortcutFor(t.changeList, keymap.fileHistory),
 			available: canLocalFiles,
 			children:  func() []paletteItem { return t.paletteFileItems(false, true, true, true, t.openHistory) },
 		},
 		{
 			label:     "Copy local file path",
-			shortcut:  keyLabel(keymap.copy),
+			shortcut:  shortcutFor(t.changeList, keymap.copy),
 			available: canLocalFiles,
 			children:  func() []paletteItem { return t.paletteFileItems(false, true, true, true, t.copyChangePath) },
 		},
