@@ -136,6 +136,7 @@ type TUI struct {
 	rebaseState    *rebaseState  // interactive rebase 的业务状态
 	rewordState    *rewordState  // 单条 commit reword 的业务状态
 	historyState   *historyState // 文件历史弹窗的业务状态
+	paletteState   *paletteState // 命令面板的业务状态
 	helpVisible    bool          // 快捷键帮助弹窗是否正在显示
 	promptVisible  bool          // 确认弹窗是否正在显示
 	rebaseVisible  bool          // interactive rebase 弹窗是否正在显示

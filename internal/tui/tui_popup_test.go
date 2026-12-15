@@ -143,7 +143,7 @@ func TestCommandPalettePopupLifecycleAndExecution(t *testing.T) {
 	tu.app.SetFocus(tu.commitList)
 
 	tu.openPalette()
-	if !tu.paletteVisible || tu.paletteView == nil || !tu.popupVisible() {
+	if !tu.paletteVisible || tu.paletteView == nil || tu.paletteState == nil || !tu.popupVisible() {
 		t.Fatal("openPalette did not open palette popup")
 	}
 	if !tu.root.HasPage("palette") || !tu.root.HasPage("palette-backdrop") {
@@ -164,16 +164,16 @@ func TestCommandPalettePopupLifecycleAndExecution(t *testing.T) {
 
 	// 输入过滤 q 仍保持面板打开，只留下 Quit 命令。
 	tu.paletteView.input.SetText("q", false)
-	if !tu.paletteVisible || len(tu.paletteView.top().filtered) != 1 {
-		t.Fatalf("typing q closed palette or did not filter: visible=%v filtered=%v", tu.paletteVisible, tu.paletteView.top().filtered)
+	if !tu.paletteVisible || len(tu.paletteState.top().filtered) != 1 {
+		t.Fatalf("typing q closed palette or did not filter: visible=%v filtered=%v", tu.paletteVisible, tu.paletteState.top().filtered)
 	}
-	if desc := tu.paletteView.top().items[tu.paletteView.top().filtered[0]].label; desc != "Quit" {
+	if desc := tu.paletteState.top().items[tu.paletteState.top().filtered[0]].label; desc != "Quit" {
 		t.Errorf("filter q matched %q, want Quit", desc)
 	}
 
 	// 关闭后移除页面并恢复打开前的焦点。
 	tu.closePalette()
-	if tu.paletteVisible || tu.paletteView != nil || tu.root.HasPage("palette") || tu.root.HasPage("palette-backdrop") {
+	if tu.paletteVisible || tu.paletteView != nil || tu.paletteState != nil || tu.root.HasPage("palette") || tu.root.HasPage("palette-backdrop") {
 		t.Error("closePalette did not clear palette state/pages")
 	}
 	if !tu.commitList.HasFocus() {
@@ -185,10 +185,10 @@ func TestCommandPalettePopupLifecycleAndExecution(t *testing.T) {
 	// commit tab 下 Toggle amend 不可用：Enter 不执行也不关闭面板。
 	tu.openPalette()
 	tu.paletteView.input.SetText("amend", false)
-	if len(tu.paletteView.top().filtered) != 1 {
-		t.Fatalf("amend filter = %v, want one command", tu.paletteView.top().filtered)
+	if len(tu.paletteState.top().filtered) != 1 {
+		t.Fatalf("amend filter = %v, want one command", tu.paletteState.top().filtered)
 	}
-	amendCommand := tu.paletteView.top().items[tu.paletteView.top().filtered[0]]
+	amendCommand := tu.paletteState.top().items[tu.paletteState.top().filtered[0]]
 	if amendCommand.available == nil || amendCommand.available() {
 		t.Fatal("Toggle amend should be unavailable on commit tab")
 	}
@@ -334,8 +334,8 @@ func TestCommandPaletteSidebarTargets(t *testing.T) {
 	tu.openPalette()
 	tu.paletteView.input.SetText("Include branch commits", false)
 	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
-	if len(tu.paletteView.stack) != 2 {
-		t.Fatalf("include did not enter target level, depth=%d", len(tu.paletteView.stack))
+	if tu.paletteState.depth() != 2 {
+		t.Fatalf("include did not enter target level, depth=%d", tu.paletteState.depth())
 	}
 	tu.paletteView.input.SetText("feat", false)
 	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
@@ -362,11 +362,11 @@ func TestCommandPaletteSidebarTargets(t *testing.T) {
 	tu.paletteView.input.SetText("Delete", false)
 	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
 	tu.paletteBack()
-	if !tu.paletteVisible || len(tu.paletteView.stack) != 1 || tu.paletteView.input.GetText() != "Delete" {
-		t.Errorf("back to command level: visible=%v depth=%d input=%q", tu.paletteVisible, len(tu.paletteView.stack), tu.paletteView.input.GetText())
+	if !tu.paletteVisible || tu.paletteState.depth() != 1 || tu.paletteView.input.GetText() != "Delete" {
+		t.Errorf("back to command level: visible=%v depth=%d input=%q", tu.paletteVisible, tu.paletteState.depth(), tu.paletteView.input.GetText())
 	}
 	tu.paletteBack()
-	if tu.paletteVisible || tu.paletteView != nil {
+	if tu.paletteVisible || tu.paletteView != nil || tu.paletteState != nil {
 		t.Error("second back did not close palette")
 	}
 }
@@ -444,8 +444,8 @@ func TestCommandPaletteWorktreeTargets(t *testing.T) {
 	tu.openPalette()
 	tu.paletteView.input.SetText("Delete worktree", false)
 	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
-	if len(tu.paletteView.stack) != 2 {
-		t.Fatalf("delete worktree did not enter target level, depth=%d", len(tu.paletteView.stack))
+	if tu.paletteState.depth() != 2 {
+		t.Fatalf("delete worktree did not enter target level, depth=%d", tu.paletteState.depth())
 	}
 	tu.paletteView.input.SetText("repo-feat", false)
 	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
@@ -518,8 +518,8 @@ func TestCommandPaletteCommitTargets(t *testing.T) {
 	tu.openPalette()
 	tu.paletteView.input.SetText("Reset branch to commit", false)
 	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
-	if len(tu.paletteView.stack) != 2 {
-		t.Fatalf("reset did not enter target level, depth=%d", len(tu.paletteView.stack))
+	if tu.paletteState.depth() != 2 {
+		t.Fatalf("reset did not enter target level, depth=%d", tu.paletteState.depth())
 	}
 	tu.paletteView.input.SetText("second commit", false)
 	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
