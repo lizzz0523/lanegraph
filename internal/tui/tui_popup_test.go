@@ -104,12 +104,10 @@ func TestFixWideOverlaps(t *testing.T) {
 	for _, bgSynced := range []bool{false, true} {
 		sim := newTestScreen(t, 12, 3)
 		var s tcell.Screen = sim
-		wantDimStyle := backdropDimStyle
 		if bgSynced {
 			ts := &tuiScreen{Screen: sim}
 			ts.bgSynced.Store(true)
 			s = ts
-			wantDimStyle = backdropDimStyle.Background(tcell.ColorDefault)
 		}
 
 		panelStyle := tcell.StyleDefault.Foreground(colorText.cell).Background(colorPanel.cell)
@@ -138,8 +136,8 @@ func TestFixWideOverlaps(t *testing.T) {
 		if r, _ := cellAt(s, 0, 1); r != '先' {
 			t.Errorf("bgSynced=%v: uncovered backdrop wide cell = %q, want '先'", bgSynced, r)
 		}
-		if r, st := cellAt(s, 2, 1); r != ' ' || st != wantDimStyle {
-			t.Errorf("bgSynced=%v: half-covered backdrop wide cell = (%q, %v), want (' ', %v)", bgSynced, r, st, wantDimStyle)
+		if r, st := cellAt(s, 2, 1); r != ' ' || st != backdropDimStyle {
+			t.Errorf("bgSynced=%v: half-covered backdrop wide cell = (%q, %v), want (' ', %v)", bgSynced, r, st, backdropDimStyle)
 		}
 		r, _ := cellAt(s, 3, 1)
 		if bg := cellBG(s, 3, 1); r != ' ' || bg != colorPanel.cell {
