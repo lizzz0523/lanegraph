@@ -471,7 +471,7 @@ func TestTUICopyScenarios(t *testing.T) {
 		t.Errorf("copied ref = %q, want feat/ui", got)
 	}
 
-	// 3. Commit 复制（"短hash subject"）及空列表选中项兜底。
+	// 3. Commit 复制（"短hash subject"）、空 commit 防护及空列表选中项兜底。
 	commit, ok := tu.selectedCommit()
 	if !ok {
 		t.Fatal("selectedCommit returned false for non-empty commit list")
@@ -482,6 +482,13 @@ func TestTUICopyScenarios(t *testing.T) {
 	}
 	if got := tu.statusBar.GetText(true); got != "copied abcdef1" {
 		t.Errorf("commit copy status = %q, want 'copied abcdef1'", got)
+	}
+	tu.copyCommit(core.Commit{})
+	if got := tu.statusBar.GetText(true); got != "nothing to copy" {
+		t.Errorf("empty commit copy status = %q, want nothing to copy", got)
+	}
+	if got := readClipboard(t, screen); got != "abcdef1 feat: copy support" {
+		t.Errorf("empty commit should not overwrite clipboard, got %q", got)
 	}
 	tu.Commits = nil
 	if _, ok := tu.selectedCommit(); ok {

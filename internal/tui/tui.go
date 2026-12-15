@@ -676,7 +676,7 @@ func (t *TUI) copyRef(node *tview.TreeNode) {
 
 // copyCommit 复制 commit 的短 hash 和提交信息。
 func (t *TUI) copyCommit(commit core.Commit) {
-	if !t.clipboard.copy(commit.ShortHash() + " " + commit.Subject) {
+	if commit.Hash == "" || !t.clipboard.copy(commit.ShortHash()+" "+commit.Subject) {
 		t.statusDone("copy", "nothing to copy")
 		return
 	}
