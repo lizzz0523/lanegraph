@@ -507,6 +507,16 @@ func TestCommandPaletteCommitTargets(t *testing.T) {
 		"Commit: 1111111 first commit",
 	})
 
+	// 只读操作（Copy commit / Show commit detail）与快捷键一致，包含 stash 行。
+	wantWithStash := []string{
+		"Stash: stash00 wip local changes",
+		"Commit: 3333333 third commit",
+		"Commit: 2222222 second commit",
+		"Commit: 1111111 first commit",
+	}
+	assertSameElements(t, "copy commit targets", paletteTargetLabels(t, findPaletteCommand(t, commands, "Copy commit")), wantWithStash)
+	assertSameElements(t, "commit detail targets", paletteTargetLabels(t, findPaletteCommand(t, commands, "Show commit detail")), wantWithStash)
+
 	// Show only my commits 是直接命令，不进入二级列表。
 	if findPaletteCommand(t, commands, "Show only my commits").children != nil {
 		t.Error("Show only my commits should be a direct command")
@@ -541,6 +551,28 @@ func TestCommandPaletteCommitTargets(t *testing.T) {
 	}
 	if view, ok := tu.app.GetFocus().(*textView); !ok || !strings.Contains(view.GetText(true), c2.Hash) {
 		t.Errorf("commit detail view did not render %s", c2.Hash)
+	}
+	tu.closeCommit()
+
+	// 通过二级选择复制 stash 行并查看 stash 详情。
+	screen := newTestScreen(t, 80, 20)
+	tu.setupClipboard(screen)
+	tu.app.SetFocus(tu.commitList)
+	openAndRunPalette(t, tu, "Copy commit", "wip local changes")
+	if tu.paletteVisible {
+		t.Fatal("copy stash commit did not close palette")
+	}
+	if got := readClipboard(t, screen); got != "stash00 wip local changes" {
+		t.Errorf("copied stash commit = %q, want 'stash00 wip local changes'", got)
+	}
+
+	openAndRunPalette(t, tu, "Show commit detail", "wip local changes")
+	if tu.paletteVisible || !tu.commitVisible || !tu.root.HasPage("commit") {
+		t.Fatalf("show stash commit detail: palette=%v commit=%v page=%v",
+			tu.paletteVisible, tu.commitVisible, tu.root.HasPage("commit"))
+	}
+	if view, ok := tu.app.GetFocus().(*textView); !ok || !strings.Contains(view.GetText(true), "stash00000") {
+		t.Errorf("stash commit detail view did not render stash00000")
 	}
 	tu.closeCommit()
 }

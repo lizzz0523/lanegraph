@@ -341,50 +341,50 @@ func (t *TUI) paletteCommands() []paletteItem {
 			label:     "Reset branch to commit",
 			shortcut:  shortcutFor(t.commitList, keymap.commitReset),
 			available: canCommit,
-			children:  func() []paletteItem { return t.paletteCommitItems(t.resetCommit) },
+			children:  func() []paletteItem { return t.paletteCommitItems(false, t.resetCommit) },
 		},
 		{
 			label:     "Rebase branch onto commit",
 			shortcut:  shortcutFor(t.commitList, keymap.commitRebase),
 			available: canCommit,
-			children:  func() []paletteItem { return t.paletteCommitItems(t.rebaseCommit) },
+			children:  func() []paletteItem { return t.paletteCommitItems(false, t.rebaseCommit) },
 		},
 		{
 			label:     "Interactive rebase from commit",
 			shortcut:  shortcutFor(t.commitList, keymap.commitInteractiveRebase),
 			available: canCommit,
-			children:  func() []paletteItem { return t.paletteCommitItems(t.rebaseCommitInteractive) },
+			children:  func() []paletteItem { return t.paletteCommitItems(false, t.rebaseCommitInteractive) },
 		},
 		{
 			label:     "Reword commit",
 			shortcut:  shortcutFor(t.commitList, keymap.commitReword),
 			available: canCommit,
-			children:  func() []paletteItem { return t.paletteCommitItems(t.rewordCommit) },
+			children:  func() []paletteItem { return t.paletteCommitItems(false, t.rewordCommit) },
 		},
 		{
 			label:     "Merge commit into branch",
 			shortcut:  shortcutFor(t.commitList, keymap.commitMerge),
 			available: canCommit,
-			children:  func() []paletteItem { return t.paletteCommitItems(t.mergeCommit) },
+			children:  func() []paletteItem { return t.paletteCommitItems(false, t.mergeCommit) },
 		},
 		{
 			label:     "Revert commit",
 			shortcut:  shortcutFor(t.commitList, keymap.commitRevert),
 			available: canCommit,
-			children:  func() []paletteItem { return t.paletteCommitItems(t.revertCommit) },
+			children:  func() []paletteItem { return t.paletteCommitItems(false, t.revertCommit) },
 		},
 		{
 			label:     "Cherry-pick commit",
 			shortcut:  shortcutFor(t.commitList, keymap.commitCherryPick),
 			available: canCommit,
-			children:  func() []paletteItem { return t.paletteCommitItems(t.cherryPickCommit) },
+			children:  func() []paletteItem { return t.paletteCommitItems(false, t.cherryPickCommit) },
 		},
 		{
 			label:     "Create branch from commit",
 			shortcut:  shortcutFor(t.commitList, keymap.commitBranch),
 			available: canCreate,
 			children: func() []paletteItem {
-				return t.paletteCommitItems(func(commit core.Commit) {
+				return t.paletteCommitItems(false, func(commit core.Commit) {
 					t.createRef(opCreateBranch, &commit)
 				})
 			},
@@ -394,7 +394,7 @@ func (t *TUI) paletteCommands() []paletteItem {
 			shortcut:  shortcutFor(t.commitList, keymap.commitTag),
 			available: canCreate,
 			children: func() []paletteItem {
-				return t.paletteCommitItems(func(commit core.Commit) {
+				return t.paletteCommitItems(false, func(commit core.Commit) {
 					t.createRef(opCreateTag, &commit)
 				})
 			},
@@ -407,12 +407,12 @@ func (t *TUI) paletteCommands() []paletteItem {
 		{
 			label:    "Copy commit",
 			shortcut: shortcutFor(t.commitList, keymap.copy),
-			children: func() []paletteItem { return t.paletteCommitItems(t.copyCommit) },
+			children: func() []paletteItem { return t.paletteCommitItems(true, t.copyCommit) },
 		},
 		{
 			label:    "Show commit detail",
 			shortcut: shortcutFor(t.commitInfo, keymap.commitDetail),
-			children: func() []paletteItem { return t.paletteCommitItems(t.openCommit) },
+			children: func() []paletteItem { return t.paletteCommitItems(true, t.openCommit) },
 		},
 		{
 			label:     "Open commit file",
@@ -532,8 +532,8 @@ func (t *TUI) paletteWorktreeItems(keep func(core.Worktree) bool, run func(*tvie
 	return items
 }
 
-// paletteCommitItems 将当前提交列表中的非 stash 提交包装为下一级条目。
-func (t *TUI) paletteCommitItems(run func(core.Commit)) []paletteItem {
+// paletteCommitItems 将当前提交列表中的提交包装为下一级条目；stashes 为 false 时跳过 stash 行。
+func (t *TUI) paletteCommitItems(stashes bool, run func(core.Commit)) []paletteItem {
 	style := func(label string) string {
 		prefix, rest, _ := strings.Cut(label, ": ")
 		hash, subject, _ := strings.Cut(rest, " ")
@@ -546,13 +546,16 @@ func (t *TUI) paletteCommitItems(run func(core.Commit)) []paletteItem {
 
 	items := make([]paletteItem, 0, len(t.Commits))
 	for _, commit := range t.Commits {
-		if commit.IsStash() {
+		if commit.IsStash() && !stashes {
 			continue
 		}
-		commit := commit
+		prefix := "Commit"
+		if commit.IsStash() {
+			prefix = "Stash"
+		}
 		hash := commit.ShortHash()
 		items = append(items, paletteItem{
-			label:      "Commit: " + hash + " " + commit.Subject,
+			label:      prefix + ": " + hash + " " + commit.Subject,
 			labelStyle: style,
 			execute:    func() { run(commit) },
 		})
