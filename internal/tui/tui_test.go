@@ -450,23 +450,22 @@ func TestTUICopyScenarios(t *testing.T) {
 	})
 	tu.setupClipboard(screen)
 
-	// 1. Worktree 路径复制与非 worktree 兜底。
-	tu.copyWorktree(nil)
-	tu.copyWorktree(tview.NewTreeNode("not-wt"))
+	// 1. Worktree 路径复制与空目标兜底。
+	tu.copyWorktree(core.Worktree{})
 	if got := tu.statusBar.GetText(true); got != "nothing to copy" {
-		t.Errorf("non-worktree status = %q, want nothing to copy", got)
+		t.Errorf("empty worktree status = %q, want nothing to copy", got)
 	}
-	tu.copyWorktree(tview.NewTreeNode("wt").SetReference(core.Worktree{Path: "/tmp/wt-main"}))
+	tu.copyWorktree(core.Worktree{Path: "/tmp/wt-main"})
 	if got := readClipboard(t, screen); got != "/tmp/wt-main" {
 		t.Errorf("copied worktree = %q, want /tmp/wt-main", got)
 	}
 
-	// 2. Ref 复制（分支有效、目录无效）。
-	tu.copyRef(tview.NewTreeNode("dir").SetReference(folder{key: "feat", name: "feat"}))
+	// 2. Ref 复制（分支有效、空目标兜底）。
+	tu.copyRef(refTarget{})
 	if got := tu.statusBar.GetText(true); got != "nothing to copy" {
-		t.Errorf("folder ref status = %q, want nothing to copy", got)
+		t.Errorf("empty ref status = %q, want nothing to copy", got)
 	}
-	tu.copyRef(tview.NewTreeNode("branch").SetReference(core.Branch{Name: "feat/ui"}))
+	tu.copyRef(branchTarget(core.Branch{Name: "feat/ui"}))
 	if got := readClipboard(t, screen); got != "feat/ui" {
 		t.Errorf("copied ref = %q, want feat/ui", got)
 	}

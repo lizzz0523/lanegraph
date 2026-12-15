@@ -649,12 +649,8 @@ func (t *TUI) setTabStyle(button *tview.Button, active bool) {
 // MARK: copy
 
 // copyWorktree 复制选中 worktree 的完整路径。
-func (t *TUI) copyWorktree(node *tview.TreeNode) {
-	if node == nil {
-		return
-	}
-	worktree, ok := node.GetReference().(core.Worktree)
-	if !ok || !t.clipboard.copy(worktree.Path) {
+func (t *TUI) copyWorktree(worktree core.Worktree) {
+	if worktree.Path == "" || !t.clipboard.copy(worktree.Path) {
 		t.statusDone("copy", "nothing to copy")
 		return
 	}
@@ -662,12 +658,9 @@ func (t *TUI) copyWorktree(node *tview.TreeNode) {
 }
 
 // copyRef 复制选中引用的完整名字。
-func (t *TUI) copyRef(node *tview.TreeNode) {
-	if node == nil {
-		return
-	}
-	name := refName(node)
-	if !t.clipboard.copy(name) {
+func (t *TUI) copyRef(target refTarget) {
+	name := target.name()
+	if name == "" || !t.clipboard.copy(name) {
 		t.statusDone("copy", "nothing to copy")
 		return
 	}

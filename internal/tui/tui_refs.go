@@ -30,10 +30,8 @@ func (t *TUI) refreshWorktrees(selected string) {
 
 	// 重建前记下光标所在的 worktree，刷新后按路径恢复，避免总是跳回主工作区。
 	if selected == "" {
-		if node := t.worktreeList.GetCurrentNode(); node != nil {
-			if worktree, ok := node.GetReference().(core.Worktree); ok {
-				selected = worktree.Path
-			}
+		if worktree, ok := worktreeFromNode(t.worktreeList.GetCurrentNode()); ok {
+			selected = worktree.Path
 		}
 	}
 
@@ -60,11 +58,7 @@ func (t *TUI) refreshWorktrees(selected string) {
 }
 
 // switchWorktree 把仓库上下文切到选中的 linked worktree。
-func (t *TUI) switchWorktree(node *tview.TreeNode) {
-	worktree, ok := node.GetReference().(core.Worktree)
-	if !ok {
-		return
-	}
+func (t *TUI) switchWorktree(worktree core.Worktree) {
 	if worktree.Current || t.tasks.busy() {
 		return
 	}
@@ -78,12 +72,8 @@ func (t *TUI) switchWorktree(node *tview.TreeNode) {
 
 // deleteWorktree 先弹窗确认，再删除 linked worktree。
 // 主工作区不能删除；删除当前工作区时由切换任务先删再一次性切到主工作区。
-func (t *TUI) deleteWorktree(node *tview.TreeNode) {
+func (t *TUI) deleteWorktree(worktree core.Worktree) {
 	if t.tasks.delete == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
-		return
-	}
-	worktree, ok := node.GetReference().(core.Worktree)
-	if !ok {
 		return
 	}
 	if len(t.Worktrees) == 0 {
@@ -120,7 +110,7 @@ func (t *TUI) deleteWorktree(node *tview.TreeNode) {
 			if worktree.Current {
 				t.executeWorktreeSwitch(mainPath, worktree)
 			} else {
-				t.executeDelete(node, false)
+				t.executeDeleteWorktree(worktree, false)
 			}
 		})
 
@@ -128,12 +118,8 @@ func (t *TUI) deleteWorktree(node *tview.TreeNode) {
 }
 
 // toggleWorktreeLock 锁定或解锁选中的 linked worktree；主工作区不能 lock。
-func (t *TUI) toggleWorktreeLock(node *tview.TreeNode) {
+func (t *TUI) toggleWorktreeLock(worktree core.Worktree) {
 	if t.tasks.worktreeLock == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
-		return
-	}
-	worktree, ok := node.GetReference().(core.Worktree)
-	if !ok {
 		return
 	}
 	if len(t.Worktrees) > 0 && worktree.Path == t.Worktrees[0].Path {
@@ -189,22 +175,22 @@ func (t *TUI) toggleRefFolder(node *tview.TreeNode) {
 	t.refFolderExpanded[folder.key] = expanded
 }
 
-// toggleRefInclude 切换当前分支是否只看其提交；标签和目录不可选。
-func (t *TUI) toggleRefInclude(node *tview.TreeNode) {
-	t.toggleRefSelection(node, core.RefSelectInclude)
+// toggleRefInclude 切换当前分支是否只看其提交；非分支目标忽略。
+func (t *TUI) toggleRefInclude(target refTarget) {
+	t.toggleRefSelection(target, core.RefSelectInclude)
 }
 
-// toggleRefExclude 切换当前分支是否屏蔽其提交；标签和目录不可选。
-func (t *TUI) toggleRefExclude(node *tview.TreeNode) {
-	t.toggleRefSelection(node, core.RefSelectExclude)
+// toggleRefExclude 切换当前分支是否屏蔽其提交；非分支目标忽略。
+func (t *TUI) toggleRefExclude(target refTarget) {
+	t.toggleRefSelection(target, core.RefSelectExclude)
 }
 
 // toggleRefSelection 把分支切换到 mode；已经是 mode 时取消选择。
-func (t *TUI) toggleRefSelection(node *tview.TreeNode, mode core.RefSelectMode) {
-	branch, ok := node.GetReference().(core.Branch)
-	if !ok {
+func (t *TUI) toggleRefSelection(target refTarget, mode core.RefSelectMode) {
+	if target.branch == nil {
 		return
 	}
+	branch := *target.branch
 	if t.RefSelection[branch.Name] == mode {
 		delete(t.RefSelection, branch.Name)
 	} else {
@@ -218,13 +204,13 @@ func (t *TUI) toggleRefSelection(node *tview.TreeNode, mode core.RefSelectMode) 
 	t.setCommits(t.displayCommits())
 }
 
-// checkoutRef 对选中的分支或标签执行 checkout：
+// checkoutRef 对目标分支或标签执行 checkout：
 // 本地分支直接切换；远端分支切换到同名本地分支，不存在时创建跟踪分支；标签进入 detached HEAD。
-func (t *TUI) checkoutRef(node *tview.TreeNode) {
+func (t *TUI) checkoutRef(target refTarget) {
 	if t.tasks.checkout == nil || t.tasks.busy() {
 		return
 	}
-	t.executeCheckout(node)
+	t.executeCheckout(target)
 }
 
 // pushStash 弹出 stash 表单，让用户填写说明并选择是否包含未跟踪文件。
@@ -279,15 +265,11 @@ func (t *TUI) pushStash() {
 }
 
 // applyStash 把选中的 stash 应用到工作区；stash 应用后仍保留在列表里。
-func (t *TUI) applyStash(node *tview.TreeNode) {
-	if t.tasks.apply == nil || t.tasks.busy() {
+func (t *TUI) applyStash(target refTarget) {
+	if target.stash == nil || t.tasks.apply == nil || t.tasks.busy() {
 		return
 	}
-	stash, ok := node.GetReference().(core.Stash)
-	if !ok {
-		return
-	}
-	t.executeApply(stash)
+	t.executeApply(*target.stash)
 }
 
 // syncBranch 拉取当前分支、推送当前分支或拉取远端引用；写操作同一时间只允许一个。
@@ -299,15 +281,14 @@ func (t *TUI) syncBranch(op syncOp) {
 }
 
 // fastForwardBranch 把选中的本地分支快进到它的 upstream；远端分支和标签不处理。
-func (t *TUI) fastForwardBranch(node *tview.TreeNode) {
+func (t *TUI) fastForwardBranch(target refTarget) {
 	if t.tasks.sync == nil || t.tasks.busy() {
 		return
 	}
-	branch, ok := node.GetReference().(core.Branch)
-	if !ok || branch.Remote {
+	if target.branch == nil || target.branch.Remote {
 		return
 	}
-	t.executeFastForward(branch)
+	t.executeFastForward(*target.branch)
 }
 
 // createRef 弹出输入框，创建分支或标签。
@@ -359,9 +340,9 @@ func (t *TUI) createRef(op createOp, commit *core.Commit) {
 }
 
 // createWorktreeFromBranch 从选中的 branch 创建 worktree。
-func (t *TUI) createWorktreeFromBranch(node *tview.TreeNode) {
-	if branch, ok := node.GetReference().(core.Branch); ok {
-		t.createWorktree(&branch)
+func (t *TUI) createWorktreeFromBranch(target refTarget) {
+	if target.branch != nil {
+		t.createWorktree(target.branch)
 	}
 }
 
@@ -433,36 +414,39 @@ func (t *TUI) createWorktree(target *core.Branch) {
 }
 
 // deleteRef 先弹窗确认，再删除选中的本地分支、远端分支、标签或 stash。
-func (t *TUI) deleteRef(node *tview.TreeNode) {
+func (t *TUI) deleteRef(target refTarget) {
 	if t.tasks.delete == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
 		return
 	}
 
 	buttons := []string{"Cancel", "Delete"}
 	var message string
-	switch ref := node.GetReference().(type) {
-	case core.Branch:
+	switch {
+	case target.branch != nil:
+		branch := *target.branch
 		// 当前分支无法删除，直接拒绝，不必弹窗后再让 git 报错。
-		if isBranchHead(ref, t.HeadBranch) {
-			t.statusDone("delete", "cannot delete current branch: "+ref.Name)
+		if isBranchHead(branch, t.HeadBranch) {
+			t.statusDone("delete", "cannot delete current branch: "+branch.Name)
 			return
 		}
-		if ref.Remote {
+		if branch.Remote {
 			message = fmt.Sprintf("Delete remote branch %s on %s?\n\n%s",
-				tview.Escape(ref.LocalName()), tview.Escape(ref.RemoteName),
+				tview.Escape(branch.LocalName()), tview.Escape(branch.RemoteName),
 				colorDanger.markup("This cannot be undone."))
 		} else {
 			buttons = []string{"Cancel", "Delete", "Force"}
-			message = fmt.Sprintf("Delete branch %s?\n\n%s\n\n", tview.Escape(ref.Name),
+			message = fmt.Sprintf("Delete branch %s?\n\n%s\n\n", tview.Escape(branch.Name),
 				colorDanger.markup("This cannot be undone."))
 			message += colorMuted.markup("Force") + " deletes the branch even if it has unmerged commits"
 		}
-	case core.Tag:
-		message = fmt.Sprintf("Delete tag %s?\n\n%s", tview.Escape(ref.Name),
+	case target.tag != nil:
+		tag := *target.tag
+		message = fmt.Sprintf("Delete tag %s?\n\n%s", tview.Escape(tag.Name),
 			colorDanger.markup("This cannot be undone."))
-	case core.Stash:
-		message = fmt.Sprintf("Delete stash %s?\n\n%s\n\n%s", tview.Escape(ref.Name),
-			tview.Escape(ref.Subject), colorDanger.markup("This cannot be undone."))
+	case target.stash != nil:
+		stash := *target.stash
+		message = fmt.Sprintf("Delete stash %s?\n\n%s\n\n%s", tview.Escape(stash.Name),
+			tview.Escape(stash.Subject), colorDanger.markup("This cannot be undone."))
 	default:
 		return
 	}
@@ -477,9 +461,9 @@ func (t *TUI) deleteRef(node *tview.TreeNode) {
 			t.closePopup(page)
 			switch buttonIndex {
 			case 1:
-				t.executeDelete(node, false)
+				t.executeDelete(target, false)
 			case 2:
-				t.executeDelete(node, true)
+				t.executeDelete(target, true)
 			}
 		})
 
@@ -487,25 +471,27 @@ func (t *TUI) deleteRef(node *tview.TreeNode) {
 }
 
 // renameRef 弹出输入框，重命名选中的本地分支或标签。
-func (t *TUI) renameRef(node *tview.TreeNode) {
+func (t *TUI) renameRef(target refTarget) {
 	if t.tasks.rename == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
 		return
 	}
 
 	var label, message, oldName string
-	switch ref := node.GetReference().(type) {
-	case core.Branch:
-		if ref.Remote {
-			t.statusDone("rename", "cannot rename remote branch: "+ref.Name)
+	switch {
+	case target.branch != nil:
+		branch := *target.branch
+		if branch.Remote {
+			t.statusDone("rename", "cannot rename remote branch: "+branch.Name)
 			return
 		}
 		label = "Branch name "
-		message = "Rename branch " + ref.Name
-		oldName = ref.Name
-	case core.Tag:
+		message = "Rename branch " + branch.Name
+		oldName = branch.Name
+	case target.tag != nil:
+		tag := *target.tag
 		label = "Tag name "
-		message = "Rename tag " + ref.Name
-		oldName = ref.Name
+		message = "Rename tag " + tag.Name
+		oldName = tag.Name
 	default:
 		return
 	}
@@ -529,7 +515,7 @@ func (t *TUI) renameRef(node *tview.TreeNode) {
 		t.promptVisible = false
 		t.closePopup(page)
 		if buttonIndex == 1 && name != oldName {
-			t.executeRename(node, name)
+			t.executeRename(target, name)
 		}
 	})
 
@@ -651,13 +637,13 @@ func (t *TUI) pruneRefSelection() bool {
 
 // MARK: checkout
 
-// executeCheckout 通过节点引用取分支或标签并强制执行，保证每次按空格都真正执行 git checkout。
-func (t *TUI) executeCheckout(node *tview.TreeNode) {
-	switch ref := node.GetReference().(type) {
-	case core.Branch:
-		t.tasks.checkout.Execute(checkoutRequest{repo: t.Repo, branch: ref})
-	case core.Tag:
-		t.tasks.checkout.Execute(checkoutRequest{repo: t.Repo, tag: ref})
+// executeCheckout 通过引用目标取分支或标签并强制执行，保证每次按空格都真正执行 git checkout。
+func (t *TUI) executeCheckout(target refTarget) {
+	switch {
+	case target.branch != nil:
+		t.tasks.checkout.Execute(checkoutRequest{repo: t.Repo, branch: *target.branch})
+	case target.tag != nil:
+		t.tasks.checkout.Execute(checkoutRequest{repo: t.Repo, tag: *target.tag})
 	}
 }
 
@@ -759,18 +745,21 @@ func (t *TUI) createOpLabel(req createRequest, done bool) string {
 
 // MARK: delete
 
-// executeDelete 通过节点引用取分支、标签、stash 或 worktree 并强制执行，保证每次删除都真正执行 git 命令。
-func (t *TUI) executeDelete(node *tview.TreeNode, force bool) {
-	switch ref := node.GetReference().(type) {
-	case core.Worktree:
-		t.tasks.delete.Execute(deleteRequest{repo: t.Repo, worktree: ref, force: force})
-	case core.Branch:
-		t.tasks.delete.Execute(deleteRequest{repo: t.Repo, branch: ref, force: force})
-	case core.Tag:
-		t.tasks.delete.Execute(deleteRequest{repo: t.Repo, tag: ref})
-	case core.Stash:
-		t.tasks.delete.Execute(deleteRequest{repo: t.Repo, stash: ref})
+// executeDelete 通过引用目标取分支、标签或 stash 并强制执行，保证每次删除都真正执行 git 命令。
+func (t *TUI) executeDelete(target refTarget, force bool) {
+	switch {
+	case target.branch != nil:
+		t.tasks.delete.Execute(deleteRequest{repo: t.Repo, branch: *target.branch, force: force})
+	case target.tag != nil:
+		t.tasks.delete.Execute(deleteRequest{repo: t.Repo, tag: *target.tag})
+	case target.stash != nil:
+		t.tasks.delete.Execute(deleteRequest{repo: t.Repo, stash: *target.stash})
 	}
+}
+
+// executeDeleteWorktree 通过 worktree 目标并强制执行，保证每次删除都真正执行 git 命令。
+func (t *TUI) executeDeleteWorktree(worktree core.Worktree, force bool) {
+	t.tasks.delete.Execute(deleteRequest{repo: t.Repo, worktree: worktree, force: force})
 }
 
 func (t *TUI) showDeleteRunning(req deleteRequest) {
@@ -829,13 +818,13 @@ func (t *TUI) deleteOpLabel(req deleteRequest, done bool) string {
 
 // MARK: rename
 
-// executeRename 通过节点引用取分支或标签并强制执行，保证每次重命名都真正执行 git 命令。
-func (t *TUI) executeRename(node *tview.TreeNode, newName string) {
-	switch ref := node.GetReference().(type) {
-	case core.Branch:
-		t.tasks.rename.Execute(renameRequest{repo: t.Repo, branch: ref, newName: newName})
-	case core.Tag:
-		t.tasks.rename.Execute(renameRequest{repo: t.Repo, tag: ref, newName: newName})
+// executeRename 通过引用目标取分支或标签并强制执行，保证每次重命名都真正执行 git 命令。
+func (t *TUI) executeRename(target refTarget, newName string) {
+	switch {
+	case target.branch != nil:
+		t.tasks.rename.Execute(renameRequest{repo: t.Repo, branch: *target.branch, newName: newName})
+	case target.tag != nil:
+		t.tasks.rename.Execute(renameRequest{repo: t.Repo, tag: *target.tag, newName: newName})
 	}
 }
 
@@ -1251,12 +1240,10 @@ func (t *TUI) promptForceDeleteWorktree(worktree core.Worktree) {
 		SetDoneFunc(func(buttonIndex int, _ string) {
 			t.promptVisible = false
 			t.closePopup(page)
-			if buttonIndex != 1 || t.worktreeList == nil {
+			if buttonIndex != 1 {
 				return
 			}
-			if node := findWorktreeNode(t.worktreeList.GetRoot(), worktree.Path); node != nil {
-				t.executeDelete(node, true)
-			}
+			t.executeDeleteWorktree(worktree, true)
 		})
 
 	t.setupPrompt(page, prompt)

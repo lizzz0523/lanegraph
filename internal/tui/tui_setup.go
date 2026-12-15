@@ -499,37 +499,45 @@ func (t *TUI) setupUI() tview.Primitive {
 		if node == nil {
 			return event
 		}
+		if _, isFolder := node.GetReference().(folder); isFolder {
+			if event.Rune() == keymap.refPrimary {
+				t.toggleRefFolder(node)
+				return nil
+			}
+			return event
+		}
+		target, ok := refTargetFromNode(node)
+		if !ok {
+			return event
+		}
 		switch event.Rune() {
 		case keymap.refPrimary:
-			switch node.GetReference().(type) {
-			case folder:
-				t.toggleRefFolder(node)
-			case core.Stash:
-				t.applyStash(node)
-			default:
-				t.checkoutRef(node)
+			if target.stash != nil {
+				t.applyStash(target)
+			} else {
+				t.checkoutRef(target)
 			}
 			return nil
 		case keymap.refFastForward:
-			t.fastForwardBranch(node)
+			t.fastForwardBranch(target)
 			return nil
 		case keymap.refDelete:
-			t.deleteRef(node)
+			t.deleteRef(target)
 			return nil
 		case keymap.refRename:
-			t.renameRef(node)
+			t.renameRef(target)
 			return nil
 		case keymap.refInclude:
-			t.toggleRefInclude(node)
+			t.toggleRefInclude(target)
 			return nil
 		case keymap.refExclude:
-			t.toggleRefExclude(node)
+			t.toggleRefExclude(target)
 			return nil
 		case keymap.refWorktree:
-			t.createWorktreeFromBranch(node)
+			t.createWorktreeFromBranch(target)
 			return nil
 		case keymap.copy:
-			t.copyRef(node)
+			t.copyRef(target)
 			return nil
 		}
 		return event
@@ -571,18 +579,22 @@ func (t *TUI) setupUI() tview.Primitive {
 		if node == nil {
 			return event
 		}
+		worktree, ok := worktreeFromNode(node)
+		if !ok {
+			return event
+		}
 		switch event.Rune() {
 		case keymap.worktreeSwitch:
-			t.switchWorktree(node)
+			t.switchWorktree(worktree)
 			return nil
 		case keymap.worktreeDelete:
-			t.deleteWorktree(node)
+			t.deleteWorktree(worktree)
 			return nil
 		case keymap.worktreeLock:
-			t.toggleWorktreeLock(node)
+			t.toggleWorktreeLock(worktree)
 			return nil
 		case keymap.copy:
-			t.copyWorktree(node)
+			t.copyWorktree(worktree)
 			return nil
 		}
 		return event
