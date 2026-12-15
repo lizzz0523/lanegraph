@@ -646,7 +646,7 @@ func TestCommandPaletteLocalFileTargets(t *testing.T) {
 	})
 	assertSameElements(t, "Discard file changes targets", paletteTargetLabels(t, findPaletteCommand(t, commands, "Discard file changes")), []string{
 		"Unstaged: a.go pkg/a.go",
-		"Unstaged: README.md",
+		"Untracked: README.md",
 		"Staged: a.go pkg/a.go",
 		"Staged: b.go pkg/b.go",
 	})
@@ -730,6 +730,18 @@ func TestCommandPaletteLocalFileTargets(t *testing.T) {
 	}
 	if prompt := renderedPromptText(t, tu); !strings.Contains(prompt, "pkg/a.go") || !strings.Contains(prompt, "reset to HEAD") {
 		t.Errorf("discard prompt should target staged pkg/a.go (reset to HEAD):\n%s", prompt)
+	}
+	tu.promptVisible = false
+	tu.closePopup("discard")
+
+	// 未跟踪文件标为 Untracked，选中后弹出删除未跟踪文件确认窗。
+	openAndRunPalette(t, tu, "Discard file changes", "Untracked: README.md")
+	if tu.paletteVisible || !tu.promptVisible || !tu.root.HasPage("discard") {
+		t.Fatalf("discard untracked execution: palette=%v prompt=%v page=%v",
+			tu.paletteVisible, tu.promptVisible, tu.root.HasPage("discard"))
+	}
+	if prompt := renderedPromptText(t, tu); !strings.Contains(prompt, "Delete untracked file README.md?") {
+		t.Errorf("discard prompt should target untracked README.md:\n%s", prompt)
 	}
 	tu.promptVisible = false
 	tu.closePopup("discard")

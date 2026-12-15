@@ -605,10 +605,13 @@ func (t *TUI) paletteFileItems(commit, unstaged, staged, dedup bool, run func(*t
 			}
 			prefix := "File"
 			if unstaged && staged && !dedup {
-				if isStaged {
+				switch change.Scope {
+				case core.ScopeStaged:
 					prefix = "Staged"
-				} else {
+				case core.ScopeUnstaged:
 					prefix = "Unstaged"
+				case core.ScopeUntracked:
+					prefix = "Untracked"
 				}
 			}
 			add(prefix, change)
