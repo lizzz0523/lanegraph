@@ -124,14 +124,14 @@ func TestToggleLocalChangeAndSelectedLinesGuard(t *testing.T) {
 
 	// 目录节点 stage 目录内全部文件并带上目录路径。
 	tu.changeList.SetCurrentNode(pkgFolder)
-	tu.toggleLocalChange()
+	tu.toggleLocalChange(tu.changeList.GetCurrentNode())
 	if r := nextReq(); r.op != opStage || len(r.changes) != 2 || r.path != "pkg" {
 		t.Errorf("folder toggleLocalChange = %+v", r)
 	}
 
 	// 单文件节点按 Scope 区分 opStage / opUnstage。
 	tu.changeList.SetCurrentNode(findLocalNode(tu.changeList.GetRoot(), stagedC))
-	tu.toggleLocalChange()
+	tu.toggleLocalChange(tu.changeList.GetCurrentNode())
 	if r := nextReq(); r.op != opUnstage || r.path != "c.go" {
 		t.Errorf("staged toggleLocalChange = %+v", r)
 	}

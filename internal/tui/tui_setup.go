@@ -184,15 +184,19 @@ func (t *TUI) setupUI() tview.Primitive {
 		if event.Key() != tcell.KeyRune {
 			return event
 		}
+		node := fileList.GetCurrentNode()
+		if node == nil {
+			return event
+		}
 		switch event.Rune() {
 		case keymap.fileOpen:
-			t.openFile(fileList.GetCurrentNode())
+			t.openFile(node)
 			return nil
 		case keymap.fileHistory:
-			t.openHistory(fileList.GetCurrentNode())
+			t.openHistory(node)
 			return nil
 		case keymap.copy:
-			t.copyFilePath(fileList.GetCurrentNode())
+			t.copyFilePath(node)
 			return nil
 		}
 		return event
@@ -284,21 +288,25 @@ func (t *TUI) setupUI() tview.Primitive {
 		if event.Key() != tcell.KeyRune {
 			return event
 		}
+		node := changeList.GetCurrentNode()
+		if node == nil {
+			return event
+		}
 		switch event.Rune() {
 		case keymap.changeStage:
-			t.toggleLocalChange()
+			t.toggleLocalChange(node)
 			return nil
 		case keymap.changeDiscard:
-			t.discardLocalChange()
+			t.discardLocalChange(node)
 			return nil
 		case keymap.fileOpen:
-			t.openFile(changeList.GetCurrentNode())
+			t.openFile(node)
 			return nil
 		case keymap.fileHistory:
-			t.openHistory(changeList.GetCurrentNode())
+			t.openHistory(node)
 			return nil
 		case keymap.copy:
-			t.copyChangePath(changeList.GetCurrentNode())
+			t.copyChangePath(node)
 			return nil
 		}
 		return event

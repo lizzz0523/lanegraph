@@ -151,12 +151,11 @@ func (t *TUI) toggleLocalFolder(node *tview.TreeNode) {
 	t.changeFolderExpanded[folder.key] = expanded
 }
 
-// toggleLocalChange 用空格暂存/取消暂存当前文件；目录节点处理目录内的全部变更。
-func (t *TUI) toggleLocalChange() {
+// toggleLocalChange 暂存或取消暂存指定文件；目录节点处理目录内的全部变更。
+func (t *TUI) toggleLocalChange(node *tview.TreeNode) {
 	if t.tasks.change == nil || t.tasks.localFiles.Running() || t.tasks.busy() {
 		return
 	}
-	node := t.changeList.GetCurrentNode()
 	if node == nil {
 		return
 	}
@@ -188,12 +187,11 @@ func (t *TUI) toggleLocalChange() {
 	t.executeChangeOp(op, changes, folderPath(t.changeList.GetPath(node)), nil)
 }
 
-// discardLocalChange 先弹窗确认，再丢弃当前文件的改动。
-func (t *TUI) discardLocalChange() {
+// discardLocalChange 先弹窗确认，再丢弃指定文件的改动。
+func (t *TUI) discardLocalChange(node *tview.TreeNode) {
 	if t.tasks.change == nil || t.root == nil || t.promptVisible || t.tasks.localFiles.Running() || t.tasks.busy() {
 		return
 	}
-	node := t.changeList.GetCurrentNode()
 	if node == nil {
 		return
 	}

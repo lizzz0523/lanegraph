@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -178,6 +179,15 @@ func (t *TUI) paletteCommands() []paletteItem {
 	}
 	canCommit := func() bool {
 		return t.tasks.commit != nil && !t.tasks.busy()
+	}
+	canCommitFiles := func() bool {
+		return t.activeTab == tabCommit && t.fileList != nil && (t.tasks.files == nil || !t.tasks.files.Running())
+	}
+	canLocalFiles := func() bool {
+		return t.activeTab == tabChange && t.changeList != nil && (t.tasks.localFiles == nil || !t.tasks.localFiles.Running())
+	}
+	canLocalChange := func() bool {
+		return canLocalFiles() && t.tasks.change != nil && !t.tasks.busy()
 	}
 
 	commands := []paletteItem{
@@ -393,6 +403,60 @@ func (t *TUI) paletteCommands() []paletteItem {
 			shortcut: keyLabel(keymap.commitDetail),
 			children: func() []paletteItem { return t.paletteCommitItems(t.openCommit) },
 		},
+		{
+			label:     "Open commit file",
+			shortcut:  keyLabel(keymap.fileOpen),
+			available: canCommitFiles,
+			children:  func() []paletteItem { return t.paletteFileItems(true, false, false, false, t.openFile) },
+		},
+		{
+			label:     "Show commit file history",
+			shortcut:  keyLabel(keymap.fileHistory),
+			available: canCommitFiles,
+			children:  func() []paletteItem { return t.paletteFileItems(true, false, false, false, t.openHistory) },
+		},
+		{
+			label:     "Copy commit file path",
+			shortcut:  keyLabel(keymap.copy),
+			available: canCommitFiles,
+			children:  func() []paletteItem { return t.paletteFileItems(true, false, false, false, t.copyFilePath) },
+		},
+		{
+			label:     "Stage file",
+			shortcut:  keyLabel(keymap.changeStage),
+			available: canLocalChange,
+			children:  func() []paletteItem { return t.paletteFileItems(false, true, false, false, t.toggleLocalChange) },
+		},
+		{
+			label:     "Unstage file",
+			shortcut:  keyLabel(keymap.changeStage),
+			available: canLocalChange,
+			children:  func() []paletteItem { return t.paletteFileItems(false, false, true, false, t.toggleLocalChange) },
+		},
+		{
+			label:     "Discard file changes",
+			shortcut:  keyLabel(keymap.changeDiscard),
+			available: canLocalChange,
+			children:  func() []paletteItem { return t.paletteFileItems(false, true, true, false, t.discardLocalChange) },
+		},
+		{
+			label:     "Open local file",
+			shortcut:  keyLabel(keymap.fileOpen),
+			available: canLocalFiles,
+			children:  func() []paletteItem { return t.paletteFileItems(false, true, true, true, t.openFile) },
+		},
+		{
+			label:     "Show local file history",
+			shortcut:  keyLabel(keymap.fileHistory),
+			available: canLocalFiles,
+			children:  func() []paletteItem { return t.paletteFileItems(false, true, true, true, t.openHistory) },
+		},
+		{
+			label:     "Copy local file path",
+			shortcut:  keyLabel(keymap.copy),
+			available: canLocalFiles,
+			children:  func() []paletteItem { return t.paletteFileItems(false, true, true, true, t.copyChangePath) },
+		},
 	}
 	slices.SortStableFunc(commands, func(a, b paletteItem) int {
 		return strings.Compare(strings.ToLower(a.label), strings.ToLower(b.label))
@@ -481,6 +545,60 @@ func (t *TUI) paletteCommitItems(run func(core.Commit)) []paletteItem {
 			labelStyle: style,
 			execute:    func() { run(commit) },
 		})
+	}
+	return items
+}
+
+// paletteFileItems 按来源收集 commit 文件或本地变更文件作为下一级条目；dedup 为 true 时按路径去重。
+func (t *TUI) paletteFileItems(commit, unstaged, staged, dedup bool, run func(*tview.TreeNode)) []paletteItem {
+	var items []paletteItem
+	var seen map[string]struct{}
+	if dedup {
+		seen = make(map[string]struct{})
+	}
+	add := func(prefix string, change core.FileChange) {
+		if dedup {
+			if _, ok := seen[change.Path]; ok {
+				return
+			}
+			seen[change.Path] = struct{}{}
+		}
+		name := path.Base(change.Path)
+		filePath := change.Path
+		label := prefix + ": " + name
+		styled := colorMuted.markup(tview.Escape(prefix+":")) + " " + colorText.markup(tview.Escape(name))
+		if filePath != name {
+			label += " " + filePath
+			styled += " " + colorMuted.markup(tview.Escape(filePath))
+		}
+		node := tview.NewTreeNode("").SetReference(change)
+		items = append(items, paletteItem{
+			label:      label,
+			labelStyle: func(string) string { return styled },
+			execute:    func() { run(node) },
+		})
+	}
+	if commit && t.fileList != nil && t.fileList.GetRoot() != nil {
+		for _, change := range folderChanges(t.fileList.GetRoot()) {
+			add("File", change)
+		}
+	}
+	if (unstaged || staged) && t.changeList != nil && t.changeList.GetRoot() != nil {
+		for _, change := range folderChanges(t.changeList.GetRoot()) {
+			isStaged := change.Scope == core.ScopeStaged
+			if (isStaged && !staged) || (!isStaged && !unstaged) {
+				continue
+			}
+			prefix := "File"
+			if unstaged && staged && !dedup {
+				if isStaged {
+					prefix = "Staged"
+				} else {
+					prefix = "Unstaged"
+				}
+			}
+			add(prefix, change)
+		}
 	}
 	return items
 }

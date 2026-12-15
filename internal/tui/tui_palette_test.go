@@ -433,3 +433,144 @@ func TestCommandPaletteCommitTargets(t *testing.T) {
 	}
 	tu.closeCommit()
 }
+
+func TestCommandPaletteCommitFileTargets(t *testing.T) {
+	tu := newTestTUI(t, nil)
+	tu.fileList.SetRoot(buildFileTree([]core.FileChange{
+		{Path: "internal/tui/tui_palette.go", Status: "M"},
+		{Path: "README.md", Status: "A"},
+	}, "", tu.selectedStyle))
+
+	find := func(commands []paletteItem, desc string) paletteItem {
+		t.Helper()
+		for _, command := range commands {
+			if command.label == desc {
+				return command
+			}
+		}
+		t.Fatalf("command %q not found", desc)
+		return paletteItem{}
+	}
+	targetLabels := func(command paletteItem) []string {
+		t.Helper()
+		var labels []string
+		for _, target := range command.children() {
+			labels = append(labels, target.label)
+		}
+		return labels
+	}
+
+	tu.activeTab = tabChange
+	if find(tu.paletteCommands(), "Open commit file").available() {
+		t.Error("commit file commands should be unavailable on change tab")
+	}
+
+	tu.activeTab = tabCommit
+	commands := tu.paletteCommands()
+	openCmd := find(commands, "Open commit file")
+	if !openCmd.available() {
+		t.Fatal("commit file commands should be available on commit tab")
+	}
+	labels := targetLabels(openCmd)
+	if !slices.Equal(labels, []string{
+		"File: tui_palette.go internal/tui/tui_palette.go",
+		"File: README.md",
+	}) {
+		t.Errorf("commit file targets = %v", labels)
+	}
+
+	focus := func(p tview.Primitive) { tu.app.SetFocus(p) }
+	tu.app.SetFocus(tu.commitList)
+	tu.openPalette()
+	tu.paletteView.input.SetText("Show commit file history", false)
+	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	tu.paletteView.input.SetText("tui_palette.go", false)
+	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	if tu.paletteVisible || !tu.historyVisible || tu.historyState == nil || tu.historyState.change.Path != "internal/tui/tui_palette.go" {
+		t.Errorf("commit file history execution: palette=%v history=%v state=%+v",
+			tu.paletteVisible, tu.historyVisible, tu.historyState)
+	}
+	tu.closeHistory()
+}
+
+func TestCommandPaletteLocalFileTargets(t *testing.T) {
+	tu := newTestTUI(t, nil)
+	tu.applyChanges([]core.FileChange{
+		{Path: "pkg/a.go", Scope: core.ScopeUnstaged, Status: "M"},
+		{Path: "README.md", Scope: core.ScopeUntracked, Status: "?"},
+		{Path: "pkg/a.go", Scope: core.ScopeStaged, Status: "M"},
+		{Path: "pkg/b.go", Scope: core.ScopeStaged, Status: "A"},
+	}, core.FileChange{}, "")
+
+	find := func(commands []paletteItem, desc string) paletteItem {
+		t.Helper()
+		for _, command := range commands {
+			if command.label == desc {
+				return command
+			}
+		}
+		t.Fatalf("command %q not found", desc)
+		return paletteItem{}
+	}
+	targetLabels := func(command paletteItem) []string {
+		t.Helper()
+		var labels []string
+		for _, target := range command.children() {
+			labels = append(labels, target.label)
+		}
+		return labels
+	}
+
+	tu.activeTab = tabCommit
+	if find(tu.paletteCommands(), "Stage file").available() || find(tu.paletteCommands(), "Open local file").available() {
+		t.Error("local file commands should be unavailable on commit tab")
+	}
+
+	tu.activeTab = tabChange
+	commands := tu.paletteCommands()
+	if !find(commands, "Stage file").available() || !find(commands, "Open local file").available() {
+		t.Fatal("local file commands should be available on change tab")
+	}
+
+	if got := targetLabels(find(commands, "Stage file")); !slices.Equal(got, []string{
+		"File: a.go pkg/a.go",
+		"File: README.md",
+	}) {
+		t.Errorf("Stage file targets = %v", got)
+	}
+	if got := targetLabels(find(commands, "Unstage file")); !slices.Equal(got, []string{
+		"File: a.go pkg/a.go",
+		"File: b.go pkg/b.go",
+	}) {
+		t.Errorf("Unstage file targets = %v", got)
+	}
+	if got := targetLabels(find(commands, "Open local file")); !slices.Equal(got, []string{
+		"File: a.go pkg/a.go",
+		"File: README.md",
+		"File: b.go pkg/b.go",
+	}) {
+		t.Errorf("Open local file targets = %v", got)
+	}
+	if got := targetLabels(find(commands, "Discard file changes")); !slices.Equal(got, []string{
+		"Unstaged: a.go pkg/a.go",
+		"Unstaged: README.md",
+		"Staged: a.go pkg/a.go",
+		"Staged: b.go pkg/b.go",
+	}) {
+		t.Errorf("Discard file changes targets = %v", got)
+	}
+
+	focus := func(p tview.Primitive) { tu.app.SetFocus(p) }
+	tu.app.SetFocus(tu.changeList)
+	tu.openPalette()
+	tu.paletteView.input.SetText("Discard file changes", false)
+	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	tu.paletteView.input.SetText("Staged: a.go", false)
+	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	if tu.paletteVisible || !tu.promptVisible || !tu.root.HasPage("discard") {
+		t.Errorf("discard execution: palette=%v prompt=%v page=%v",
+			tu.paletteVisible, tu.promptVisible, tu.root.HasPage("discard"))
+	}
+	tu.promptVisible = false
+	tu.closePopup("discard")
+}
