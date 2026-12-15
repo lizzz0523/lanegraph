@@ -92,7 +92,7 @@ func (t *TUI) palettePage(direction int) {
 	if !t.paletteVisible || t.paletteState == nil || t.paletteView == nil {
 		return
 	}
-	t.paletteState.move(direction * t.paletteView.pageItems())
+	t.paletteState.page(direction * t.paletteView.pageItems())
 	t.paletteView.SetCurrent(t.paletteState.current())
 }
 

@@ -38,9 +38,22 @@ func TestPaletteStateFilterAndNavigation(t *testing.T) {
 	if state.current() != 1 {
 		t.Errorf("current after wrap up = %d, want 1", state.current())
 	}
-	state.move(10)
+	state.page(1)
+	if state.current() != 1 {
+		t.Errorf("current after page(1) at end = %d, want 1", state.current())
+	}
+	state.page(10)
 	if state.current() != 1 {
 		t.Errorf("current after page beyond end = %d, want 1", state.current())
+	}
+	state.setCurrent(0)
+	state.page(-1)
+	if state.current() != 0 {
+		t.Errorf("current after page(-1) at start = %d, want 0", state.current())
+	}
+	state.page(-10)
+	if state.current() != 0 {
+		t.Errorf("current after page beyond start = %d, want 0", state.current())
 	}
 	state.setCurrent(-5)
 	if state.current() != 0 {
@@ -54,6 +67,8 @@ func TestPaletteStateFilterAndNavigation(t *testing.T) {
 	}
 	state.move(1)
 	state.move(-1)
+	state.page(1)
+	state.page(-1)
 	if state.current() != -1 {
 		t.Errorf("move on empty filter: current=%d, want -1", state.current())
 	}

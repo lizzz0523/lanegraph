@@ -119,6 +119,10 @@ func TestCommandPalettePopupLifecycleAndExecution(t *testing.T) {
 	if tu.paletteState.current() != total-1 || tu.paletteView.list.CurrentItem() != total-1 {
 		t.Errorf("after End: state=%d list=%d, want %d", tu.paletteState.current(), tu.paletteView.list.CurrentItem(), total-1)
 	}
+	sendKey(tu.paletteView.input, tcell.KeyPgDn, 0, tcell.ModNone, focus)
+	if tu.paletteState.current() != total-1 || tu.paletteView.list.CurrentItem() != total-1 {
+		t.Errorf("after PgDn at end: state=%d list=%d, want %d", tu.paletteState.current(), tu.paletteView.list.CurrentItem(), total-1)
+	}
 	sendKey(tu.paletteView.input, tcell.KeyPgUp, 0, tcell.ModNone, focus)
 	afterPgUp := tu.paletteState.current()
 	if afterPgUp <= 0 || afterPgUp >= total-1 || tu.paletteView.list.CurrentItem() != afterPgUp {
@@ -127,6 +131,10 @@ func TestCommandPalettePopupLifecycleAndExecution(t *testing.T) {
 	sendKey(tu.paletteView.input, tcell.KeyHome, 0, tcell.ModNone, focus)
 	if tu.paletteState.current() != 0 || tu.paletteView.list.CurrentItem() != 0 {
 		t.Errorf("after Home: state=%d list=%d, want 0", tu.paletteState.current(), tu.paletteView.list.CurrentItem())
+	}
+	sendKey(tu.paletteView.input, tcell.KeyPgUp, 0, tcell.ModNone, focus)
+	if tu.paletteState.current() != 0 || tu.paletteView.list.CurrentItem() != 0 {
+		t.Errorf("after PgUp at start: state=%d list=%d, want 0", tu.paletteState.current(), tu.paletteView.list.CurrentItem())
 	}
 	sendKey(tu.paletteView.input, tcell.KeyPgDn, 0, tcell.ModNone, focus)
 	if tu.paletteState.current() <= 0 || tu.paletteView.list.CurrentItem() != tu.paletteState.current() {

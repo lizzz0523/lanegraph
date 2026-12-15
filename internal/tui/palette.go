@@ -86,7 +86,7 @@ func (s *paletteState) current() int {
 	return s.top().current
 }
 
-// move 移动当前层选中项；单步上下与列表一致，首尾循环。
+// move 单步移动当前层选中项，首尾循环。
 func (s *paletteState) move(delta int) {
 	top := s.top()
 	if len(top.filtered) == 0 {
@@ -94,12 +94,17 @@ func (s *paletteState) move(delta int) {
 		return
 	}
 	index := top.current + delta
-	if delta == 1 && index >= len(top.filtered) {
+	if delta > 0 && index >= len(top.filtered) {
 		index = 0
-	} else if delta == -1 && index < 0 {
+	} else if delta < 0 && index < 0 {
 		index = len(top.filtered) - 1
 	}
 	s.setCurrent(index)
+}
+
+// page 按页偏移移动当前层选中项，到达首尾时停在边界不循环。
+func (s *paletteState) page(delta int) {
+	s.setCurrent(s.top().current + delta)
 }
 
 func (s *paletteState) count() int {
