@@ -183,9 +183,9 @@ var keyBindings = []struct {
 		{keyLabel(keymap.globalCreateBranch), "Create and checkout branch from HEAD"},
 		{keyLabel(keymap.globalCreateTag), "Create tag from HEAD"},
 		{keyLabel(keymap.globalStash), "Stash local changes on Local Changes tab"},
+		{"ctrl + a", "Toggle amend on Local Changes tab"},
 		{keyLabel(keymap.globalContinue), "Continue unfinished rebase, merge, squash, revert or cherry-pick"},
 		{keyLabel(keymap.globalAbort), "Abort unfinished rebase, merge, squash, revert or cherry-pick"},
-		{"ctrl + a", "Toggle amend on Local Changes tab"},
 	}},
 	{"Sidebar", []keyBinding{
 		{keyLabel(keymap.refPrimary), "Checkout branch or tag, apply stash"},

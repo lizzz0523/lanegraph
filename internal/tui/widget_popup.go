@@ -496,7 +496,7 @@ func (v *historyView) focusables() []tview.Primitive {
 	return []tview.Primitive{v.list, v.diff}
 }
 
-// MARK: palette
+// MARK: palette view
 
 // paletteView 是命令面板弹窗：上方是搜索输入框，下方是当前层级的条目列表。
 // 过滤、层级和选中项由 paletteState 持有，这里只负责展示和交互转发。

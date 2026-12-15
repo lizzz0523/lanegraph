@@ -190,6 +190,7 @@ func (t *TUI) paletteCommands() []paletteItem {
 		{label: "Create branch from HEAD", shortcut: keyLabel(keymap.globalCreateBranch), available: canCreate, execute: func() { t.createRef(opCreateBranch, nil) }},
 		{label: "Create tag from HEAD", shortcut: keyLabel(keymap.globalCreateTag), available: canCreate, execute: func() { t.createRef(opCreateTag, nil) }},
 		{label: "Stash local changes", shortcut: keyLabel(keymap.globalStash), available: canStash, execute: t.pushStash},
+		{label: "Toggle amend", shortcut: "ctrl + a", available: canAmend, execute: t.toggleAmend},
 		{label: "Continue unfinished operation", shortcut: keyLabel(keymap.globalContinue), available: canContinue, execute: func() {
 			if _, _, continueFunc, _ := t.inProgressActions(); continueFunc != nil {
 				continueFunc()
@@ -200,7 +201,6 @@ func (t *TUI) paletteCommands() []paletteItem {
 				abortFunc()
 			}
 		}},
-		{label: "Toggle amend", shortcut: "ctrl + a", available: canAmend, execute: t.toggleAmend},
 		{
 			label:     "Checkout branch, tag or stash",
 			shortcut:  keyLabel(keymap.refPrimary),
@@ -394,8 +394,7 @@ func (t *TUI) paletteCommands() []paletteItem {
 func (t *TUI) paletteRefItems(branches, tags, stashes, localOnly bool, run func(*tview.TreeNode)) []paletteItem {
 	style := func(label string) string {
 		prefix, value, _ := strings.Cut(label, ": ")
-		return colorMuted.markup(tview.Escape(prefix+":")) + " " +
-			colorText.markup(tview.Escape(value))
+		return colorMuted.markup(tview.Escape(prefix+":")) + " " + colorText.markup(tview.Escape(value))
 	}
 	items := make([]paletteItem, 0, len(t.Branches)+len(t.Tags)+len(t.Stashes))
 	add := func(prefix, value string, reference any) {
@@ -431,8 +430,7 @@ func (t *TUI) paletteRefItems(branches, tags, stashes, localOnly bool, run func(
 func (t *TUI) paletteWorktreeItems(keep func(core.Worktree) bool, run func(*tview.TreeNode)) []paletteItem {
 	style := func(label string) string {
 		prefix, name, _ := strings.Cut(label, ": ")
-		return colorMuted.markup(tview.Escape(prefix+":")) + " " +
-			colorText.markup(tview.Escape(name))
+		return colorMuted.markup(tview.Escape(prefix+":")) + " " + colorText.markup(tview.Escape(name))
 	}
 	items := make([]paletteItem, 0, len(t.Worktrees))
 	for _, worktree := range t.Worktrees {
@@ -454,8 +452,7 @@ func (t *TUI) paletteCommitItems(run func(core.Commit)) []paletteItem {
 	style := func(label string) string {
 		prefix, rest, _ := strings.Cut(label, ": ")
 		hash, subject, _ := strings.Cut(rest, " ")
-		text := colorMuted.markup(tview.Escape(prefix+":")) + " " +
-			colorHash.markup(tview.Escape(hash))
+		text := colorMuted.markup(tview.Escape(prefix+":")) + " " + colorHash.markup(tview.Escape(hash))
 		if subject != "" {
 			text += " " + colorText.markup(tview.Escape(subject))
 		}
