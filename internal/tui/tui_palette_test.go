@@ -1,19 +1,94 @@
 package tui
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/lizzz0523/lanegraph/internal/async"
 	"github.com/lizzz0523/lanegraph/internal/core"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 )
 
+func findPaletteCommand(t *testing.T, commands []paletteItem, label string) paletteItem {
+	t.Helper()
+	for _, command := range commands {
+		if command.label == label {
+			return command
+		}
+	}
+	t.Fatalf("command %q not found", label)
+	return paletteItem{}
+}
+
+func paletteTargetLabels(t *testing.T, command paletteItem) []string {
+	t.Helper()
+	if command.children == nil {
+		t.Fatalf("command %q has no targets", command.label)
+	}
+	var labels []string
+	for _, target := range command.children() {
+		labels = append(labels, target.label)
+	}
+	return labels
+}
+
+func assertSameElements(t *testing.T, name string, got, want []string) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Errorf("%s = %v (len=%d), want %v (len=%d)", name, got, len(got), want, len(want))
+		return
+	}
+	for _, item := range want {
+		if !slices.Contains(got, item) {
+			t.Errorf("%s = %v, missing %q", name, got, item)
+		}
+	}
+}
+
+func openAndRunPalette(t *testing.T, tu *TUI, commandQuery, targetQuery string) {
+	t.Helper()
+	focus := func(p tview.Primitive) { tu.app.SetFocus(p) }
+	tu.openPalette()
+	tu.paletteView.input.SetText(commandQuery, false)
+	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	if targetQuery == "" {
+		return
+	}
+	if !tu.paletteVisible || tu.paletteState == nil || tu.paletteState.depth() != 2 {
+		t.Fatalf("command %q did not enter target level (visible=%v)", commandQuery, tu.paletteVisible)
+	}
+	tu.paletteView.input.SetText(targetQuery, false)
+	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+}
+
+func renderedPromptText(t *testing.T, tu *TUI) string {
+	t.Helper()
+	screen := newTestScreen(t, 120, 40)
+	tu.root.SetRect(0, 0, 120, 40)
+	tu.root.Draw(screen)
+	var lines []string
+	for y := 0; y < 40; y++ {
+		lines = append(lines, screenRow(screen, 0, y, 120))
+	}
+	return strings.Join(lines, "\n")
+}
+
 func TestCommandPalettePopupLifecycleAndExecution(t *testing.T) {
 	tu := newTestTUI(t, nil)
 	tu.app.SetFocus(tu.commitList)
+
+	// switching 期间禁止打开命令面板。
+	tu.switching = true
+	tu.openPalette()
+	if tu.paletteVisible || tu.paletteView != nil {
+		t.Fatal("openPalette should be ignored while switching")
+	}
+	tu.switching = false
 
 	tu.openPalette()
 	if !tu.paletteVisible || tu.paletteView == nil || tu.paletteState == nil || !tu.popupVisible() {
@@ -35,13 +110,31 @@ func TestCommandPalettePopupLifecycleAndExecution(t *testing.T) {
 		t.Error("palette allowed another popup to stack over it")
 	}
 
-	// 输入过滤 q 仍保持面板打开，只留下 Quit 命令。
-	tu.paletteView.input.SetText("q", false)
-	if !tu.paletteVisible || len(tu.paletteState.top().filtered) != 1 {
-		t.Fatalf("typing q closed palette or did not filter: visible=%v filtered=%v", tu.paletteVisible, tu.paletteState.top().filtered)
+	// 导航与滚动回调（End / Home / PgDn / PgUp / Select）通过 TUI 同步到 state 与列表。
+	screen := newTestScreen(t, 120, 40)
+	tu.paletteView.Draw(screen)
+	focus := func(p tview.Primitive) { tu.app.SetFocus(p) }
+	total := tu.paletteState.count()
+	sendKey(tu.paletteView.input, tcell.KeyEnd, 0, tcell.ModNone, focus)
+	if tu.paletteState.current() != total-1 || tu.paletteView.list.CurrentItem() != total-1 {
+		t.Errorf("after End: state=%d list=%d, want %d", tu.paletteState.current(), tu.paletteView.list.CurrentItem(), total-1)
 	}
-	if desc := tu.paletteState.top().items[tu.paletteState.top().filtered[0]].label; desc != "Quit" {
-		t.Errorf("filter q matched %q, want Quit", desc)
+	sendKey(tu.paletteView.input, tcell.KeyPgUp, 0, tcell.ModNone, focus)
+	afterPgUp := tu.paletteState.current()
+	if afterPgUp <= 0 || afterPgUp >= total-1 || tu.paletteView.list.CurrentItem() != afterPgUp {
+		t.Errorf("after PgUp: state=%d list=%d (total=%d)", afterPgUp, tu.paletteView.list.CurrentItem(), total)
+	}
+	sendKey(tu.paletteView.input, tcell.KeyHome, 0, tcell.ModNone, focus)
+	if tu.paletteState.current() != 0 || tu.paletteView.list.CurrentItem() != 0 {
+		t.Errorf("after Home: state=%d list=%d, want 0", tu.paletteState.current(), tu.paletteView.list.CurrentItem())
+	}
+	sendKey(tu.paletteView.input, tcell.KeyPgDn, 0, tcell.ModNone, focus)
+	if tu.paletteState.current() <= 0 || tu.paletteView.list.CurrentItem() != tu.paletteState.current() {
+		t.Errorf("after PgDn: state=%d list=%d", tu.paletteState.current(), tu.paletteView.list.CurrentItem())
+	}
+	tu.paletteSelect(2)
+	if tu.paletteState.current() != 2 {
+		t.Errorf("after paletteSelect(2): state=%d, want 2", tu.paletteState.current())
 	}
 
 	// 关闭后移除页面并恢复打开前的焦点。
@@ -53,31 +146,23 @@ func TestCommandPalettePopupLifecycleAndExecution(t *testing.T) {
 		t.Errorf("focus after closePalette = %T, want commitList", tu.app.GetFocus())
 	}
 
-	focus := func(p tview.Primitive) { tu.app.SetFocus(p) }
-
-	// commit tab 下 Toggle amend 不可用：Enter 不执行也不关闭面板。
-	tu.openPalette()
-	tu.paletteView.input.SetText("amend", false)
-	if len(tu.paletteState.top().filtered) != 1 {
-		t.Fatalf("amend filter = %v, want one command", tu.paletteState.top().filtered)
-	}
-	amendCommand := tu.paletteState.top().items[tu.paletteState.top().filtered[0]]
-	if amendCommand.available == nil || amendCommand.available() {
-		t.Fatal("Toggle amend should be unavailable on commit tab")
-	}
-	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	// commit tab 下无 children 的禁用命令（Toggle amend）和带 children 的禁用命令（Stage file）均不可执行或压栈。
+	openAndRunPalette(t, tu, "Toggle amend", "")
 	if !tu.paletteVisible || tu.amendCheck.IsChecked() {
-		t.Errorf("disabled command executed: visible=%v amend=%v", tu.paletteVisible, tu.amendCheck.IsChecked())
+		t.Errorf("disabled direct command executed: visible=%v amend=%v", tu.paletteVisible, tu.amendCheck.IsChecked())
 	}
 	tu.closePalette()
 
-	// 切到 change tab 后相同命令可用，Enter 关闭面板并切换 Amend。
+	openAndRunPalette(t, tu, "Stage file", "")
+	if !tu.paletteVisible || tu.paletteState.depth() != 1 {
+		t.Errorf("disabled children command pushed: visible=%v depth=%d", tu.paletteVisible, tu.paletteState.depth())
+	}
+	tu.closePalette()
+
+	// 切到 change tab 后 Toggle amend 可用，Enter 关闭面板并切换 Amend。
 	tu.activeTab = tabChange
 	tu.app.SetFocus(tu.changeList)
-	tu.openPalette()
-	tu.paletteView.input.SetText("amend", false)
-	tu.paletteView.list.SetCurrentItem(0)
-	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	openAndRunPalette(t, tu, "Toggle amend", "")
 	if tu.paletteVisible || !tu.amendCheck.IsChecked() {
 		t.Errorf("amend command execution: visible=%v amend=%v", tu.paletteVisible, tu.amendCheck.IsChecked())
 	}
@@ -87,26 +172,13 @@ func TestCommandPalettePopupLifecycleAndExecution(t *testing.T) {
 
 	// Show help 先关闭面板再打开帮助，不能被 popupVisible 挡掉。
 	tu.app.SetFocus(tu.changeList)
-	tu.openPalette()
-	tu.paletteView.input.SetText("Show help", false)
-	tu.paletteView.list.SetCurrentItem(0)
-	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	openAndRunPalette(t, tu, "Show help", "")
 	if tu.paletteVisible || !tu.helpVisible || !tu.root.HasPage("help") {
 		t.Errorf("help command execution: palette=%v help=%v page=%v", tu.paletteVisible, tu.helpVisible, tu.root.HasPage("help"))
 	}
 	tu.closeHelp()
 
-	// 可用性随全局状态变化：Stash/Toggle amend 跟随 tab，Continue/Abort 跟随未完成操作。
-	find := func(commands []paletteItem, desc string) paletteItem {
-		t.Helper()
-		for _, command := range commands {
-			if command.label == desc {
-				return command
-			}
-		}
-		t.Fatalf("command %q not found", desc)
-		return paletteItem{}
-	}
+	// 命令列表按 label 字母顺序排列；可用性随 tab 与未完成操作状态变化。
 	tu.activeTab = tabCommit
 	commands := tu.paletteCommands()
 	for i := 1; i < len(commands); i++ {
@@ -114,20 +186,66 @@ func TestCommandPalettePopupLifecycleAndExecution(t *testing.T) {
 			t.Errorf("paletteCommands not sorted at %d: %q before %q", i, commands[i-1].label, commands[i].label)
 		}
 	}
-	if find(commands, "Stash local changes").available() || find(commands, "Toggle amend").available() {
+	if findPaletteCommand(t, commands, "Stash local changes").available() || findPaletteCommand(t, commands, "Toggle amend").available() {
 		t.Error("change-tab commands should be unavailable on commit tab")
 	}
-	if find(commands, "Continue unfinished operation").available() || find(commands, "Abort unfinished operation").available() {
+	if findPaletteCommand(t, commands, "Continue unfinished operation").available() || findPaletteCommand(t, commands, "Abort unfinished operation").available() {
 		t.Error("continue/abort should be unavailable without in-progress operation")
 	}
 	tu.activeTab = tabChange
 	tu.Rebasing = true
 	commands = tu.paletteCommands()
-	if !find(commands, "Stash local changes").available() || !find(commands, "Toggle amend").available() {
+	if !findPaletteCommand(t, commands, "Stash local changes").available() || !findPaletteCommand(t, commands, "Toggle amend").available() {
 		t.Error("change-tab commands should be available on change tab")
 	}
-	if !find(commands, "Continue unfinished operation").available() || !find(commands, "Abort unfinished operation").available() {
+	if !findPaletteCommand(t, commands, "Continue unfinished operation").available() || !findPaletteCommand(t, commands, "Abort unfinished operation").available() {
 		t.Error("continue/abort should be available while rebasing")
+	}
+
+	// 互斥任务进行中（tasks.busy() == true）时，写操作命令均不可用。
+	tu.tasks.sync.Close()
+	tu.tasks.sync.Wait()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan struct{})
+	tu.tasks.sync = async.New(async.Config[string, syncOpRequest]{
+		Key: func(syncOpRequest) string { return "sync" },
+		Run: func(context.Context, syncOpRequest) (string, error) {
+			close(started)
+			<-release
+			return "", nil
+		},
+		OnResult:  func(syncOpRequest, string, error) { close(done) },
+		NoCache:   true,
+		Exclusive: true,
+	})
+	t.Cleanup(func() {
+		tu.tasks.sync.Close()
+		tu.tasks.sync.Wait()
+	})
+	tu.tasks.sync.Execute(syncOpRequest{op: opFetch})
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timeout waiting for blocking sync task")
+	}
+
+	busyCommands := tu.paletteCommands()
+	for _, label := range []string{
+		"Pull current branch",
+		"Reset branch to commit",
+		"Delete branch, tag or stash",
+		"Stage file",
+	} {
+		if findPaletteCommand(t, busyCommands, label).available() {
+			t.Errorf("%q should be unavailable while tasks.busy()", label)
+		}
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timeout waiting for sync task completion")
 	}
 }
 
@@ -146,53 +264,28 @@ func TestCommandPaletteSidebarTargets(t *testing.T) {
 		},
 	})
 
-	find := func(commands []paletteItem, desc string) paletteItem {
-		t.Helper()
-		for _, command := range commands {
-			if command.label == desc {
-				return command
-			}
-		}
-		t.Fatalf("command %q not found", desc)
-		return paletteItem{}
-	}
-	targetLabels := func(command paletteItem) []string {
-		t.Helper()
-		if command.children == nil {
-			t.Fatalf("command %q has no targets", command.label)
-		}
-		var labels []string
-		for _, target := range command.children() {
-			labels = append(labels, target.label)
-		}
-		return labels
-	}
-	contains := func(labels []string, want string) bool {
-		return slices.Contains(labels, want)
-	}
-
 	commands := tu.paletteCommands()
 
 	// 不同 Sidebar 命令只提供其合法目标类型。
-	rename := targetLabels(find(commands, "Rename branch or tag"))
-	if !contains(rename, "Branch: main") || !contains(rename, "Branch: feat") || !contains(rename, "Tag: v1.0") {
+	rename := paletteTargetLabels(t, findPaletteCommand(t, commands, "Rename branch or tag"))
+	if !slices.Contains(rename, "Branch: main") || !slices.Contains(rename, "Branch: feat") || !slices.Contains(rename, "Tag: v1.0") {
 		t.Errorf("rename targets = %v, want local branches and tags", rename)
 	}
-	if contains(rename, "Branch: origin/main") || contains(rename, "Stash: wip local changes") {
+	if slices.Contains(rename, "Branch: origin/main") || slices.Contains(rename, "Stash: wip local changes") {
 		t.Errorf("rename targets = %v, should not include remote branch or stash", rename)
 	}
-	fastForward := targetLabels(find(commands, "Fast-forward branch"))
-	if !contains(fastForward, "Branch: main") || contains(fastForward, "Tag: v1.0") ||
-		contains(fastForward, "Branch: origin/main") || contains(fastForward, "Stash: wip local changes") {
+	fastForward := paletteTargetLabels(t, findPaletteCommand(t, commands, "Fast-forward branch"))
+	if !slices.Contains(fastForward, "Branch: main") || slices.Contains(fastForward, "Tag: v1.0") ||
+		slices.Contains(fastForward, "Branch: origin/main") || slices.Contains(fastForward, "Stash: wip local changes") {
 		t.Errorf("fast-forward targets = %v, want local branches only", fastForward)
 	}
-	worktree := targetLabels(find(commands, "Create worktree from branch"))
-	if !contains(worktree, "Branch: feat") || contains(worktree, "Branch: origin/main") ||
-		contains(worktree, "Tag: v1.0") || contains(worktree, "Stash: wip local changes") {
+	worktree := paletteTargetLabels(t, findPaletteCommand(t, commands, "Create worktree from branch"))
+	if !slices.Contains(worktree, "Branch: feat") || slices.Contains(worktree, "Branch: origin/main") ||
+		slices.Contains(worktree, "Tag: v1.0") || slices.Contains(worktree, "Stash: wip local changes") {
 		t.Errorf("worktree targets = %v, want local branches only", worktree)
 	}
-	checkout := targetLabels(find(commands, "Checkout branch, tag or stash"))
-	if !contains(checkout, "Branch: origin/main") || !contains(checkout, "Tag: v1.0") || !contains(checkout, "Stash: wip local changes") {
+	checkout := paletteTargetLabels(t, findPaletteCommand(t, commands, "Checkout branch, tag or stash"))
+	if !slices.Contains(checkout, "Branch: origin/main") || !slices.Contains(checkout, "Tag: v1.0") || !slices.Contains(checkout, "Stash: wip local changes") {
 		t.Errorf("checkout targets = %v, want branches, tags and stash subject", checkout)
 	}
 	for _, label := range checkout {
@@ -200,41 +293,95 @@ func TestCommandPaletteSidebarTargets(t *testing.T) {
 			t.Errorf("stash target %q should not contain stash@{0}", label)
 		}
 	}
-	copyTargets := targetLabels(find(commands, "Copy ref name"))
-	if !contains(copyTargets, "Branch: feat") || !contains(copyTargets, "Tag: v1.0") || !contains(copyTargets, "Stash: wip local changes") {
+	copyTargets := paletteTargetLabels(t, findPaletteCommand(t, commands, "Copy ref name"))
+	if !slices.Contains(copyTargets, "Branch: feat") || !slices.Contains(copyTargets, "Tag: v1.0") || !slices.Contains(copyTargets, "Stash: wip local changes") {
 		t.Errorf("copy targets = %v, want all ref kinds", copyTargets)
 	}
 
-	focus := func(p tview.Primitive) { tu.app.SetFocus(p) }
-
 	// 通过二级选择执行 Include branch commits。
 	tu.app.SetFocus(tu.commitList)
-	tu.openPalette()
-	tu.paletteView.input.SetText("Include branch commits", false)
-	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
-	if tu.paletteState.depth() != 2 {
-		t.Fatalf("include did not enter target level, depth=%d", tu.paletteState.depth())
-	}
-	tu.paletteView.input.SetText("feat", false)
-	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	openAndRunPalette(t, tu, "Include branch commits", "feat")
 	if tu.paletteVisible || tu.RefSelection["feat"] != core.RefSelectInclude {
 		t.Errorf("include execution: visible=%v selection=%v", tu.paletteVisible, tu.RefSelection)
 	}
 
-	// 通过二级选择执行 Delete，关闭面板后打开原有的删除确认弹窗。
+	// 通过二级选择执行 Delete，确认弹窗目标确实是选中的 feat 分支。
 	tu.app.SetFocus(tu.commitList)
-	tu.openPalette()
-	tu.paletteView.input.SetText("Delete branch, tag or stash", false)
-	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
-	tu.paletteView.input.SetText("feat", false)
-	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	openAndRunPalette(t, tu, "Delete branch, tag or stash", "feat")
 	if tu.paletteVisible || !tu.promptVisible || !tu.root.HasPage("delete-ref") {
-		t.Errorf("delete execution: palette=%v prompt=%v page=%v", tu.paletteVisible, tu.promptVisible, tu.root.HasPage("delete-ref"))
+		t.Fatalf("delete execution: palette=%v prompt=%v page=%v", tu.paletteVisible, tu.promptVisible, tu.root.HasPage("delete-ref"))
+	}
+	if prompt := renderedPromptText(t, tu); !strings.Contains(prompt, "Delete branch feat?") {
+		t.Errorf("delete-ref prompt missing feat target:\n%s", prompt)
 	}
 	tu.promptVisible = false
 	tu.closePopup("delete-ref")
 
+	// Checkout branch, tag or stash 分别正确分发 checkoutRequest（分支）和 applyRequest（stash）。
+	tu.tasks.checkout.Close()
+	tu.tasks.checkout.Wait()
+	checkoutReqs := make(chan checkoutRequest, 1)
+	checkoutDone := make(chan struct{}, 1)
+	tu.tasks.checkout = async.New(async.Config[string, checkoutRequest]{
+		Key:       func(r checkoutRequest) string { return r.name() },
+		Run:       func(_ context.Context, r checkoutRequest) (string, error) { checkoutReqs <- r; return "", nil },
+		OnResult:  func(checkoutRequest, string, error) { checkoutDone <- struct{}{} },
+		NoCache:   true,
+		Exclusive: true,
+	})
+	t.Cleanup(func() {
+		tu.tasks.checkout.Close()
+		tu.tasks.checkout.Wait()
+	})
+
+	tu.tasks.apply.Close()
+	tu.tasks.apply.Wait()
+	applyReqs := make(chan applyRequest, 1)
+	applyDone := make(chan struct{}, 1)
+	tu.tasks.apply = async.New(async.Config[string, applyRequest]{
+		Key:       func(r applyRequest) string { return r.name() },
+		Run:       func(_ context.Context, r applyRequest) (string, error) { applyReqs <- r; return "", nil },
+		OnResult:  func(applyRequest, string, error) { applyDone <- struct{}{} },
+		NoCache:   true,
+		Exclusive: true,
+	})
+	t.Cleanup(func() {
+		tu.tasks.apply.Close()
+		tu.tasks.apply.Wait()
+	})
+
+	openAndRunPalette(t, tu, "Checkout branch, tag or stash", "Branch: feat")
+	select {
+	case req := <-checkoutReqs:
+		if req.branch.Name != "feat" {
+			t.Errorf("checkoutRequest branch = %q, want feat", req.branch.Name)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timeout waiting for checkoutRequest")
+	}
+	select {
+	case <-checkoutDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timeout waiting for checkout task")
+	}
+
+	openAndRunPalette(t, tu, "Checkout branch, tag or stash", "wip local changes")
+	select {
+	case req := <-applyReqs:
+		if req.stash.Name != "stash@{0}" {
+			t.Errorf("applyRequest stash = %q, want stash@{0}", req.stash.Name)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timeout waiting for applyRequest")
+	}
+	select {
+	case <-applyDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timeout waiting for apply task")
+	}
+
 	// paletteBack 在二级返回上一级并恢复第一级输入，第一级才关闭面板。
+	focus := func(p tview.Primitive) { tu.app.SetFocus(p) }
 	tu.app.SetFocus(tu.commitList)
 	tu.openPalette()
 	tu.paletteView.input.SetText("Delete", false)
@@ -261,78 +408,64 @@ func TestCommandPaletteWorktreeTargets(t *testing.T) {
 		},
 	})
 
-	find := func(commands []paletteItem, desc string) paletteItem {
-		t.Helper()
-		for _, command := range commands {
-			if command.label == desc {
-				return command
-			}
-		}
-		t.Fatalf("command %q not found", desc)
-		return paletteItem{}
-	}
-	targetLabels := func(command paletteItem) []string {
-		t.Helper()
-		if command.children == nil {
-			t.Fatalf("command %q has no targets", command.label)
-		}
-		var labels []string
-		for _, target := range command.children() {
-			labels = append(labels, target.label)
-		}
-		return labels
-	}
-	contains := func(labels []string, want string) bool {
-		return slices.Contains(labels, want)
-	}
-
 	commands := tu.paletteCommands()
 
 	// Switch 只提供非当前 worktree。
-	switchTargets := targetLabels(find(commands, "Switch to worktree"))
-	if !contains(switchTargets, "Worktree: repo") || !contains(switchTargets, "Worktree: repo-fix") {
+	switchTargets := paletteTargetLabels(t, findPaletteCommand(t, commands, "Switch to worktree"))
+	if !slices.Contains(switchTargets, "Worktree: repo") || !slices.Contains(switchTargets, "Worktree: repo-fix") {
 		t.Errorf("switch targets = %v, want non-current worktrees", switchTargets)
 	}
-	if contains(switchTargets, "Worktree: repo-feat") {
+	if slices.Contains(switchTargets, "Worktree: repo-feat") {
 		t.Errorf("switch targets = %v, should not include current worktree", switchTargets)
 	}
 
 	// Delete / Lock 排除主工作区，保留 linked worktree。
 	for _, desc := range []string{"Delete worktree", "Lock or unlock worktree"} {
-		targets := targetLabels(find(commands, desc))
-		if !contains(targets, "Worktree: repo-feat") || !contains(targets, "Worktree: repo-fix") {
+		targets := paletteTargetLabels(t, findPaletteCommand(t, commands, desc))
+		if !slices.Contains(targets, "Worktree: repo-feat") || !slices.Contains(targets, "Worktree: repo-fix") {
 			t.Errorf("%s targets = %v, want linked worktrees", desc, targets)
 		}
-		if contains(targets, "Worktree: repo") {
+		if slices.Contains(targets, "Worktree: repo") {
 			t.Errorf("%s targets = %v, should not include main worktree", desc, targets)
 		}
 	}
 
 	// Copy 包含全部 worktree。
-	copyTargets := targetLabels(find(commands, "Copy worktree path"))
-	for _, want := range []string{"Worktree: repo", "Worktree: repo-feat", "Worktree: repo-fix"} {
-		if !contains(copyTargets, want) {
-			t.Errorf("copy targets = %v, missing %q", copyTargets, want)
-		}
-	}
+	copyTargets := paletteTargetLabels(t, findPaletteCommand(t, commands, "Copy worktree path"))
+	assertSameElements(t, "copy worktree targets", copyTargets, []string{
+		"Worktree: repo",
+		"Worktree: repo-feat",
+		"Worktree: repo-fix",
+	})
 
-	// 通过面板删除 linked worktree，关闭面板后打开原有的删除确认弹窗。
-	focus := func(p tview.Primitive) { tu.app.SetFocus(p) }
+	// 通过面板删除 linked worktree，确认弹窗目标确实为 /tmp/repo-feat。
 	tu.app.SetFocus(tu.commitList)
-	tu.openPalette()
-	tu.paletteView.input.SetText("Delete worktree", false)
-	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
-	if tu.paletteState.depth() != 2 {
-		t.Fatalf("delete worktree did not enter target level, depth=%d", tu.paletteState.depth())
-	}
-	tu.paletteView.input.SetText("repo-feat", false)
-	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	openAndRunPalette(t, tu, "Delete worktree", "repo-feat")
 	if tu.paletteVisible || !tu.promptVisible || !tu.root.HasPage("delete-worktree") {
-		t.Errorf("delete worktree execution: palette=%v prompt=%v page=%v",
+		t.Fatalf("delete worktree execution: palette=%v prompt=%v page=%v",
 			tu.paletteVisible, tu.promptVisible, tu.root.HasPage("delete-worktree"))
+	}
+	if prompt := renderedPromptText(t, tu); !strings.Contains(prompt, "/tmp/repo-feat") {
+		t.Errorf("delete-worktree prompt missing /tmp/repo-feat:\n%s", prompt)
 	}
 	tu.promptVisible = false
 	tu.closePopup("delete-worktree")
+
+	// 只有单个当前 worktree 时，进入 Switch to worktree 为空子菜单，可正常返回第一级。
+	tu.Worktrees = []core.Worktree{{Path: "/tmp/repo", Branch: "main", Current: true}}
+	focus := func(p tview.Primitive) { tu.app.SetFocus(p) }
+	tu.openPalette()
+	tu.paletteView.input.SetText("Switch to worktree", false)
+	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	if !tu.paletteVisible || tu.paletteState.depth() != 2 || tu.paletteState.count() != 0 || tu.paletteState.current() != -1 {
+		t.Fatalf("empty switch worktree state: visible=%v depth=%d count=%d current=%d",
+			tu.paletteVisible, tu.paletteState.depth(), tu.paletteState.count(), tu.paletteState.current())
+	}
+	tu.paletteBack()
+	if !tu.paletteVisible || tu.paletteState.depth() != 1 {
+		t.Errorf("back from empty target list: visible=%v depth=%d", tu.paletteVisible, tu.paletteState.depth())
+	}
+	tu.closePalette()
 }
 
 func TestCommandPaletteCommitTargets(t *testing.T) {
@@ -349,81 +482,48 @@ func TestCommandPaletteCommitTargets(t *testing.T) {
 				{Name: "stash@{0}", Hash: "stash00000", Parents: []string{c3.Hash}, Subject: "wip local changes"},
 			},
 		},
-		AllCommits: []core.Commit{c3, c2, c1},
+		AllCommits:    []core.Commit{c3, c2, c1},
+		CurrentCommit: c3,
 	})
 
-	find := func(commands []paletteItem, desc string) paletteItem {
-		t.Helper()
-		for _, command := range commands {
-			if command.label == desc {
-				return command
-			}
-		}
-		t.Fatalf("command %q not found", desc)
-		return paletteItem{}
-	}
 	commands := tu.paletteCommands()
 
 	// 提交目标显示为非 stash 的 Commit 条目，且包含完整提交历史。
-	reset := find(commands, "Reset branch to commit")
-	if reset.children == nil {
-		t.Fatal("Reset branch to commit has no target list")
-	}
-	var labels []string
-	for _, target := range reset.children() {
-		labels = append(labels, target.label)
-	}
-	if len(labels) != 3 || !slices.Contains(labels, "Commit: 3333333 third commit") ||
-		!slices.Contains(labels, "Commit: 2222222 second commit") || !slices.Contains(labels, "Commit: 1111111 first commit") {
-		t.Errorf("commit targets = %v, want three non-stash commits", labels)
-	}
-	for _, label := range labels {
-		if strings.Contains(label, "wip local changes") {
-			t.Errorf("commit targets include stash row: %q", label)
-		}
-	}
+	resetTargets := paletteTargetLabels(t, findPaletteCommand(t, commands, "Reset branch to commit"))
+	assertSameElements(t, "commit targets", resetTargets, []string{
+		"Commit: 3333333 third commit",
+		"Commit: 2222222 second commit",
+		"Commit: 1111111 first commit",
+	})
 
 	// Show only my commits 是直接命令，不进入二级列表。
-	onlyMine := find(commands, "Show only my commits")
-	if onlyMine.children != nil {
+	if findPaletteCommand(t, commands, "Show only my commits").children != nil {
 		t.Error("Show only my commits should be a direct command")
 	}
 
-	focus := func(p tview.Primitive) { tu.app.SetFocus(p) }
-
-	// 通过二级选择对目标 commit 执行 Reset，关闭面板并打开原有确认弹窗。
+	// 通过二级选择对目标 commit 执行 Reset，确认弹窗目标确实为 c2（而非 CurrentCommit c3）。
 	tu.app.SetFocus(tu.commitList)
-	tu.openPalette()
-	tu.paletteView.input.SetText("Reset branch to commit", false)
-	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
-	if tu.paletteState.depth() != 2 {
-		t.Fatalf("reset did not enter target level, depth=%d", tu.paletteState.depth())
-	}
-	tu.paletteView.input.SetText("second commit", false)
-	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	openAndRunPalette(t, tu, "Reset branch to commit", "second commit")
 	if tu.paletteVisible || !tu.promptVisible || !tu.root.HasPage("reset") {
-		t.Errorf("reset execution: palette=%v prompt=%v page=%v",
+		t.Fatalf("reset execution: palette=%v prompt=%v page=%v",
 			tu.paletteVisible, tu.promptVisible, tu.root.HasPage("reset"))
+	}
+	if prompt := renderedPromptText(t, tu); !strings.Contains(prompt, c2.ShortHash()) {
+		t.Errorf("reset prompt missing target hash %s:\n%s", c2.ShortHash(), prompt)
 	}
 	tu.promptVisible = false
 	tu.closePopup("reset")
 
 	// 直接执行 Show only my commits。
 	tu.app.SetFocus(tu.commitList)
-	tu.openPalette()
-	tu.paletteView.input.SetText("Show only my commits", false)
-	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	openAndRunPalette(t, tu, "Show only my commits", "")
 	if tu.paletteVisible || !tu.OnlyMine {
 		t.Errorf("only-mine execution: palette=%v onlyMine=%v", tu.paletteVisible, tu.OnlyMine)
 	}
 
 	// 通过二级选择打开指定 commit 的详情弹窗（展示选中项而非 CurrentCommit）。
 	tu.app.SetFocus(tu.commitList)
-	tu.openPalette()
-	tu.paletteView.input.SetText("Show commit detail", false)
-	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
-	tu.paletteView.input.SetText("second commit", false)
-	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	openAndRunPalette(t, tu, "Show commit detail", "second commit")
 	if tu.paletteVisible || !tu.commitVisible || !tu.root.HasPage("commit") {
 		t.Errorf("show commit detail: palette=%v commit=%v page=%v",
 			tu.paletteVisible, tu.commitVisible, tu.root.HasPage("commit"))
@@ -441,51 +541,24 @@ func TestCommandPaletteCommitFileTargets(t *testing.T) {
 		{Path: "README.md", Status: "A"},
 	}, "", tu.selectedStyle))
 
-	find := func(commands []paletteItem, desc string) paletteItem {
-		t.Helper()
-		for _, command := range commands {
-			if command.label == desc {
-				return command
-			}
-		}
-		t.Fatalf("command %q not found", desc)
-		return paletteItem{}
-	}
-	targetLabels := func(command paletteItem) []string {
-		t.Helper()
-		var labels []string
-		for _, target := range command.children() {
-			labels = append(labels, target.label)
-		}
-		return labels
-	}
-
 	tu.activeTab = tabChange
-	if find(tu.paletteCommands(), "Open commit file").available() {
+	if findPaletteCommand(t, tu.paletteCommands(), "Open commit file").available() {
 		t.Error("commit file commands should be unavailable on change tab")
 	}
 
 	tu.activeTab = tabCommit
 	commands := tu.paletteCommands()
-	openCmd := find(commands, "Open commit file")
+	openCmd := findPaletteCommand(t, commands, "Open commit file")
 	if !openCmd.available() {
 		t.Fatal("commit file commands should be available on commit tab")
 	}
-	labels := targetLabels(openCmd)
-	if !slices.Equal(labels, []string{
+	assertSameElements(t, "commit file targets", paletteTargetLabels(t, openCmd), []string{
 		"File: tui_palette.go internal/tui/tui_palette.go",
 		"File: README.md",
-	}) {
-		t.Errorf("commit file targets = %v", labels)
-	}
+	})
 
-	focus := func(p tview.Primitive) { tu.app.SetFocus(p) }
 	tu.app.SetFocus(tu.commitList)
-	tu.openPalette()
-	tu.paletteView.input.SetText("Show commit file history", false)
-	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
-	tu.paletteView.input.SetText("tui_palette.go", false)
-	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
+	openAndRunPalette(t, tu, "Show commit file history", "tui_palette.go")
 	if tu.paletteVisible || !tu.historyVisible || tu.historyState == nil || tu.historyState.change.Path != "internal/tui/tui_palette.go" {
 		t.Errorf("commit file history execution: palette=%v history=%v state=%+v",
 			tu.paletteVisible, tu.historyVisible, tu.historyState)
@@ -502,74 +575,118 @@ func TestCommandPaletteLocalFileTargets(t *testing.T) {
 		{Path: "pkg/b.go", Scope: core.ScopeStaged, Status: "A"},
 	}, core.FileChange{}, "")
 
-	find := func(commands []paletteItem, desc string) paletteItem {
-		t.Helper()
-		for _, command := range commands {
-			if command.label == desc {
-				return command
-			}
-		}
-		t.Fatalf("command %q not found", desc)
-		return paletteItem{}
-	}
-	targetLabels := func(command paletteItem) []string {
-		t.Helper()
-		var labels []string
-		for _, target := range command.children() {
-			labels = append(labels, target.label)
-		}
-		return labels
-	}
-
 	tu.activeTab = tabCommit
-	if find(tu.paletteCommands(), "Stage file").available() || find(tu.paletteCommands(), "Open local file").available() {
+	if findPaletteCommand(t, tu.paletteCommands(), "Stage file").available() ||
+		findPaletteCommand(t, tu.paletteCommands(), "Open local file").available() {
 		t.Error("local file commands should be unavailable on commit tab")
 	}
 
 	tu.activeTab = tabChange
 	commands := tu.paletteCommands()
-	if !find(commands, "Stage file").available() || !find(commands, "Open local file").available() {
+	if !findPaletteCommand(t, commands, "Stage file").available() ||
+		!findPaletteCommand(t, commands, "Open local file").available() {
 		t.Fatal("local file commands should be available on change tab")
 	}
 
-	if got := targetLabels(find(commands, "Stage file")); !slices.Equal(got, []string{
+	assertSameElements(t, "Stage file targets", paletteTargetLabels(t, findPaletteCommand(t, commands, "Stage file")), []string{
 		"File: a.go pkg/a.go",
 		"File: README.md",
-	}) {
-		t.Errorf("Stage file targets = %v", got)
-	}
-	if got := targetLabels(find(commands, "Unstage file")); !slices.Equal(got, []string{
+	})
+	assertSameElements(t, "Unstage file targets", paletteTargetLabels(t, findPaletteCommand(t, commands, "Unstage file")), []string{
 		"File: a.go pkg/a.go",
 		"File: b.go pkg/b.go",
-	}) {
-		t.Errorf("Unstage file targets = %v", got)
-	}
-	if got := targetLabels(find(commands, "Open local file")); !slices.Equal(got, []string{
+	})
+	assertSameElements(t, "Open local file targets", paletteTargetLabels(t, findPaletteCommand(t, commands, "Open local file")), []string{
 		"File: a.go pkg/a.go",
 		"File: README.md",
 		"File: b.go pkg/b.go",
-	}) {
-		t.Errorf("Open local file targets = %v", got)
-	}
-	if got := targetLabels(find(commands, "Discard file changes")); !slices.Equal(got, []string{
+	})
+	assertSameElements(t, "Discard file changes targets", paletteTargetLabels(t, findPaletteCommand(t, commands, "Discard file changes")), []string{
 		"Unstaged: a.go pkg/a.go",
 		"Unstaged: README.md",
 		"Staged: a.go pkg/a.go",
 		"Staged: b.go pkg/b.go",
-	}) {
-		t.Errorf("Discard file changes targets = %v", got)
+	})
+
+	// Stage file / Unstage file 真正下发对应的 opStage / opUnstage 与路径。
+	tu.tasks.change.Close()
+	tu.tasks.change.Wait()
+	changeReqs := make(chan changeOpRequest, 1)
+	changeDone := make(chan struct{}, 1)
+	tu.tasks.change = async.New(async.Config[string, changeOpRequest]{
+		Key:       func(r changeOpRequest) string { return r.path },
+		Run:       func(_ context.Context, r changeOpRequest) (string, error) { changeReqs <- r; return "", nil },
+		OnResult:  func(changeOpRequest, string, error) { changeDone <- struct{}{} },
+		NoCache:   true,
+		Exclusive: true,
+	})
+	t.Cleanup(func() {
+		tu.tasks.change.Close()
+		tu.tasks.change.Wait()
+	})
+	nextChangeReq := func() changeOpRequest {
+		t.Helper()
+		var req changeOpRequest
+		select {
+		case req = <-changeReqs:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timeout waiting for changeOpRequest")
+		}
+		select {
+		case <-changeDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timeout waiting for change task completion")
+		}
+		return req
 	}
 
-	focus := func(p tview.Primitive) { tu.app.SetFocus(p) }
 	tu.app.SetFocus(tu.changeList)
+	openAndRunPalette(t, tu, "Stage file", "README.md")
+	if req := nextChangeReq(); req.op != opStage || req.path != "README.md" {
+		t.Errorf("Stage file request = %+v, want opStage README.md", req)
+	}
+
+	openAndRunPalette(t, tu, "Unstage file", "b.go")
+	if req := nextChangeReq(); req.op != opUnstage || req.path != "pkg/b.go" {
+		t.Errorf("Unstage file request = %+v, want opUnstage pkg/b.go", req)
+	}
+
+	// 同名文件同时存在于 Unstaged 和 Staged 时，选中 Staged 条目会打开对应 reset to HEAD 文案的弹窗。
+	focus := func(p tview.Primitive) { tu.app.SetFocus(p) }
 	tu.openPalette()
 	tu.paletteView.input.SetText("Discard file changes", false)
 	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
-	tu.paletteView.input.SetText("Staged: a.go", false)
+	if !tu.paletteVisible || tu.paletteState.depth() != 2 {
+		t.Fatalf("Discard file changes did not enter target level (visible=%v)", tu.paletteVisible)
+	}
+	tu.paletteView.input.SetText("pkg/a.go", false)
+	entries := tu.paletteState.entries()
+	if len(entries) != 2 {
+		t.Fatalf("pkg/a.go discard targets = %d, want 2", len(entries))
+	}
+	stagedIdx := -1
+	for i, entry := range entries {
+		if entry.item.label == "Staged: a.go pkg/a.go" {
+			stagedIdx = i
+			break
+		}
+	}
+	if stagedIdx < 0 {
+		t.Fatalf("Staged: a.go pkg/a.go not found in %+v", entries)
+	}
+	for i := 0; i < stagedIdx; i++ {
+		sendKey(tu.paletteView.input, tcell.KeyDown, 0, tcell.ModNone, focus)
+	}
+	if got := entries[tu.paletteState.current()].item.label; got != "Staged: a.go pkg/a.go" {
+		t.Fatalf("selected discard target = %q, want Staged: a.go pkg/a.go", got)
+	}
 	sendKey(tu.paletteView.input, tcell.KeyEnter, 0, tcell.ModNone, focus)
 	if tu.paletteVisible || !tu.promptVisible || !tu.root.HasPage("discard") {
-		t.Errorf("discard execution: palette=%v prompt=%v page=%v",
+		t.Fatalf("discard execution: palette=%v prompt=%v page=%v",
 			tu.paletteVisible, tu.promptVisible, tu.root.HasPage("discard"))
+	}
+	if prompt := renderedPromptText(t, tu); !strings.Contains(prompt, "pkg/a.go") || !strings.Contains(prompt, "reset to HEAD") {
+		t.Errorf("discard prompt should target staged pkg/a.go (reset to HEAD):\n%s", prompt)
 	}
 	tu.promptVisible = false
 	tu.closePopup("discard")

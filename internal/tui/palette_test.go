@@ -47,10 +47,15 @@ func TestPaletteStateFilterAndNavigation(t *testing.T) {
 		t.Errorf("current after negative set = %d, want 0", state.current())
 	}
 
-	// 无匹配时 current 为 -1，激活无效果。
+	// 无匹配时 current 为 -1，移动与激活均安全无效果。
 	state.setQuery("no-such-command")
 	if state.count() != 0 || state.current() != -1 {
 		t.Errorf("empty filter: count=%d current=%d, want 0 and -1", state.count(), state.current())
+	}
+	state.move(1)
+	state.move(-1)
+	if state.current() != -1 {
+		t.Errorf("move on empty filter: current=%d, want -1", state.current())
 	}
 	if action, execute := state.activate(); action != paletteActivateNone || execute != nil {
 		t.Errorf("activate on empty = (%v, nil=%v), want none", action, execute == nil)
@@ -116,8 +121,41 @@ func TestPaletteStatePushPopRestoresFrame(t *testing.T) {
 		t.Errorf("restored frame: depth=%d query=%q count=%d current=%d",
 			state.depth(), state.query(), state.count(), state.current())
 	}
-	if state.top().items[state.top().filtered[0]].label != "Delete branch or tag" {
-		t.Errorf("restored label = %q", state.top().items[state.top().filtered[0]].label)
+	if entries := state.entries(); len(entries) != 1 || entries[0].item.label != "Delete branch or tag" {
+		t.Errorf("restored entries = %+v", entries)
+	}
+
+	// 禁用且带 children 的条目不可激活，也不能压栈。
+	childState := newTestPaletteState([]paletteItem{
+		{
+			label:     "Disabled group",
+			available: func() bool { return false },
+			children:  func() []paletteItem { return []paletteItem{{label: "Child"}} },
+		},
+		{
+			label:    "Empty group",
+			children: func() []paletteItem { return nil },
+		},
+	})
+	if action, execute := childState.activate(); action != paletteActivateNone || execute != nil || childState.depth() != 1 {
+		t.Errorf("activate disabled children = (%v, nil=%v, depth=%d), want none at depth 1",
+			action, execute == nil, childState.depth())
+	}
+
+	// children 返回空列表时仍正常压栈，子层无选中项且 pop 可恢复父层。
+	childState.move(1)
+	if action, _ := childState.activate(); action != paletteActivatePush {
+		t.Fatalf("activate empty children = %v, want push", action)
+	}
+	if childState.depth() != 2 || childState.count() != 0 || childState.current() != -1 {
+		t.Errorf("empty child frame: depth=%d count=%d current=%d",
+			childState.depth(), childState.count(), childState.current())
+	}
+	if action, execute := childState.activate(); action != paletteActivateNone || execute != nil {
+		t.Errorf("activate in empty child frame = (%v, nil=%v), want none", action, execute == nil)
+	}
+	if !childState.pop() || childState.depth() != 1 || childState.current() != 1 {
+		t.Errorf("pop from empty child frame: depth=%d current=%d", childState.depth(), childState.current())
 	}
 
 	// 清空过滤后选第二项进入下级，返回时恢复选中项。
