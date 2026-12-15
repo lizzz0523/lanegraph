@@ -9,9 +9,9 @@ import (
 // keymap 集中定义 TUI 中所有可打印字符快捷键。
 // Ctrl 组合键、Esc、Tab、Enter 等 tcell.Key 不在其中，仍在各控件里直接判断。
 var keymap = struct {
-	quit rune
-	help rune
-	copy rune
+	quit    rune
+	copy    rune
+	palette rune
 
 	globalPull           rune
 	globalPush           rune
@@ -77,9 +77,9 @@ var keymap = struct {
 
 	dialogClose rune
 }{
-	quit: 'q',
-	help: '?',
-	copy: 'y',
+	quit:    'q',
+	copy:    'y',
+	palette: '?',
 
 	globalPull:           'p',
 	globalPush:           'P',
@@ -172,9 +172,8 @@ var keyBindings = []struct {
 	bindings []keyBinding
 }{
 	{"Global", []keyBinding{
-		{keyLabel(keymap.help), "Show this help"},
 		{keyLabel(keymap.quit) + " / ctrl + c", "Quit"},
-		{"ctrl + p", "Open command palette"},
+		{keyLabel(keymap.palette), "Open command palette"},
 		{"ctrl + z", "Suspend to background"},
 		{keyLabel(keymap.globalPull), "Pull current branch"},
 		{keyLabel(keymap.globalPush), "Push current branch"},

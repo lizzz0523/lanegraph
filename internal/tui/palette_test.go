@@ -84,7 +84,7 @@ func TestPaletteStateFilterAndNavigation(t *testing.T) {
 
 func TestPaletteStatePushPopRestoresFrame(t *testing.T) {
 	state := newTestPaletteState([]paletteItem{
-		{label: "Show help", execute: func() {}},
+		{label: "Help", execute: func() {}},
 		{
 			label: "Delete branch or tag",
 			children: func() []paletteItem {

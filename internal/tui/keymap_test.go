@@ -10,7 +10,7 @@ import (
 func TestKeymapNoConflicts(t *testing.T) {
 	global := map[string]rune{
 		"quit":                 keymap.quit,
-		"help":                 keymap.help,
+		"palette":              keymap.palette,
 		"globalPull":           keymap.globalPull,
 		"globalPush":           keymap.globalPush,
 		"globalFetch":          keymap.globalFetch,

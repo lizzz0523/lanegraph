@@ -77,7 +77,7 @@ type TUI struct {
 	refList       *treeView
 	statusBar     *tview.TextView
 	statusRow     *tview.Flex
-	// keybindHint 是状态栏右侧的 “Keybindings: ?” 提示，和 Continue/Abort 互斥显示。
+	// keybindHint 是状态栏右侧的 “Command Palette: ?” 提示，和 Continue/Abort 互斥显示。
 	keybindHint *tview.TextView
 	// continueButton / abortButton 按当前未完成的操作（rebase / merge / squash / revert / cherry-pick）显示对应文案和动作；
 	// 没有未完成操作时宽度为 0。
@@ -216,7 +216,7 @@ func (t *TUI) Run() error {
 				t.closeHelp()
 				return nil
 			case tcell.KeyRune:
-				if event.Rune() == keymap.dialogClose || event.Rune() == keymap.help {
+				if event.Rune() == keymap.dialogClose {
 					t.closeHelp()
 					return nil
 				}
@@ -345,9 +345,6 @@ func (t *TUI) Run() error {
 		case event.Key() == tcell.KeyCtrlA && !typing && !t.popupVisible() && t.activeTab == tabChange:
 			t.toggleAmend()
 			return nil
-		case event.Key() == tcell.KeyCtrlP && !t.popupVisible():
-			t.openPalette()
-			return nil
 		case event.Key() == tcell.KeyF12 && t.Debug && !t.popupVisible():
 			t.openConsole()
 			return nil
@@ -370,8 +367,8 @@ func (t *TUI) Run() error {
 		// B / T 全局从当前 HEAD 创建并检出分支 / 创建标签；输入框输入时不拦截。
 		case event.Key() == tcell.KeyRune && !typing && !t.popupVisible():
 			switch event.Rune() {
-			case keymap.help:
-				t.openHelp()
+			case keymap.palette:
+				t.openPalette()
 				return nil
 			case keymap.globalPull:
 				t.syncBranch(opPull)

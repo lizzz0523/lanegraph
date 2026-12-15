@@ -170,9 +170,9 @@ func TestCommandPalettePopupLifecycleAndExecution(t *testing.T) {
 		t.Errorf("focus after amend command = %T, want changeList", tu.app.GetFocus())
 	}
 
-	// Show help 先关闭面板再打开帮助，不能被 popupVisible 挡掉。
+	// Help 先关闭面板再打开帮助，不能被 popupVisible 挡掉。
 	tu.app.SetFocus(tu.changeList)
-	openAndRunPalette(t, tu, "Show help", "")
+	openAndRunPalette(t, tu, "Help", "")
 	if tu.paletteVisible || !tu.helpVisible || !tu.root.HasPage("help") {
 		t.Errorf("help command execution: palette=%v help=%v page=%v", tu.paletteVisible, tu.helpVisible, tu.root.HasPage("help"))
 	}
@@ -185,6 +185,9 @@ func TestCommandPalettePopupLifecycleAndExecution(t *testing.T) {
 		if strings.ToLower(commands[i-1].label) > strings.ToLower(commands[i].label) {
 			t.Errorf("paletteCommands not sorted at %d: %q before %q", i, commands[i-1].label, commands[i].label)
 		}
+	}
+	if findPaletteCommand(t, commands, "Help").shortcut != "" {
+		t.Error("Help should not have a shortcut")
 	}
 	if findPaletteCommand(t, commands, "Stash local changes").available() || findPaletteCommand(t, commands, "Toggle amend").available() {
 		t.Error("change-tab commands should be unavailable on commit tab")

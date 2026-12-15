@@ -683,15 +683,15 @@ func (t *TUI) setupUI() tview.Primitive {
 		SetActivatedStyle(dangerFocusStyle)
 	bindStatusButton(abortButton)
 
-	// 右侧平时显示快捷键入口，有未完成操作时让位给 Continue/Abort。
-	hintText := "Keybindings: ?"
+	// 右侧平时显示命令面板入口，有未完成操作时让位给 Continue/Abort。
+	hintText := "Command Palette: ?"
 	hintWidth := tview.TaggedStringWidth(hintText) + 2
 
 	keybindHint := tview.NewTextView().
 		SetDynamicColors(true).
 		SetWrap(false).
 		SetTextAlign(tview.AlignRight).
-		SetText(colorMuted.markup("Keybindings: ") + colorAccent.markup("?"))
+		SetText(colorMuted.markup("Command Palette: ") + colorAccent.markup("?"))
 	keybindHint.SetBackgroundColor(colorCanvas.cell).
 		SetBorderPadding(0, 0, 1, 1)
 

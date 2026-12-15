@@ -191,7 +191,7 @@ func (t *TUI) paletteCommands() []paletteItem {
 	}
 
 	commands := []paletteItem{
-		{label: "Show help", shortcut: keyLabel(keymap.help), execute: t.openHelp},
+		{label: "Help", execute: t.openHelp},
 		{label: "Quit", shortcut: keyLabel(keymap.quit), execute: t.quit},
 		{label: "Suspend to background", shortcut: "ctrl + z", execute: t.suspend},
 		{label: "Pull current branch", shortcut: keyLabel(keymap.globalPull), available: canSync, execute: func() { t.syncBranch(opPull) }},
