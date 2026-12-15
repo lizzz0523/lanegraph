@@ -78,7 +78,7 @@ func (t *TUI) openHistory(node *tview.TreeNode) {
 		t.toggleFullContext,
 	)
 
-	t.historyPopup = &historyPopup{change: change}
+	t.historyState = &historyState{change: change}
 	t.historyView = view
 	t.historyVisible = true
 	t.openPopup("history", view.view, view.list, view.list)
@@ -96,7 +96,7 @@ func (t *TUI) closeHistory() {
 	t.tasks.fileHistoryDiff.Cancel()
 	t.statusCancel("history")
 	t.statusCancel("history-diff")
-	t.historyPopup = nil
+	t.historyState = nil
 	t.historyView = nil
 	t.closePopup("history")
 }
@@ -106,7 +106,7 @@ func (t *TUI) selectHistory() {
 	if !t.historyVisible {
 		return
 	}
-	commit, ok := t.historyPopup.commitAt(t.historyView.list.CurrentItem())
+	commit, ok := t.historyState.commitAt(t.historyView.list.CurrentItem())
 	if !ok {
 		return
 	}
@@ -118,7 +118,7 @@ func (t *TUI) locateHistory() {
 	if !t.historyVisible {
 		return
 	}
-	commit, ok := t.historyPopup.commitAt(t.historyView.list.CurrentItem())
+	commit, ok := t.historyState.commitAt(t.historyView.list.CurrentItem())
 	if !ok {
 		return
 	}
@@ -151,12 +151,11 @@ func (t *TUI) toggleLocalFolder(node *tview.TreeNode) {
 	t.changeFolderExpanded[folder.key] = expanded
 }
 
-// toggleLocalChange 用空格暂存/取消暂存当前文件；目录节点处理目录内的全部变更。
-func (t *TUI) toggleLocalChange() {
+// toggleLocalChange 暂存或取消暂存指定文件；目录节点处理目录内的全部变更。
+func (t *TUI) toggleLocalChange(node *tview.TreeNode) {
 	if t.tasks.change == nil || t.tasks.localFiles.Running() || t.tasks.busy() {
 		return
 	}
-	node := t.changeList.GetCurrentNode()
 	if node == nil {
 		return
 	}
@@ -188,12 +187,11 @@ func (t *TUI) toggleLocalChange() {
 	t.executeChangeOp(op, changes, folderPath(t.changeList.GetPath(node)), nil)
 }
 
-// discardLocalChange 先弹窗确认，再丢弃当前文件的改动。
-func (t *TUI) discardLocalChange() {
+// discardLocalChange 先弹窗确认，再丢弃指定文件的改动。
+func (t *TUI) discardLocalChange(node *tview.TreeNode) {
 	if t.tasks.change == nil || t.root == nil || t.promptVisible || t.tasks.localFiles.Running() || t.tasks.busy() {
 		return
 	}
-	node := t.changeList.GetCurrentNode()
 	if node == nil {
 		return
 	}
@@ -378,7 +376,7 @@ func (t *TUI) refreshActiveDiff() {
 
 // refreshHistoryDiff 按当前选中的历史 commit 重新请求 diff。
 func (t *TUI) refreshHistoryDiff() {
-	commit, ok := t.historyPopup.commitAt(t.historyView.list.CurrentItem())
+	commit, ok := t.historyState.commitAt(t.historyView.list.CurrentItem())
 	if ok {
 		t.requestHistoryDiff(commit)
 	}
@@ -650,12 +648,12 @@ func (t *TUI) showHistoryRunning(req historyRequest) {
 
 // showHistory 用文件历史填充弹窗左侧列表，默认选中第一条并请求 diff。
 func (t *TUI) showHistory(req historyRequest, commits []core.Commit, err error) {
-	if !t.historyVisible || t.historyPopup == nil || t.historyView == nil {
+	if !t.historyVisible || t.historyState == nil || t.historyView == nil {
 		t.statusCancel("history")
 		return
 	}
 	t.stopMarquee()
-	t.historyPopup.setCommits(commits)
+	t.historyState.setCommits(commits)
 
 	message := "history: " + req.path
 	switch {
@@ -678,7 +676,7 @@ func (t *TUI) showHistory(req historyRequest, commits []core.Commit, err error) 
 // MARK: history diff
 
 func (t *TUI) requestHistoryDiff(commit core.Commit) {
-	if t.historyPopup == nil || t.historyView == nil {
+	if t.historyState == nil || t.historyView == nil {
 		return
 	}
 	options := t.diffOptions(t.historyView.diff)
@@ -689,7 +687,7 @@ func (t *TUI) requestHistoryDiff(commit core.Commit) {
 	t.tasks.fileHistoryDiff.Execute(historyDiffRequest{
 		repo:    t.Repo,
 		commit:  commit,
-		change:  core.FileChange{Path: t.historyPopup.change.Path},
+		change:  core.FileChange{Path: t.historyState.change.Path},
 		options: options,
 	})
 }

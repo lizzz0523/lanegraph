@@ -141,15 +141,29 @@ func TestDisplayCommitsFilterAndStashPlacement(t *testing.T) {
 		t.Errorf("unfiltered displayCommits = %v, want %v", gotHashes, wantUnfiltered)
 	}
 
-	// actionCommit 拒绝 stash 行，允许普通 commit 行。
+	// selectedCommit 允许取到 stash 行；提交操作自身忽略 stash 行，仅对普通 commit 行生效。
 	tu.commitList.SetCurrentItem(0)
-	if _, ok := tu.actionCommit(); ok {
-		t.Error("actionCommit should reject stash row")
+	stashCommit, ok := tu.selectedCommit()
+	if !ok || !stashCommit.IsStash() {
+		t.Fatalf("selectedCommit on stash row = (%+v, %v)", stashCommit, ok)
 	}
+	tu.resetCommit(stashCommit)
+	tu.createRef(opCreateBranch, &stashCommit)
+	if tu.promptVisible {
+		t.Error("commit operations should ignore stash row")
+	}
+
 	tu.commitList.SetCurrentItem(3)
-	if c, ok := tu.actionCommit(); !ok || c.Hash != cAlice.Hash {
-		t.Errorf("actionCommit on cAlice = (%+v, %v)", c, ok)
+	commit, ok := tu.selectedCommit()
+	if !ok || commit.Hash != cAlice.Hash {
+		t.Fatalf("selectedCommit on cAlice = (%+v, %v)", commit, ok)
 	}
+	tu.resetCommit(commit)
+	if !tu.promptVisible || !tu.root.HasPage("reset") {
+		t.Errorf("resetCommit on cAlice did not open reset prompt: prompt=%v page=%v", tu.promptVisible, tu.root.HasPage("reset"))
+	}
+	tu.promptVisible = false
+	tu.closePopup("reset")
 
 	// 开启 OnlyMine：只保留 Alice 提交及其基准 stash，丢弃 Bob、Bob 的 stash 与孤立 stash。
 	tu.toggleOnlyMine()

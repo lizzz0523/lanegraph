@@ -77,7 +77,7 @@ type TUI struct {
 	refList       *treeView
 	statusBar     *tview.TextView
 	statusRow     *tview.Flex
-	// keybindHint 是状态栏右侧的 “Keybindings: ?” 提示，和 Continue/Abort 互斥显示。
+	// keybindHint 是状态栏右侧的 “Command Palette: ?” 提示，和 Continue/Abort 互斥显示。
 	keybindHint *tview.TextView
 	// continueButton / abortButton 按当前未完成的操作（rebase / merge / squash / revert / cherry-pick）显示对应文案和动作；
 	// 没有未完成操作时宽度为 0。
@@ -106,6 +106,7 @@ type TUI struct {
 	rebaseForm  *rebaseForm     // interactive rebase 弹窗
 	rewordForm  *rewordForm     // 单条 commit reword 弹窗
 	historyView *historyView    // 文件历史弹窗
+	paletteView *paletteView    // 命令面板弹窗
 	consoleView *consoleView    // Debug 控制台弹窗
 	returnFocus tview.Primitive // 打开弹窗前聚焦的控件，关闭弹窗后恢复
 
@@ -132,15 +133,17 @@ type TUI struct {
 	statusMsg            string            // 最近一次操作结果，进行中项清空后保留
 	statusBusy           map[string]string // statusBar 当前展示的进行中项，key 为槽位
 
-	rebasePopup    *rebasePopup  // interactive rebase 的业务状态
-	rewordPopup    *rewordPopup  // 单条 commit reword 的业务状态
-	historyPopup   *historyPopup // 文件历史弹窗的业务状态
+	rebaseState    *rebaseState  // interactive rebase 的业务状态
+	rewordState    *rewordState  // 单条 commit reword 的业务状态
+	historyState   *historyState // 文件历史弹窗的业务状态
+	paletteState   *paletteState // 命令面板的业务状态
 	helpVisible    bool          // 快捷键帮助弹窗是否正在显示
 	promptVisible  bool          // 确认弹窗是否正在显示
 	rebaseVisible  bool          // interactive rebase 弹窗是否正在显示
 	rewordVisible  bool          // 单条 commit reword 弹窗是否正在显示
 	commitVisible  bool          // commit 详情弹窗是否正在显示
 	historyVisible bool          // 文件历史弹窗是否正在显示
+	paletteVisible bool          // 命令面板是否正在显示
 	consoleVisible bool          // Debug 控制台是否正在显示
 
 	// switching 表示正在预加载新 worktree；期间旧界面保持不变，输入暂时屏蔽。
@@ -213,7 +216,7 @@ func (t *TUI) Run() error {
 				t.closeHelp()
 				return nil
 			case tcell.KeyRune:
-				if event.Rune() == keymap.dialogClose || event.Rune() == keymap.help {
+				if event.Rune() == keymap.dialogClose {
 					t.closeHelp()
 					return nil
 				}
@@ -295,6 +298,21 @@ func (t *TUI) Run() error {
 			}
 		}
 
+		// 命令面板中 q 是过滤输入，只处理 Esc 关闭和焦点循环。
+		if t.paletteVisible {
+			switch event.Key() {
+			case tcell.KeyEscape:
+				t.paletteBack()
+				return nil
+			case tcell.KeyTab:
+				app.SetFocus(t.nextFocus(1))
+				return nil
+			case tcell.KeyBacktab:
+				app.SetFocus(t.nextFocus(-1))
+				return nil
+			}
+		}
+
 		if t.consoleVisible {
 			switch event.Key() {
 			case tcell.KeyEscape, tcell.KeyF12:
@@ -312,8 +330,9 @@ func (t *TUI) Run() error {
 
 		filtering := t.refFilter != nil && t.refFilter.HasFocus()
 		committing := (t.commitSubject != nil && t.commitSubject.HasFocus()) || (t.commitDescription != nil && t.commitDescription.HasFocus())
-		// filter 和 commit 输入框里要能正常输入字母；Ctrl+C 仍然随时可退出。
-		typing := filtering || committing
+		paletteTyping := t.paletteVisible && t.paletteView != nil && t.paletteView.input.HasFocus()
+		// filter、commit 和命令面板输入框里要能正常输入字母；Ctrl+C 仍然随时可退出。
+		typing := filtering || committing || paletteTyping
 		switch {
 		case event.Key() == tcell.KeyCtrlC || (event.Key() == tcell.KeyRune && event.Rune() == keymap.quit && !typing && !t.popupVisible()):
 			t.quit()
@@ -348,8 +367,8 @@ func (t *TUI) Run() error {
 		// B / T 全局从当前 HEAD 创建并检出分支 / 创建标签；输入框输入时不拦截。
 		case event.Key() == tcell.KeyRune && !typing && !t.popupVisible():
 			switch event.Rune() {
-			case keymap.help:
-				t.openHelp()
+			case keymap.palette:
+				t.openPalette()
 				return nil
 			case keymap.globalPull:
 				t.syncBranch(opPull)
@@ -484,6 +503,9 @@ func (t *TUI) focusChain() []tview.Primitive {
 	}
 	if t.historyVisible {
 		return t.historyView.focusables()
+	}
+	if t.paletteVisible {
+		return t.paletteView.focusables()
 	}
 	if t.consoleVisible {
 		return t.consoleView.focusables()
@@ -652,15 +674,9 @@ func (t *TUI) copyRef(node *tview.TreeNode) {
 	t.statusDone("copy", "copied "+name)
 }
 
-// copyCommit 复制选中 commit 的短 hash 和提交信息。
-func (t *TUI) copyCommit() {
-	row := t.commitList.CurrentItem()
-	if row < 0 || row >= len(t.Commits) {
-		t.statusDone("copy", "nothing to copy")
-		return
-	}
-	commit := t.Commits[row]
-	if !t.clipboard.copy(commit.ShortHash() + " " + commit.Subject) {
+// copyCommit 复制 commit 的短 hash 和提交信息。
+func (t *TUI) copyCommit(commit core.Commit) {
+	if commit.Hash == "" || !t.clipboard.copy(commit.ShortHash()+" "+commit.Subject) {
 		t.statusDone("copy", "nothing to copy")
 		return
 	}

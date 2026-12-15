@@ -279,8 +279,12 @@ func (t *TUI) pushStash() {
 }
 
 // applyStash 把选中的 stash 应用到工作区；stash 应用后仍保留在列表里。
-func (t *TUI) applyStash(stash core.Stash) {
+func (t *TUI) applyStash(node *tview.TreeNode) {
 	if t.tasks.apply == nil || t.tasks.busy() {
+		return
+	}
+	stash, ok := node.GetReference().(core.Stash)
+	if !ok {
 		return
 	}
 	t.executeApply(stash)
@@ -306,17 +310,10 @@ func (t *TUI) fastForwardBranch(node *tview.TreeNode) {
 	t.executeFastForward(branch)
 }
 
-// createRefFromCommit 从选中的 commit 创建引用。
-func (t *TUI) createRefFromCommit(op createOp) {
-	if commit, ok := t.actionCommit(); ok {
-		t.createRef(op, &commit)
-	}
-}
-
 // createRef 弹出输入框，创建分支或标签。
 // commit 为 nil 时从 HEAD 创建，否则从该 commit 创建。
 func (t *TUI) createRef(op createOp, commit *core.Commit) {
-	if t.tasks.create == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
+	if t.tasks.create == nil || t.root == nil || t.promptVisible || t.tasks.busy() || (commit != nil && commit.IsStash()) {
 		return
 	}
 

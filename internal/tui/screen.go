@@ -113,6 +113,16 @@ func (s *tuiScreen) SetContent(x, y int, primary rune, combining []rune, style t
 	s.Screen.SetContent(x, y, primary, combining, style)
 }
 
+// GetContent 把 SetContent 改写出的终端默认背景还原为画布色，让读回的样式与写入时一致，
+// 调用方按样式比较时无需知道上面的改写。
+func (s *tuiScreen) GetContent(x, y int) (rune, []rune, tcell.Style, int) {
+	primary, combining, style, width := s.Screen.GetContent(x, y)
+	if s.bgSynced.Load() && style.Background(tcell.ColorDefault) == style {
+		style = style.Background(colorCanvas.cell)
+	}
+	return primary, combining, style, width
+}
+
 // PollEvent 把焦点事件转给 onFocus；事件照常返回，tview 会忽略它。
 func (s *tuiScreen) PollEvent() tcell.Event {
 	event := s.Screen.PollEvent()

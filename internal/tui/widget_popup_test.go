@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -423,5 +424,226 @@ func TestRepaintChartRender(t *testing.T) {
 	chart.Draw(screen)
 	if narrowHeader := screenRow(screen, 0, 0, 18); strings.Contains(narrowHeader, "max ") {
 		t.Errorf("narrow header should omit max scale, got %q", narrowHeader)
+	}
+}
+
+func TestPaletteViewRenderAndLayout(t *testing.T) {
+	screen := newTestScreen(t, 120, 40)
+	selectedStyle := tcell.StyleDefault.Background(colorSelection.cell)
+	view := newPaletteView(
+		selectedStyle,
+		func(string) {},
+		func(int) {},
+		func(int) {},
+		func() {},
+		func() {},
+		func(int) {},
+		func() {},
+	)
+
+	styledLabel := func(label string) string {
+		return colorSuccess.markup(tview.Escape(label))
+	}
+	entries := []paletteEntry{
+		{
+			item:    paletteItem{label: "Push current branch", shortcut: "shift + p"},
+			enabled: true,
+		},
+		{
+			item: paletteItem{
+				label:    "Delete ref",
+				shortcut: "d",
+				children: func() []paletteItem { return nil },
+			},
+			enabled: true,
+		},
+		{
+			item:    paletteItem{label: "Styled action", labelStyle: styledLabel},
+			enabled: true,
+		},
+		{
+			item:    paletteItem{label: "Disabled action", shortcut: "x", labelStyle: styledLabel},
+			enabled: false,
+		},
+	}
+
+	view.SetEntries(entries)
+	view.SetCurrent(0)
+	view.Draw(screen)
+
+	if _, _, _, h := view.GetRect(); h != 3+2+len(entries) {
+		t.Fatalf("4-entry palette height = %d, want %d", h, 3+2+len(entries))
+	}
+
+	lx, ly, lw, _ := view.list.GetInnerRect()
+	row0 := screenRow(screen, lx, ly, lw)
+	labelIdx := strings.Index(row0, "Push current branch")
+	shortcutIdx := strings.Index(row0, "shift + p")
+	if labelIdx < 0 || shortcutIdx < 0 {
+		t.Fatalf("row 0 = %q, want label and shortcut", row0)
+	}
+	if fg := cellFG(screen, lx+labelIdx, ly); fg != colorText.cell {
+		t.Errorf("enabled label fg = %v, want colorText %v", fg, colorText.cell)
+	}
+	if fg := cellFG(screen, lx+shortcutIdx, ly); fg != colorAccent.cell {
+		t.Errorf("enabled shortcut fg = %v, want colorAccent %v", fg, colorAccent.cell)
+	}
+
+	row1 := screenRow(screen, lx, ly+1, lw)
+	if !strings.Contains(row1, "Delete ref") || !strings.Contains(row1, "d ›") {
+		t.Errorf("children row 1 = %q, want label and 'd ›'", row1)
+	}
+
+	row2 := screenRow(screen, lx, ly+2, lw)
+	if idx := strings.Index(row2, "Styled action"); idx < 0 {
+		t.Fatalf("row 2 = %q, want Styled action", row2)
+	} else if fg := cellFG(screen, lx+idx, ly+2); fg != colorSuccess.cell {
+		t.Errorf("custom labelStyle fg = %v, want colorSuccess %v", fg, colorSuccess.cell)
+	}
+
+	// 禁用条目忽略 labelStyle，标签与快捷键均退回 muted 色。
+	row3 := screenRow(screen, lx, ly+3, lw)
+	dLabelIdx := strings.Index(row3, "Disabled action")
+	dShortcutIdx := strings.Index(row3, "x")
+	if dLabelIdx < 0 || dShortcutIdx < 0 {
+		t.Fatalf("row 3 = %q, want Disabled action and shortcut x", row3)
+	}
+	if fg := cellFG(screen, lx+dLabelIdx, ly+3); fg != colorMuted.cell {
+		t.Errorf("disabled label fg = %v, want colorMuted %v", fg, colorMuted.cell)
+	}
+	if fg := cellFG(screen, lx+dShortcutIdx, ly+3); fg != colorMuted.cell {
+		t.Errorf("disabled shortcut fg = %v, want colorMuted %v", fg, colorMuted.cell)
+	}
+
+	// 条目减少或为空时高度收缩，空列表在列表区域居中显示 No Result。
+	view.SetEntries(entries[:2])
+	screen.Clear()
+	view.Draw(screen)
+	if _, _, _, h := view.GetRect(); h != 3+2+2 {
+		t.Errorf("2-entry palette height = %d, want 7", h)
+	}
+
+	view.SetEntries(nil)
+	screen.Clear()
+	view.Draw(screen)
+	if _, _, _, h := view.GetRect(); h != 3+2+1 {
+		t.Errorf("empty palette height = %d, want 6", h)
+	}
+	lx, ly, lw, _ = view.list.GetInnerRect()
+	if got := screenRow(screen, lx, ly, lw); !strings.Contains(got, "No Result") {
+		t.Errorf("empty list row = %q, want No Result", got)
+	}
+
+	// 长列表受半屏高度上限约束，SetCurrent(last) 后绘制会滚动展示末尾条目。
+	longEntries := make([]paletteEntry, 30)
+	for i := range longEntries {
+		longEntries[i] = paletteEntry{
+			item:    paletteItem{label: fmt.Sprintf("Command %02d", i), shortcut: "x"},
+			enabled: true,
+		}
+	}
+	view.SetEntries(longEntries)
+	view.SetCurrent(len(longEntries) - 1)
+	screen.Clear()
+	view.Draw(screen)
+	if _, _, _, h := view.GetRect(); h != 40/2 {
+		t.Errorf("long palette height = %d, want half screen %d", h, 40/2)
+	}
+	lx, ly, lw, lh := view.list.GetInnerRect()
+	foundLast := false
+	for row := 0; row < lh; row++ {
+		if strings.Contains(screenRow(screen, lx, ly+row, lw), "Command 29") {
+			foundLast = true
+			break
+		}
+	}
+	if !foundLast {
+		t.Error("last command not visible after SetCurrent(29)")
+	}
+
+	// 窄屏宽度小于 label+shortcut 时 gap 收拢为 1，不 panic。
+	narrow := newTestScreen(t, 24, 12)
+	view.SetEntries(entries[:2])
+	view.Draw(narrow)
+	if _, _, w, h := view.GetRect(); w != 24 || h != 6 {
+		t.Errorf("narrow palette rect = (%d, %d), want (24, 6)", w, h)
+	}
+	nx, ny, nw, _ := view.list.GetInnerRect()
+	if got := screenRow(narrow, nx, ny, nw); !strings.Contains(got, "Push current branch s") {
+		t.Errorf("narrow row 0 = %q, want 1-space gap before shortcut", got)
+	}
+}
+
+func TestPaletteViewInputLockAndCallbacks(t *testing.T) {
+	var focus focusTracker
+	var queries []string
+	var moves []int
+	var pages []int
+	firsts, lasts, activates := 0, 0, 0
+	var selects []int
+
+	view := newPaletteView(
+		tcell.StyleDefault,
+		func(q string) { queries = append(queries, q) },
+		func(d int) { moves = append(moves, d) },
+		func(d int) { pages = append(pages, d) },
+		func() { firsts++ },
+		func() { lasts++ },
+		func(i int) { selects = append(selects, i) },
+		func() { activates++ },
+	)
+
+	view.SetEntries([]paletteEntry{
+		{item: paletteItem{label: "One"}, enabled: true},
+		{item: paletteItem{label: "Two"}, enabled: true},
+		{item: paletteItem{label: "Three"}, enabled: true},
+	})
+	view.SetCurrent(0)
+
+	// 用户输入触发 onQuery；SetInput 受 inputLock 保护不触发 onQuery 且光标停在末尾。
+	view.input.SetText("abc", true)
+	if len(queries) != 1 || queries[0] != "abc" {
+		t.Fatalf("SetText queries = %v, want [abc]", queries)
+	}
+	view.SetInput("restored")
+	if len(queries) != 1 {
+		t.Errorf("SetInput leaked onQuery callbacks: %v", queries)
+	}
+	if got := view.input.GetText(); got != "restored" {
+		t.Errorf("input text = %q, want restored", got)
+	}
+	if _, _, _, col := view.input.GetCursor(); col != len("restored") {
+		t.Errorf("input cursor col = %d, want %d", col, len("restored"))
+	}
+
+	// 输入框按键全部正确转发到对应回调。
+	focus.set(view.input)
+	sendKey(view.input, tcell.KeyUp, 0, tcell.ModNone, focus.set)
+	sendKey(view.input, tcell.KeyDown, 0, tcell.ModNone, focus.set)
+	sendKey(view.input, tcell.KeyPgUp, 0, tcell.ModNone, focus.set)
+	sendKey(view.input, tcell.KeyPgDn, 0, tcell.ModNone, focus.set)
+	sendKey(view.input, tcell.KeyHome, 0, tcell.ModNone, focus.set)
+	sendKey(view.input, tcell.KeyEnd, 0, tcell.ModNone, focus.set)
+	sendKey(view.input, tcell.KeyEnter, 0, tcell.ModNone, focus.set)
+
+	if fmt.Sprint(moves) != "[-1 1]" {
+		t.Errorf("moves = %v, want [-1 1]", moves)
+	}
+	if fmt.Sprint(pages) != "[-1 1]" {
+		t.Errorf("pages = %v, want [-1 1]", pages)
+	}
+	if firsts != 1 || lasts != 1 || activates != 1 {
+		t.Errorf("counts = (first=%d, last=%d, activate=%d), want (1, 1, 1)", firsts, lasts, activates)
+	}
+
+	// 列表自身导航与激活同步触发 onSelect 和 onActivate。
+	focus.set(view.list)
+	sendKey(view.list, tcell.KeyDown, 0, tcell.ModNone, focus.set)
+	sendKey(view.list, tcell.KeyEnter, 0, tcell.ModNone, focus.set)
+	if len(selects) == 0 || selects[len(selects)-1] != 1 {
+		t.Errorf("list selects = %v, want trailing 1", selects)
+	}
+	if activates != 2 {
+		t.Errorf("activates after list Enter = %d, want 2", activates)
 	}
 }

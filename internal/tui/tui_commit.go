@@ -99,15 +99,10 @@ func (t *TUI) jumpToChild() {
 }
 
 // resetCommit 先弹窗选择 reset 模式，确认后把当前分支重置到选中的 commit。
-func (t *TUI) resetCommit() {
-	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
+func (t *TUI) resetCommit(commit core.Commit) {
+	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() || commit.IsStash() {
 		return
 	}
-	commit, ok := t.actionCommit()
-	if !ok {
-		return
-	}
-
 	message := fmt.Sprintf("Reset %s to %s?\n\n%s\n\n",
 		tview.Escape(t.HeadRef), tview.Escape(commit.ShortHash()), tview.Escape(commit.Subject))
 
@@ -137,17 +132,12 @@ func (t *TUI) resetCommit() {
 }
 
 // rebaseCommit 先弹窗确认，再把当前分支 rebase 到选中的 commit。
-func (t *TUI) rebaseCommit() {
-	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
+func (t *TUI) rebaseCommit(commit core.Commit) {
+	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() || commit.IsStash() {
 		return
 	}
-	base, ok := t.actionCommit()
-	if !ok {
-		return
-	}
-
 	message := fmt.Sprintf("Rebase %s onto %s?\n\n%s\n\n",
-		tview.Escape(t.HeadRef), tview.Escape(base.ShortHash()), tview.Escape(base.Subject))
+		tview.Escape(t.HeadRef), tview.Escape(commit.ShortHash()), tview.Escape(commit.Subject))
 
 	message += colorMuted.markup("Local changes will be stashed and restored automatically.")
 
@@ -160,7 +150,7 @@ func (t *TUI) rebaseCommit() {
 			t.promptVisible = false
 			t.closePopup(page)
 			if buttonIndex == 1 {
-				t.executeRebase(base)
+				t.executeRebase(commit)
 			}
 		})
 
@@ -168,37 +158,32 @@ func (t *TUI) rebaseCommit() {
 }
 
 // rebaseCommitInteractive 先弹窗选择每个 commit 的动作，确认后执行 interactive rebase。
-func (t *TUI) rebaseCommitInteractive() {
-	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.rebaseVisible || t.tasks.busy() {
+func (t *TUI) rebaseCommitInteractive(commit core.Commit) {
+	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.rebaseVisible || t.tasks.busy() || commit.IsStash() {
 		return
 	}
-	base, ok := t.actionCommit()
-	if !ok {
-		return
-	}
-
-	commits := rebaseCommits(t.AllCommits, t.HeadHash, base.Hash)
+	commits := rebaseCommits(t.AllCommits, t.HeadHash, commit.Hash)
 	if len(commits) == 0 {
 		t.statusDone("commit", "no commits to rebase")
 		return
 	}
 
-	popup := &rebasePopup{
-		base:    base,
+	state := &rebaseState{
+		base:    commit,
 		commits: commits,
 		actions: make([]core.RebaseAction, len(commits)),
 	}
-	for i := range popup.actions {
-		popup.actions[i] = core.RebasePick
+	for i := range state.actions {
+		state.actions[i] = core.RebasePick
 	}
 
 	message := fmt.Sprintf("Rebase %s onto %s?\n\n%s",
-		tview.Escape(t.HeadRef), tview.Escape(base.ShortHash()), tview.Escape(base.Subject))
+		tview.Escape(t.HeadRef), tview.Escape(commit.ShortHash()), tview.Escape(commit.Subject))
 
 	rebase := newRebaseForm(
 		message,
 		renderRebaseGraph(commits),
-		popup.actions,
+		state.actions,
 		t.selectedStyle,
 		t.moveRebaseCommit,
 		t.cycleRebaseAction,
@@ -206,7 +191,7 @@ func (t *TUI) rebaseCommitInteractive() {
 		t.confirmRebaseInteractive,
 	)
 
-	t.rebasePopup = popup
+	t.rebaseState = state
 	t.rebaseForm = rebase
 	t.rebaseVisible = true
 	t.openPopup("interactive-rebase", rebase.view, rebase.list)
@@ -217,8 +202,8 @@ func (t *TUI) cycleRebaseAction(delta int) {
 	if !t.rebaseVisible {
 		return
 	}
-	t.rebasePopup.cycleAction(t.rebaseForm.list.CurrentItem(), delta)
-	t.rebaseForm.SetActions(t.rebasePopup.actions)
+	t.rebaseState.cycleAction(t.rebaseForm.list.CurrentItem(), delta)
+	t.rebaseForm.SetActions(t.rebaseState.actions)
 	t.rebaseForm.ResetHint()
 }
 
@@ -228,12 +213,12 @@ func (t *TUI) moveRebaseCommit(delta int) {
 		return
 	}
 	row := t.rebaseForm.list.CurrentItem()
-	target := t.rebasePopup.move(row, delta)
+	target := t.rebaseState.move(row, delta)
 	if target == row {
 		return
 	}
-	lines := renderRebaseGraph(t.rebasePopup.commits)
-	t.rebaseForm.SetCommits(lines, t.rebasePopup.actions)
+	lines := renderRebaseGraph(t.rebaseState.commits)
+	t.rebaseForm.SetCommits(lines, t.rebaseState.actions)
 	t.rebaseForm.list.SetCurrentItem(target)
 	t.rebaseForm.ResetHint()
 }
@@ -243,7 +228,7 @@ func (t *TUI) closeRebaseInteractive() {
 	if !t.rebaseVisible {
 		return
 	}
-	t.rebasePopup = nil
+	t.rebaseState = nil
 	t.rebaseForm = nil
 	t.rebaseVisible = false
 	t.closePopup("interactive-rebase")
@@ -254,29 +239,24 @@ func (t *TUI) confirmRebaseInteractive() {
 	if !t.rebaseVisible {
 		return
 	}
-	popup, form := t.rebasePopup, t.rebaseForm
-	actions, err := popup.validateActions()
+	state, form := t.rebaseState, t.rebaseForm
+	actions, err := state.validateActions()
 	if err != nil {
 		form.SetErrorHint(err.Error())
 		return
 	}
-	base := popup.base
-	order := popup.order()
+	base := state.base
+	order := state.order()
 	t.closeRebaseInteractive()
 	t.executeRebaseInteractive(base, actions, order)
 }
 
 // rewordCommit 先弹窗编辑提交信息，确认后改写选中的 commit。
-func (t *TUI) rewordCommit() {
-	if t.tasks.commit == nil || t.root == nil || t.popupVisible() || t.tasks.busy() {
+func (t *TUI) rewordCommit(commit core.Commit) {
+	if t.tasks.commit == nil || t.root == nil || t.popupVisible() || t.tasks.busy() || commit.IsStash() {
 		return
 	}
-	commit, ok := t.actionCommit()
-	if !ok {
-		return
-	}
-
-	popup := &rewordPopup{commit: commit}
+	state := &rewordState{commit: commit}
 
 	if message := rewordValidation(t.AllCommits, t.HeadHash, commit); message != "" {
 		t.statusDone("commit", message)
@@ -289,7 +269,7 @@ func (t *TUI) rewordCommit() {
 		t.closeReword,
 		t.confirmReword,
 	)
-	t.rewordPopup = popup
+	t.rewordState = state
 	t.rewordForm = reword
 	t.rewordVisible = true
 	t.openPopup("reword", reword.view, reword.subject)
@@ -300,7 +280,7 @@ func (t *TUI) closeReword() {
 	if !t.rewordVisible {
 		return
 	}
-	t.rewordPopup = nil
+	t.rewordState = nil
 	t.rewordForm = nil
 	t.rewordVisible = false
 	t.closePopup("reword")
@@ -317,7 +297,7 @@ func (t *TUI) confirmReword() {
 		return
 	}
 	description := strings.TrimSpace(t.rewordForm.description.GetText())
-	commit := t.rewordPopup.commit
+	commit := t.rewordState.commit
 	t.closeReword()
 	t.executeReword(commit, subject, description)
 }
@@ -353,15 +333,10 @@ func (t *TUI) abortRebase() {
 }
 
 // mergeCommit 先弹窗确认，再把选中的 commit merge 到当前分支。
-func (t *TUI) mergeCommit() {
-	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
+func (t *TUI) mergeCommit(commit core.Commit) {
+	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() || commit.IsStash() {
 		return
 	}
-	commit, ok := t.actionCommit()
-	if !ok {
-		return
-	}
-
 	message := fmt.Sprintf("Merge %s into %s?\n\n%s\n\n",
 		tview.Escape(commit.ShortHash()), tview.Escape(t.HeadRef), tview.Escape(commit.Subject))
 
@@ -452,15 +427,10 @@ func (t *TUI) abortSquash() {
 }
 
 // revertCommit 先弹窗确认，再生成一条撤销选中 commit 的新提交。
-func (t *TUI) revertCommit() {
-	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
+func (t *TUI) revertCommit(commit core.Commit) {
+	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() || commit.IsStash() {
 		return
 	}
-	commit, ok := t.actionCommit()
-	if !ok {
-		return
-	}
-
 	message := fmt.Sprintf("Revert %s on %s?\n\n%s\n\n",
 		tview.Escape(commit.ShortHash()), tview.Escape(t.HeadRef), tview.Escape(commit.Subject))
 
@@ -513,15 +483,10 @@ func (t *TUI) abortRevert() {
 }
 
 // cherryPickCommit 先弹窗确认，再把选中的 commit cherry-pick 到当前分支。
-func (t *TUI) cherryPickCommit() {
-	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
+func (t *TUI) cherryPickCommit(commit core.Commit) {
+	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() || commit.IsStash() {
 		return
 	}
-	commit, ok := t.actionCommit()
-	if !ok {
-		return
-	}
-
 	message := fmt.Sprintf("Cherry-pick %s onto %s?\n\n%s\n\n",
 		tview.Escape(commit.ShortHash()), tview.Escape(t.HeadRef), tview.Escape(commit.Subject))
 
@@ -592,12 +557,11 @@ func (t *TUI) commitChanges() {
 	t.executeCommit(subject, description, t.amendCheck.IsChecked())
 }
 
-// openCommit 弹窗显示当前 commit 的完整信息；j/k、PgUp/PgDn 可滚动。
-func (t *TUI) openCommit() {
-	if t.root == nil || t.promptVisible || t.historyVisible || t.commitVisible {
+// openCommit 弹窗显示指定 commit 的完整信息；j/k、PgUp/PgDn 可滚动。
+func (t *TUI) openCommit(commit core.Commit) {
+	if t.root == nil || t.popupVisible() {
 		return
 	}
-	commit := t.CurrentCommit
 	if commit.Hash == "" {
 		return
 	}
@@ -735,18 +699,13 @@ func (t *TUI) displayCommits() []core.Commit {
 	return rows
 }
 
-// actionCommit 返回提交列表当前选中的、可执行提交操作的 commit。
-// stash 行只用于查看，不能执行 reset / rebase 等提交操作。
-func (t *TUI) actionCommit() (core.Commit, bool) {
+// selectedCommit 返回提交列表当前行对应的 commit；允许 stash 行。
+func (t *TUI) selectedCommit() (core.Commit, bool) {
 	row := t.commitList.CurrentItem()
 	if row < 0 || row >= len(t.Commits) {
 		return core.Commit{}, false
 	}
-	commit := t.Commits[row]
-	if commit.IsStash() {
-		return core.Commit{}, false
-	}
-	return commit, true
+	return t.Commits[row], true
 }
 
 // setCommits 用 commits 重建提交列表，并按 hash 恢复选中项。

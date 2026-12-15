@@ -9,9 +9,9 @@ import (
 // keymap 集中定义 TUI 中所有可打印字符快捷键。
 // Ctrl 组合键、Esc、Tab、Enter 等 tcell.Key 不在其中，仍在各控件里直接判断。
 var keymap = struct {
-	quit rune
-	help rune
-	copy rune
+	quit    rune
+	copy    rune
+	palette rune
 
 	globalPull           rune
 	globalPush           rune
@@ -77,9 +77,9 @@ var keymap = struct {
 
 	dialogClose rune
 }{
-	quit: 'q',
-	help: '?',
-	copy: 'y',
+	quit:    'q',
+	copy:    'y',
+	palette: '?',
 
 	globalPull:           'p',
 	globalPush:           'P',
@@ -146,12 +146,18 @@ var keymap = struct {
 	dialogClose: 'q',
 }
 
-// keyLabel 把 rune 转成帮助弹窗里展示的按键文本。
+// keyLabel 把 rune 转成帮助弹窗里展示的按键文本；统一小写，大写字母编码的快捷键带 shift + 。
 func keyLabel(key rune) string {
-	if key == ' ' {
-		return "Space"
+	switch {
+	case key == ' ':
+		return "space"
+	case key >= 'a' && key <= 'z':
+		return string(key)
+	case key >= 'A' && key <= 'Z':
+		return "shift + " + string(key-'A'+'a')
+	default:
+		return string(key)
 	}
-	return string(key)
 }
 
 // keyBinding 描述一个快捷键及其说明。
@@ -166,9 +172,9 @@ var keyBindings = []struct {
 	bindings []keyBinding
 }{
 	{"Global", []keyBinding{
-		{keyLabel(keymap.help), "Show this help"},
-		{keyLabel(keymap.quit) + " / Ctrl+C", "Quit"},
-		{"Ctrl+Z", "Suspend to background"},
+		{keyLabel(keymap.quit) + " / ctrl + c", "Quit"},
+		{keyLabel(keymap.palette), "Open command palette"},
+		{"ctrl + z", "Suspend to background"},
 		{keyLabel(keymap.globalPull), "Pull current branch"},
 		{keyLabel(keymap.globalPush), "Push current branch"},
 		{keyLabel(keymap.globalFetch), "Fetch remote branches and tags"},
@@ -176,9 +182,9 @@ var keyBindings = []struct {
 		{keyLabel(keymap.globalCreateBranch), "Create and checkout branch from HEAD"},
 		{keyLabel(keymap.globalCreateTag), "Create tag from HEAD"},
 		{keyLabel(keymap.globalStash), "Stash local changes on Local Changes tab"},
+		{"ctrl + a", "Toggle amend on Local Changes tab"},
 		{keyLabel(keymap.globalContinue), "Continue unfinished rebase, merge, squash, revert or cherry-pick"},
 		{keyLabel(keymap.globalAbort), "Abort unfinished rebase, merge, squash, revert or cherry-pick"},
-		{"Ctrl+A", "Toggle amend on Local Changes tab"},
 	}},
 	{"Sidebar", []keyBinding{
 		{keyLabel(keymap.refPrimary), "Checkout branch or tag, apply stash"},
@@ -244,11 +250,11 @@ var keyBindings = []struct {
 	}},
 	{"Navigation", []keyBinding{
 		{"↑ / ↓ or " + keyLabel(keymap.listDown) + " / " + keyLabel(keymap.listUp), "Move cursor"},
-		{"PgUp / PgDn", "Page up or down"},
-		{"Home / End or " + keyLabel(keymap.listFirst) + " / " + keyLabel(keymap.listLast), "First or last item"},
-		{"Tab / Shift+Tab", "Switch focus"},
-		{"Enter", "Confirm or expand folder"},
-		{"Esc", "Close popup or leave input"},
+		{"pgup / pgdn", "Page up or down"},
+		{"home / end or " + keyLabel(keymap.listFirst) + " / " + keyLabel(keymap.listLast), "First or last item"},
+		{"tab / shift + tab", "Switch focus"},
+		{"enter", "Confirm or expand folder"},
+		{"esc", "Close popup or leave input"},
 		{keyLabel(keymap.dialogClose), "Close popup"},
 	}},
 }

@@ -98,6 +98,55 @@ func TestFixWideOverlaps(t *testing.T) {
 	if r, _ := cellAt(screen, 6, 1); r != '文' {
 		t.Errorf("untouched wide cell = %q, want '文'", r)
 	}
+
+	// 无边框弹窗用带弹窗背景的空格覆盖宽字符第二格时（含 OSC 11 改写为 ColorDefault 的场景），也必须让位；
+	// 未被覆盖的遮罩宽字符与弹窗内部带不同背景高亮的宽字符都不能误删。
+	for _, bgSynced := range []bool{false, true} {
+		sim := newTestScreen(t, 12, 3)
+		var s tcell.Screen = sim
+		if bgSynced {
+			ts := &tuiScreen{Screen: sim}
+			ts.bgSynced.Store(true)
+			s = ts
+		}
+
+		panelStyle := tcell.StyleDefault.Foreground(colorText.cell).Background(colorPanel.cell)
+		for x := 0; x < 12; x++ {
+			s.SetContent(x, 1, ' ', nil, panelStyle)
+		}
+		s.SetContent(0, 1, '先', nil, panelStyle)
+		s.SetContent(1, 1, ' ', nil, panelStyle)
+		s.SetContent(2, 1, '关', nil, panelStyle)
+		s.SetContent(3, 1, ' ', nil, panelStyle)
+
+		backdrop := newBackdropView()
+		backdrop.SetRect(0, 0, 12, 3)
+		backdrop.Draw(s)
+
+		popupStyle := tcell.StyleDefault.Foreground(colorText.cell).Background(colorPanel.cell)
+		for x := 3; x < 12; x++ {
+			s.SetContent(x, 1, ' ', nil, popupStyle)
+		}
+		highlightStyle := tcell.StyleDefault.Foreground(colorText.cell).Background(colorHighlight.cell)
+		s.SetContent(4, 1, '汉', nil, highlightStyle)
+		s.SetContent(5, 1, ' ', nil, popupStyle)
+
+		tu.fixWideOverlaps(s)
+
+		if r, _ := cellAt(s, 0, 1); r != '先' {
+			t.Errorf("bgSynced=%v: uncovered backdrop wide cell = %q, want '先'", bgSynced, r)
+		}
+		if r, st := cellAt(s, 2, 1); r != ' ' || st != backdropDimStyle {
+			t.Errorf("bgSynced=%v: half-covered backdrop wide cell = (%q, %v), want (' ', %v)", bgSynced, r, st, backdropDimStyle)
+		}
+		r, _ := cellAt(s, 3, 1)
+		if bg := cellBG(s, 3, 1); r != ' ' || bg != colorPanel.cell {
+			t.Errorf("bgSynced=%v: popup left edge cell = (%q, %v), want (' ', colorPanel)", bgSynced, r, bg)
+		}
+		if r, _ := cellAt(s, 4, 1); r != '汉' {
+			t.Errorf("bgSynced=%v: popup internal wide cell = %q, want '汉'", bgSynced, r)
+		}
+	}
 }
 
 func TestHelpAndConsolePopupGuards(t *testing.T) {

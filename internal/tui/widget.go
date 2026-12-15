@@ -364,6 +364,11 @@ func (a *textArea) SetBackgroundColor(color tcell.Color) *tview.Box {
 
 // MARK: backdrop view
 
+// backdropDimStyle 是弹窗下暗化遮罩统一使用的前背景样式。
+var backdropDimStyle = tcell.StyleDefault.
+	Foreground(colorSubtle.cell).
+	Background(colorCanvas.cell)
+
 // backdropView 垫在弹窗下方：把背后主界面的颜色压成统一暗灰，并吞掉非移动的鼠标事件，
 // 防止点击或滚轮穿透到下面的主界面。
 type backdropView struct {
@@ -380,13 +385,13 @@ func (b *backdropView) Draw(screen tcell.Screen) {
 		return
 	}
 
-	dimStyle := tcell.StyleDefault.
-		Foreground(colorSubtle.cell).
-		Background(colorCanvas.cell)
 	for row := y; row < y+height; row++ {
 		for col := x; col < x+width; {
 			mainc, combc, _, cellWidth := screen.GetContent(col, row)
-			screen.SetContent(col, row, mainc, combc, dimStyle)
+			screen.SetContent(col, row, mainc, combc, backdropDimStyle)
+			for i := 1; i < cellWidth && col+i < x+width; i++ {
+				screen.SetContent(col+i, row, ' ', nil, backdropDimStyle)
+			}
 			col += max(cellWidth, 1)
 		}
 	}

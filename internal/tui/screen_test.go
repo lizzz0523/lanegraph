@@ -248,6 +248,10 @@ func TestTUIScreenSetContentCanvasRewrite(t *testing.T) {
 	if bgC := cellBG(stub, 2, 0); bgC != colorPanel.cell {
 		t.Errorf("non-canvas cell bg = %v, want colorPanel", bgC)
 	}
+	// 经 tuiScreen 读回时还原为写入的样式。
+	if _, got := cellAt(ts, 1, 0); got != canvasStyle {
+		t.Errorf("synced canvas cell read back = %v, want %v", got, canvasStyle)
+	}
 
 	// Suspend 恢复背景色后停止改写。
 	_ = ts.Suspend()

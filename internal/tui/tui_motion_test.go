@@ -250,7 +250,7 @@ func TestPopupMarqueeHistory(t *testing.T) {
 		returnFocus:    refList,
 		refList:        refList,
 		historyView:    hv,
-		historyPopup:   &historyPopup{commits: commits},
+		historyState:   &historyState{commits: commits},
 		historyVisible: true,
 		popupMarquee:   []marqueeView{hv.list},
 	}

@@ -89,48 +89,55 @@ func (t *TUI) setupUI() tview.Primitive {
 	// b / t 从选中的 commit 创建分支 / 标签；
 	// M 切换是否只显示当前用户的提交。
 	commitList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if event.Key() == tcell.KeyRune {
-			switch event.Rune() {
-			case keymap.commitParent:
-				t.jumpToParent()
-				return nil
-			case keymap.commitChild:
-				t.jumpToChild()
-				return nil
-			case keymap.commitOnlyMine:
-				t.toggleOnlyMine()
-				return nil
-			case keymap.commitReset:
-				t.resetCommit()
-				return nil
-			case keymap.commitRebase:
-				t.rebaseCommit()
-				return nil
-			case keymap.commitInteractiveRebase:
-				t.rebaseCommitInteractive()
-				return nil
-			case keymap.commitReword:
-				t.rewordCommit()
-				return nil
-			case keymap.commitMerge:
-				t.mergeCommit()
-				return nil
-			case keymap.commitRevert:
-				t.revertCommit()
-				return nil
-			case keymap.commitCherryPick:
-				t.cherryPickCommit()
-				return nil
-			case keymap.commitBranch:
-				t.createRefFromCommit(opCreateBranch)
-				return nil
-			case keymap.commitTag:
-				t.createRefFromCommit(opCreateTag)
-				return nil
-			case keymap.copy:
-				t.copyCommit()
-				return nil
-			}
+		if event.Key() != tcell.KeyRune {
+			return event
+		}
+		switch event.Rune() {
+		case keymap.commitParent:
+			t.jumpToParent()
+			return nil
+		case keymap.commitChild:
+			t.jumpToChild()
+			return nil
+		case keymap.commitOnlyMine:
+			t.toggleOnlyMine()
+			return nil
+		}
+		commit, ok := t.selectedCommit()
+		if !ok {
+			return event
+		}
+		switch event.Rune() {
+		case keymap.commitReset:
+			t.resetCommit(commit)
+			return nil
+		case keymap.commitRebase:
+			t.rebaseCommit(commit)
+			return nil
+		case keymap.commitInteractiveRebase:
+			t.rebaseCommitInteractive(commit)
+			return nil
+		case keymap.commitReword:
+			t.rewordCommit(commit)
+			return nil
+		case keymap.commitMerge:
+			t.mergeCommit(commit)
+			return nil
+		case keymap.commitRevert:
+			t.revertCommit(commit)
+			return nil
+		case keymap.commitCherryPick:
+			t.cherryPickCommit(commit)
+			return nil
+		case keymap.commitBranch:
+			t.createRef(opCreateBranch, &commit)
+			return nil
+		case keymap.commitTag:
+			t.createRef(opCreateTag, &commit)
+			return nil
+		case keymap.copy:
+			t.copyCommit(commit)
+			return nil
 		}
 		return event
 	})
@@ -165,7 +172,7 @@ func (t *TUI) setupUI() tview.Primitive {
 	// 空格弹窗查看完整的 commit 信息。
 	commitInfo.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		if event.Key() == tcell.KeyRune && event.Rune() == keymap.commitDetail {
-			t.openCommit()
+			t.openCommit(t.CurrentCommit)
 			return nil
 		}
 		return event
@@ -182,15 +189,19 @@ func (t *TUI) setupUI() tview.Primitive {
 		if event.Key() != tcell.KeyRune {
 			return event
 		}
+		node := fileList.GetCurrentNode()
+		if node == nil {
+			return event
+		}
 		switch event.Rune() {
 		case keymap.fileOpen:
-			t.openFile(fileList.GetCurrentNode())
+			t.openFile(node)
 			return nil
 		case keymap.fileHistory:
-			t.openHistory(fileList.GetCurrentNode())
+			t.openHistory(node)
 			return nil
 		case keymap.copy:
-			t.copyFilePath(fileList.GetCurrentNode())
+			t.copyFilePath(node)
 			return nil
 		}
 		return event
@@ -282,21 +293,25 @@ func (t *TUI) setupUI() tview.Primitive {
 		if event.Key() != tcell.KeyRune {
 			return event
 		}
+		node := changeList.GetCurrentNode()
+		if node == nil {
+			return event
+		}
 		switch event.Rune() {
 		case keymap.changeStage:
-			t.toggleLocalChange()
+			t.toggleLocalChange(node)
 			return nil
 		case keymap.changeDiscard:
-			t.discardLocalChange()
+			t.discardLocalChange(node)
 			return nil
 		case keymap.fileOpen:
-			t.openFile(changeList.GetCurrentNode())
+			t.openFile(node)
 			return nil
 		case keymap.fileHistory:
-			t.openHistory(changeList.GetCurrentNode())
+			t.openHistory(node)
 			return nil
 		case keymap.copy:
-			t.copyChangePath(changeList.GetCurrentNode())
+			t.copyChangePath(node)
 			return nil
 		}
 		return event
@@ -486,11 +501,11 @@ func (t *TUI) setupUI() tview.Primitive {
 		}
 		switch event.Rune() {
 		case keymap.refPrimary:
-			switch ref := node.GetReference().(type) {
+			switch node.GetReference().(type) {
 			case folder:
 				t.toggleRefFolder(node)
 			case core.Stash:
-				t.applyStash(ref)
+				t.applyStash(node)
 			default:
 				t.checkoutRef(node)
 			}
@@ -668,15 +683,15 @@ func (t *TUI) setupUI() tview.Primitive {
 		SetActivatedStyle(dangerFocusStyle)
 	bindStatusButton(abortButton)
 
-	// 右侧平时显示快捷键入口，有未完成操作时让位给 Continue/Abort。
-	hintText := "Keybindings: ?"
+	// 右侧平时显示命令面板入口，有未完成操作时让位给 Continue/Abort。
+	hintText := "Command Palette: ?"
 	hintWidth := tview.TaggedStringWidth(hintText) + 2
 
 	keybindHint := tview.NewTextView().
 		SetDynamicColors(true).
 		SetWrap(false).
 		SetTextAlign(tview.AlignRight).
-		SetText(colorMuted.markup("Keybindings: ") + colorAccent.markup("?"))
+		SetText(colorMuted.markup("Command Palette: ") + colorAccent.markup("?"))
 	keybindHint.SetBackgroundColor(colorCanvas.cell).
 		SetBorderPadding(0, 0, 1, 1)
 

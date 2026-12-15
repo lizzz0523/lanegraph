@@ -65,13 +65,14 @@ func (t *TUI) closePopup(name string) {
 
 // popupVisible 表示有弹窗正在显示；用于屏蔽底层快捷键和防止弹窗叠加。
 func (t *TUI) popupVisible() bool {
-	return t.helpVisible || t.promptVisible || t.rebaseVisible || t.rewordVisible || t.historyVisible || t.commitVisible || t.consoleVisible
+	return t.helpVisible || t.promptVisible || t.rebaseVisible || t.rewordVisible || t.historyVisible || t.commitVisible || t.paletteVisible || t.consoleVisible
 }
 
 // fixWideOverlaps 让被弹窗压住半个格子的宽字符让位。
 // tcell 画宽字符时会连它的第二格一起跳过（tScreen.draw 里 x += width-1），
-// 第二格如果被后画的弹窗边框占用，这一格就永远发不到终端，看起来像边框缺了一段。
-// tview 画出来的宽字符第二格都是空格，所以第二格不是空格时就是被上层控件覆盖了。
+// 第二格如果被后画的弹窗占用，这一格就永远发不到终端，看起来像弹窗边缘缺了一段。
+// tview 画出来的宽字符第二格都是空格，且 backdropView 会把未遮挡宽字符的两格都压成 backdropDimStyle；
+// 因此第二格是非空格，或第一格为遮罩暗灰样式而第二格样式已被无边框弹窗空格改写时，均视为被覆盖。
 func (t *TUI) fixWideOverlaps(screen tcell.Screen) {
 	width, height := screen.Size()
 	for y := 0; y < height; y++ {
@@ -80,7 +81,8 @@ func (t *TUI) fixWideOverlaps(screen tcell.Screen) {
 			if cellWidth < 2 {
 				continue
 			}
-			if mainc, _, _, _ := screen.GetContent(x+1, y); mainc != ' ' {
+			mainc, _, nextStyle, _ := screen.GetContent(x+1, y)
+			if mainc != ' ' || (style == backdropDimStyle && nextStyle != style) {
 				screen.SetContent(x, y, ' ', nil, style)
 			}
 		}

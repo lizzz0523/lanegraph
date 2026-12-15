@@ -33,12 +33,12 @@ func TestSetupUISmokeAndDefaults(t *testing.T) {
 		t.Errorf("mainTabs title = %q, want %q", got, want)
 	}
 
-	// 宽屏绘制应完整渲染，底栏展示快捷键提示。
+	// 宽屏绘制应完整渲染，底栏展示命令面板提示。
 	wide := newTestScreen(t, 140, 40)
 	tu.root.SetRect(0, 0, 140, 40)
 	tu.root.Draw(wide)
-	if bottom := screenRow(wide, 0, 39, 140); !strings.Contains(bottom, "Keybindings: ?") {
-		t.Errorf("bottom status row = %q, want Keybindings: ?", bottom)
+	if bottom := screenRow(wide, 0, 39, 140); !strings.Contains(bottom, "Command Palette: ?") {
+		t.Errorf("bottom status row = %q, want Command Palette: ?", bottom)
 	}
 }
 
