@@ -89,50 +89,55 @@ func (t *TUI) setupUI() tview.Primitive {
 	// b / t 从选中的 commit 创建分支 / 标签；
 	// M 切换是否只显示当前用户的提交。
 	commitList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if event.Key() == tcell.KeyRune {
-			switch event.Rune() {
-			case keymap.commitParent:
-				t.jumpToParent()
-				return nil
-			case keymap.commitChild:
-				t.jumpToChild()
-				return nil
-			case keymap.commitOnlyMine:
-				t.toggleOnlyMine()
-				return nil
-			case keymap.commitReset:
-				t.commitAction(t.resetCommit)
-				return nil
-			case keymap.commitRebase:
-				t.commitAction(t.rebaseCommit)
-				return nil
-			case keymap.commitInteractiveRebase:
-				t.commitAction(t.rebaseCommitInteractive)
-				return nil
-			case keymap.commitReword:
-				t.commitAction(t.rewordCommit)
-				return nil
-			case keymap.commitMerge:
-				t.commitAction(t.mergeCommit)
-				return nil
-			case keymap.commitRevert:
-				t.commitAction(t.revertCommit)
-				return nil
-			case keymap.commitCherryPick:
-				t.commitAction(t.cherryPickCommit)
-				return nil
-			case keymap.commitBranch:
-				t.commitAction(func(commit core.Commit) { t.createRef(opCreateBranch, &commit) })
-				return nil
-			case keymap.commitTag:
-				t.commitAction(func(commit core.Commit) { t.createRef(opCreateTag, &commit) })
-				return nil
-			case keymap.copy:
-				if commit, ok := t.selectedCommit(); ok {
-					t.copyCommit(commit)
-				}
-				return nil
-			}
+		if event.Key() != tcell.KeyRune {
+			return event
+		}
+		switch event.Rune() {
+		case keymap.commitParent:
+			t.jumpToParent()
+			return nil
+		case keymap.commitChild:
+			t.jumpToChild()
+			return nil
+		case keymap.commitOnlyMine:
+			t.toggleOnlyMine()
+			return nil
+		}
+		commit, ok := t.selectedCommit()
+		if !ok {
+			return event
+		}
+		switch event.Rune() {
+		case keymap.commitReset:
+			t.resetCommit(commit)
+			return nil
+		case keymap.commitRebase:
+			t.rebaseCommit(commit)
+			return nil
+		case keymap.commitInteractiveRebase:
+			t.rebaseCommitInteractive(commit)
+			return nil
+		case keymap.commitReword:
+			t.rewordCommit(commit)
+			return nil
+		case keymap.commitMerge:
+			t.mergeCommit(commit)
+			return nil
+		case keymap.commitRevert:
+			t.revertCommit(commit)
+			return nil
+		case keymap.commitCherryPick:
+			t.cherryPickCommit(commit)
+			return nil
+		case keymap.commitBranch:
+			t.createRef(opCreateBranch, &commit)
+			return nil
+		case keymap.commitTag:
+			t.createRef(opCreateTag, &commit)
+			return nil
+		case keymap.copy:
+			t.copyCommit(commit)
+			return nil
 		}
 		return event
 	})

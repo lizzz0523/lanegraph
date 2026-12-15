@@ -313,7 +313,7 @@ func (t *TUI) fastForwardBranch(node *tview.TreeNode) {
 // createRef 弹出输入框，创建分支或标签。
 // commit 为 nil 时从 HEAD 创建，否则从该 commit 创建。
 func (t *TUI) createRef(op createOp, commit *core.Commit) {
-	if t.tasks.create == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
+	if t.tasks.create == nil || t.root == nil || t.promptVisible || t.tasks.busy() || (commit != nil && commit.IsStash()) {
 		return
 	}
 

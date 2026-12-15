@@ -100,7 +100,7 @@ func (t *TUI) jumpToChild() {
 
 // resetCommit 先弹窗选择 reset 模式，确认后把当前分支重置到选中的 commit。
 func (t *TUI) resetCommit(commit core.Commit) {
-	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
+	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() || commit.IsStash() {
 		return
 	}
 	message := fmt.Sprintf("Reset %s to %s?\n\n%s\n\n",
@@ -133,7 +133,7 @@ func (t *TUI) resetCommit(commit core.Commit) {
 
 // rebaseCommit 先弹窗确认，再把当前分支 rebase 到选中的 commit。
 func (t *TUI) rebaseCommit(commit core.Commit) {
-	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
+	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() || commit.IsStash() {
 		return
 	}
 	message := fmt.Sprintf("Rebase %s onto %s?\n\n%s\n\n",
@@ -159,7 +159,7 @@ func (t *TUI) rebaseCommit(commit core.Commit) {
 
 // rebaseCommitInteractive 先弹窗选择每个 commit 的动作，确认后执行 interactive rebase。
 func (t *TUI) rebaseCommitInteractive(commit core.Commit) {
-	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.rebaseVisible || t.tasks.busy() {
+	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.rebaseVisible || t.tasks.busy() || commit.IsStash() {
 		return
 	}
 	commits := rebaseCommits(t.AllCommits, t.HeadHash, commit.Hash)
@@ -253,7 +253,7 @@ func (t *TUI) confirmRebaseInteractive() {
 
 // rewordCommit 先弹窗编辑提交信息，确认后改写选中的 commit。
 func (t *TUI) rewordCommit(commit core.Commit) {
-	if t.tasks.commit == nil || t.root == nil || t.popupVisible() || t.tasks.busy() {
+	if t.tasks.commit == nil || t.root == nil || t.popupVisible() || t.tasks.busy() || commit.IsStash() {
 		return
 	}
 	state := &rewordState{commit: commit}
@@ -334,7 +334,7 @@ func (t *TUI) abortRebase() {
 
 // mergeCommit 先弹窗确认，再把选中的 commit merge 到当前分支。
 func (t *TUI) mergeCommit(commit core.Commit) {
-	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
+	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() || commit.IsStash() {
 		return
 	}
 	message := fmt.Sprintf("Merge %s into %s?\n\n%s\n\n",
@@ -428,7 +428,7 @@ func (t *TUI) abortSquash() {
 
 // revertCommit 先弹窗确认，再生成一条撤销选中 commit 的新提交。
 func (t *TUI) revertCommit(commit core.Commit) {
-	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
+	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() || commit.IsStash() {
 		return
 	}
 	message := fmt.Sprintf("Revert %s on %s?\n\n%s\n\n",
@@ -484,7 +484,7 @@ func (t *TUI) abortRevert() {
 
 // cherryPickCommit 先弹窗确认，再把选中的 commit cherry-pick 到当前分支。
 func (t *TUI) cherryPickCommit(commit core.Commit) {
-	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() {
+	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() || commit.IsStash() {
 		return
 	}
 	message := fmt.Sprintf("Cherry-pick %s onto %s?\n\n%s\n\n",
@@ -805,15 +805,6 @@ func (t *TUI) commitBadge() string {
 		return ""
 	}
 	return "M"
-}
-
-// commitAction 对当前选中的、可操作的提交执行动作；stash 行被忽略。
-func (t *TUI) commitAction(run func(core.Commit)) {
-	commit, ok := t.selectedCommit()
-	if !ok || commit.IsStash() {
-		return
-	}
-	run(commit)
 }
 
 // syncCommitInfoWidth 在 commit 信息面板宽度变化时重排文本。
