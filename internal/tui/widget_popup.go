@@ -522,7 +522,7 @@ func newPaletteView(
 	onSelect func(int),
 	onActivate func(),
 ) *paletteView {
-	p := &paletteView{rowWidth: -1}
+	p := &paletteView{}
 
 	elementStyle := tcell.StyleDefault.
 		Foreground(colorText.cell).
@@ -638,7 +638,6 @@ func (p *paletteView) Draw(screen tcell.Screen) {
 // SetEntries 用当前层过滤后的条目重建列表。
 func (p *paletteView) SetEntries(entries []paletteEntry) {
 	p.entries = entries
-	p.rowWidth = -1
 	p.syncRows()
 }
 

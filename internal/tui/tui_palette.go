@@ -52,7 +52,7 @@ func (t *TUI) closePalette() {
 
 // paletteBack 从任意下级返回上一级；已经在第一级时关闭命令面板。
 func (t *TUI) paletteBack() {
-	if t.paletteState == nil || !t.paletteState.pop() {
+	if t.paletteState == nil || t.paletteView == nil || !t.paletteState.pop() {
 		t.closePalette()
 		return
 	}
@@ -80,7 +80,7 @@ func (t *TUI) paletteQuery(query string) {
 
 // paletteMove 移动当前层选中项。
 func (t *TUI) paletteMove(delta int) {
-	if !t.paletteVisible || t.paletteState == nil {
+	if !t.paletteVisible || t.paletteState == nil || t.paletteView == nil {
 		return
 	}
 	t.paletteState.move(delta)
@@ -98,7 +98,7 @@ func (t *TUI) palettePage(direction int) {
 
 // paletteFirst 选中当前层第一项。
 func (t *TUI) paletteFirst() {
-	if !t.paletteVisible || t.paletteState == nil {
+	if !t.paletteVisible || t.paletteState == nil || t.paletteView == nil {
 		return
 	}
 	t.paletteState.setCurrent(0)
@@ -107,7 +107,7 @@ func (t *TUI) paletteFirst() {
 
 // paletteLast 选中当前层最后一项。
 func (t *TUI) paletteLast() {
-	if !t.paletteVisible || t.paletteState == nil {
+	if !t.paletteVisible || t.paletteState == nil || t.paletteView == nil {
 		return
 	}
 	t.paletteState.setCurrent(t.paletteState.count() - 1)
@@ -124,7 +124,7 @@ func (t *TUI) paletteSelect(index int) {
 
 // paletteActivate 激活当前条目：有下一级则进入下一级，否则关闭面板后执行命令。
 func (t *TUI) paletteActivate() {
-	if !t.paletteVisible || t.paletteState == nil {
+	if !t.paletteVisible || t.paletteState == nil || t.paletteView == nil {
 		return
 	}
 	action, execute := t.paletteState.activate()
@@ -149,7 +149,7 @@ func (t *TUI) paletteCommands() []paletteItem {
 		return t.tasks.create != nil && !t.tasks.busy()
 	}
 	canStash := func() bool {
-		return t.activeTab == tabChange && t.tasks.stash != nil && t.changeList != nil && !t.tasks.busy() && !t.tasks.localFiles.Running()
+		return t.activeTab == tabChange && t.tasks.stash != nil && t.changeList != nil && !t.tasks.busy() && (t.tasks.localFiles == nil || !t.tasks.localFiles.Running())
 	}
 	canAmend := func() bool {
 		return t.activeTab == tabChange && t.amendCheck != nil
@@ -190,8 +190,8 @@ func (t *TUI) paletteCommands() []paletteItem {
 		return canLocalFiles() && t.tasks.change != nil && !t.tasks.busy()
 	}
 
-	focus := t.returnFocus
-	if focus == nil && t.app != nil {
+	var focus tview.Primitive
+	if t.app != nil {
 		focus = t.app.GetFocus()
 	}
 	shortcutFor := func(target tview.Primitive, key rune) string {
