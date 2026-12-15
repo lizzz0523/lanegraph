@@ -145,8 +145,8 @@ func TestRenderKeyBindingsFormatting(t *testing.T) {
 	if got := keyLabel('q'); got != "q" {
 		t.Errorf("keyLabel('q') = %q, want q", got)
 	}
-	if got := keyLabel('p'); got != "p" {
-		t.Errorf("keyLabel('p') = %q, want p", got)
+	if got := keyLabel('?'); got != "?" {
+		t.Errorf("keyLabel('?') = %q, want ?", got)
 	}
 	if got := keyLabel('P'); got != "shift + p" {
 		t.Errorf("keyLabel('P') = %q, want shift + p", got)

@@ -565,6 +565,13 @@ func TestPaletteViewRenderAndLayout(t *testing.T) {
 	narrow := newTestScreen(t, 24, 12)
 	view.SetEntries(entries[:2])
 	view.Draw(narrow)
+	if _, _, w, h := view.GetRect(); w != 24 || h != 6 {
+		t.Errorf("narrow palette rect = (%d, %d), want (24, 6)", w, h)
+	}
+	nx, ny, nw, _ := view.list.GetInnerRect()
+	if got := screenRow(narrow, nx, ny, nw); !strings.Contains(got, "Push current branch s") {
+		t.Errorf("narrow row 0 = %q, want 1-space gap before shortcut", got)
+	}
 }
 
 func TestPaletteViewInputLockAndCallbacks(t *testing.T) {

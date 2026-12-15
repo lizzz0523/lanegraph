@@ -140,9 +140,11 @@ func TestCommandPalettePopupLifecycleAndExecution(t *testing.T) {
 	if tu.paletteState.current() <= 0 || tu.paletteView.list.CurrentItem() != tu.paletteState.current() {
 		t.Errorf("after PgDn: state=%d list=%d", tu.paletteState.current(), tu.paletteView.list.CurrentItem())
 	}
-	tu.paletteSelect(2)
-	if tu.paletteState.current() != 2 {
-		t.Errorf("after paletteSelect(2): state=%d, want 2", tu.paletteState.current())
+	tu.app.SetFocus(tu.paletteView.list)
+	beforeListDown := tu.paletteState.current()
+	sendKey(tu.paletteView.list, tcell.KeyRune, keymap.listDown, tcell.ModNone, focus)
+	if want := (beforeListDown + 1) % total; tu.paletteState.current() != want || tu.paletteView.list.CurrentItem() != want {
+		t.Errorf("after list down: state=%d list=%d, want %d", tu.paletteState.current(), tu.paletteView.list.CurrentItem(), want)
 	}
 
 	// 关闭后移除页面并恢复打开前的焦点。
@@ -747,7 +749,6 @@ func TestCommandPaletteLocalFileTargets(t *testing.T) {
 	tu.closePopup("discard")
 }
 
-
 func TestCommandPaletteContextualShortcuts(t *testing.T) {
 	tu := newTestTUI(t, nil)
 
@@ -761,8 +762,8 @@ func TestCommandPaletteContextualShortcuts(t *testing.T) {
 			name:  "refList",
 			focus: tu.refList,
 			want: map[string]string{
-				"Pull current branch":        "p",
-				"Help":                       "",
+				"Pull current branch":           "p",
+				"Help":                          "",
 				"Checkout branch, tag or stash": "space",
 				"Delete branch, tag or stash":   "d",
 				"Copy ref name":                 "y",
@@ -804,10 +805,10 @@ func TestCommandPaletteContextualShortcuts(t *testing.T) {
 			name:  "fileList",
 			focus: tu.fileList,
 			want: map[string]string{
-				"Pull current branch":     "p",
-				"Open commit file":        "o",
+				"Pull current branch":      "p",
+				"Open commit file":         "o",
 				"Show commit file history": "h",
-				"Copy commit file path":   "y",
+				"Copy commit file path":    "y",
 			},
 			hide: []string{"Open local file", "Reset branch to commit", "Delete branch, tag or stash"},
 		},
