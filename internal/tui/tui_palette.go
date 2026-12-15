@@ -228,12 +228,12 @@ func (t *TUI) paletteCommands() []paletteItem {
 			shortcut:  shortcutFor(t.refList, keymap.refPrimary),
 			available: canCheckout,
 			children: func() []paletteItem {
-				return t.paletteRefItems(true, true, true, false, func(node *tview.TreeNode) {
-					if _, ok := node.GetReference().(core.Stash); ok {
-						t.applyStash(node)
+				return t.paletteRefItems(true, true, true, false, func(target refTarget) {
+					if target.stash != nil {
+						t.applyStash(target)
 						return
 					}
-					t.checkoutRef(node)
+					t.checkoutRef(target)
 				})
 			},
 		},
@@ -265,18 +265,14 @@ func (t *TUI) paletteCommands() []paletteItem {
 			label:    "Include branch commits",
 			shortcut: shortcutFor(t.refList, keymap.refInclude),
 			children: func() []paletteItem {
-				return t.paletteRefItems(true, false, false, false, func(node *tview.TreeNode) {
-					t.toggleRefSelection(node, core.RefSelectInclude)
-				})
+				return t.paletteRefItems(true, false, false, false, t.toggleRefInclude)
 			},
 		},
 		{
 			label:    "Exclude branch commits",
 			shortcut: shortcutFor(t.refList, keymap.refExclude),
 			children: func() []paletteItem {
-				return t.paletteRefItems(true, false, false, false, func(node *tview.TreeNode) {
-					t.toggleRefSelection(node, core.RefSelectExclude)
-				})
+				return t.paletteRefItems(true, false, false, false, t.toggleRefExclude)
 			},
 		},
 		{
@@ -476,18 +472,17 @@ func (t *TUI) paletteCommands() []paletteItem {
 }
 
 // paletteRefItems 按类型收集 sidebar 引用作为下一级条目；localOnly 只保留本地分支。
-func (t *TUI) paletteRefItems(branches, tags, stashes, localOnly bool, run func(*tview.TreeNode)) []paletteItem {
+func (t *TUI) paletteRefItems(branches, tags, stashes, localOnly bool, run func(refTarget)) []paletteItem {
 	style := func(label string) string {
 		prefix, value, _ := strings.Cut(label, ": ")
 		return colorMuted.markup(tview.Escape(prefix+":")) + " " + colorText.markup(tview.Escape(value))
 	}
 	items := make([]paletteItem, 0, len(t.Branches)+len(t.Tags)+len(t.Stashes))
-	add := func(prefix, value string, reference any) {
-		node := tview.NewTreeNode("").SetReference(reference)
+	add := func(prefix, value string, target refTarget) {
 		items = append(items, paletteItem{
 			label:      prefix + ": " + value,
 			labelStyle: style,
-			execute:    func() { run(node) },
+			execute:    func() { run(target) },
 		})
 	}
 	if branches {
@@ -495,24 +490,24 @@ func (t *TUI) paletteRefItems(branches, tags, stashes, localOnly bool, run func(
 			if localOnly && branch.Remote {
 				continue
 			}
-			add("Branch", branch.Name, branch)
+			add("Branch", branch.Name, branchTarget(branch))
 		}
 	}
 	if tags {
 		for _, tag := range t.Tags {
-			add("Tag", tag.Name, tag)
+			add("Tag", tag.Name, tagTarget(tag))
 		}
 	}
 	if stashes {
 		for _, stash := range t.Stashes {
-			add("Stash", stash.Subject, stash)
+			add("Stash", stash.Subject, stashTarget(stash))
 		}
 	}
 	return items
 }
 
 // paletteWorktreeItems 按 keep 过滤收集 worktree 作为下一级条目；keep 为 nil 时保留全部。
-func (t *TUI) paletteWorktreeItems(keep func(core.Worktree) bool, run func(*tview.TreeNode)) []paletteItem {
+func (t *TUI) paletteWorktreeItems(keep func(core.Worktree) bool, run func(core.Worktree)) []paletteItem {
 	style := func(label string) string {
 		prefix, name, _ := strings.Cut(label, ": ")
 		return colorMuted.markup(tview.Escape(prefix+":")) + " " + colorText.markup(tview.Escape(name))
@@ -522,11 +517,10 @@ func (t *TUI) paletteWorktreeItems(keep func(core.Worktree) bool, run func(*tvie
 		if keep != nil && !keep(worktree) {
 			continue
 		}
-		node := tview.NewTreeNode("").SetReference(worktree)
 		items = append(items, paletteItem{
 			label:      "Worktree: " + filepath.Base(worktree.Path),
 			labelStyle: style,
-			execute:    func() { run(node) },
+			execute:    func() { run(worktree) },
 		})
 	}
 	return items

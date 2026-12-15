@@ -42,6 +42,89 @@ func TestSetupUISmokeAndDefaults(t *testing.T) {
 	}
 }
 
+func TestSetupUISidebarKeyActions(t *testing.T) {
+	screen := newTestScreen(t, 100, 30)
+	tu := newTestTUI(t, &core.State{
+		Repo: core.Repo{Path: "/tmp/repo", Name: "repo"},
+		Refs: core.Refs{
+			HeadBranch: "main",
+			Branches:   []core.Branch{{Name: "main"}, {Name: "feat"}, {Name: "feat/x"}},
+			Worktrees: []core.Worktree{
+				{Path: "/tmp/repo", Branch: "main", Current: true},
+				{Path: "/tmp/repo-feat", Branch: "feat"},
+			},
+		},
+	})
+	tu.refreshRefs("feat")
+	tu.refreshWorktrees("/tmp/repo-feat")
+	tu.setupClipboard(screen)
+	focus := func(p tview.Primitive) { tu.app.SetFocus(p) }
+
+	// refList 快捷键在入口解包节点：复制引用名、切换提交过滤。
+	featNode := tu.refNode("feat")
+	if featNode == nil {
+		t.Fatal("expected feat node in refList")
+	}
+	tu.refList.SetCurrentNode(featNode)
+	sendKey(tu.refList, tcell.KeyRune, keymap.copy, tcell.ModNone, focus)
+	if got := readClipboard(t, screen); got != "feat" {
+		t.Errorf("copied ref via key = %q, want feat", got)
+	}
+
+	// 目录节点按复制键静默忽略：保留之前复制的值和状态栏。
+	featFolder := findFolderByKey(tu.refList.GetRoot(), "local/feat")
+	if featFolder == nil || !featFolder.IsExpanded() {
+		t.Fatal("expected expanded local/feat folder in refList")
+	}
+	tu.refList.SetCurrentNode(featFolder)
+	sendKey(tu.refList, tcell.KeyRune, keymap.copy, tcell.ModNone, focus)
+	if got := readClipboard(t, screen); got != "feat" {
+		t.Errorf("copy on folder changed clipboard to %q, want feat", got)
+	}
+	if got := tu.statusBar.GetText(true); got != "copied feat" {
+		t.Errorf("copy on folder status = %q, want copied feat", got)
+	}
+
+	tu.refList.SetCurrentNode(featNode)
+	sendKey(tu.refList, tcell.KeyRune, keymap.refInclude, tcell.ModNone, focus)
+	if tu.RefSelection["feat"] != core.RefSelectInclude {
+		t.Errorf("RefSelection = %+v, want feat=Include", tu.RefSelection)
+	}
+
+	// 目录节点：过滤快捷键不产生副作用，主键切换折叠状态。
+	featFolder = findFolderByKey(tu.refList.GetRoot(), "local/feat")
+	if featFolder == nil || !featFolder.IsExpanded() {
+		t.Fatal("expected expanded local/feat folder after refreshRefs")
+	}
+	tu.refList.SetCurrentNode(featFolder)
+	sendKey(tu.refList, tcell.KeyRune, keymap.refInclude, tcell.ModNone, focus)
+	if len(tu.RefSelection) != 1 || tu.RefSelection["feat"] != core.RefSelectInclude {
+		t.Errorf("include on folder modified RefSelection: %+v", tu.RefSelection)
+	}
+	sendKey(tu.refList, tcell.KeyRune, keymap.refPrimary, tcell.ModNone, focus)
+	if featFolder.IsExpanded() {
+		t.Error("primary key on folder did not collapse it")
+	}
+
+	// worktreeList 快捷键：复制路径、打开删除确认弹窗。
+	wtNode := findWorktreeNode(tu.worktreeList.GetRoot(), "/tmp/repo-feat")
+	if wtNode == nil {
+		t.Fatal("expected /tmp/repo-feat node in worktreeList")
+	}
+	tu.worktreeList.SetCurrentNode(wtNode)
+	sendKey(tu.worktreeList, tcell.KeyRune, keymap.copy, tcell.ModNone, focus)
+	if got := readClipboard(t, screen); got != "/tmp/repo-feat" {
+		t.Errorf("copied worktree via key = %q, want /tmp/repo-feat", got)
+	}
+	sendKey(tu.worktreeList, tcell.KeyRune, keymap.worktreeDelete, tcell.ModNone, focus)
+	if !tu.promptVisible || !tu.root.HasPage("delete-worktree") {
+		t.Errorf("delete worktree via key: prompt=%v page=%v", tu.promptVisible, tu.root.HasPage("delete-worktree"))
+	}
+	if prompt := renderedPromptText(t, tu); !strings.Contains(prompt, "/tmp/repo-feat") {
+		t.Errorf("delete-worktree prompt missing /tmp/repo-feat:\n%s", prompt)
+	}
+}
+
 func TestSetupUIMouseGuards(t *testing.T) {
 	screen := newTestScreen(t, 140, 40)
 	tu := newTestTUI(t, &core.State{

@@ -20,6 +20,53 @@ func findChildByText(parent *tview.TreeNode, text string) *tview.TreeNode {
 	return nil
 }
 
+func TestRefTargetAndWorktreeFromNode(t *testing.T) {
+	if _, ok := refTargetFromNode(nil); ok {
+		t.Error("nil node produced a ref target")
+	}
+	folderNode := tview.NewTreeNode("").SetReference(folder{key: "local/feat", name: "feat"})
+	if _, ok := refTargetFromNode(folderNode); ok {
+		t.Error("folder node produced a ref target")
+	}
+	headerNode := tview.NewTreeNode("Local")
+	if _, ok := refTargetFromNode(headerNode); ok {
+		t.Error("group header node produced a ref target")
+	}
+
+	branch := core.Branch{Name: "feat", Hash: "abc"}
+	target, ok := refTargetFromNode(tview.NewTreeNode("").SetReference(branch))
+	if !ok || target.branch == nil || *target.branch != branch || target.name() != "feat" || target.hash() != "abc" {
+		t.Errorf("branch ref target = (%+v, %v), want %+v", target, ok, branch)
+	}
+	tag := core.Tag{Name: "v1", Hash: "def"}
+	target, ok = refTargetFromNode(tview.NewTreeNode("").SetReference(tag))
+	if !ok || target.tag == nil || *target.tag != tag || target.name() != "v1" || target.hash() != "def" {
+		t.Errorf("tag ref target = (%+v, %v), want %+v", target, ok, tag)
+	}
+	stash := core.Stash{Name: "stash@{0}", Hash: "ghi", Subject: "wip"}
+	target, ok = refTargetFromNode(tview.NewTreeNode("").SetReference(stash))
+	if !ok || target.stash == nil || target.stash.Name != stash.Name || target.stash.Subject != stash.Subject ||
+		target.name() != "stash@{0}" || target.hash() != "ghi" {
+		t.Errorf("stash ref target = (%+v, %v), want %+v", target, ok, stash)
+	}
+
+	if _, ok := worktreeFromNode(nil); ok {
+		t.Error("nil node produced a worktree")
+	}
+	rootNode := tview.NewTreeNode("")
+	if _, ok := worktreeFromNode(rootNode); ok {
+		t.Error("root node produced a worktree")
+	}
+	if _, ok := worktreeFromNode(folderNode); ok {
+		t.Error("folder node produced a worktree")
+	}
+	worktree := core.Worktree{Path: "/tmp/wt"}
+	got, ok := worktreeFromNode(tview.NewTreeNode("").SetReference(worktree))
+	if !ok || got != worktree {
+		t.Errorf("worktreeFromNode = (%+v, %v), want %+v", got, ok, worktree)
+	}
+}
+
 func findFolderByKey(root *tview.TreeNode, key string) *tview.TreeNode {
 	var found *tview.TreeNode
 	root.Walk(func(node, _ *tview.TreeNode) bool {

@@ -79,7 +79,11 @@ func TestToggleRefFolderAndSelection(t *testing.T) {
 
 	// 2. Include -> Exclude -> 再次 Exclude 取消过滤，实时同步 t.Commits；非分支节点忽略。
 	featNode := tu.refNode("feat/a")
-	tu.toggleRefInclude(featNode)
+	featTarget, ok := refTargetFromNode(featNode)
+	if !ok {
+		t.Fatal("feat node did not produce a ref target")
+	}
+	tu.toggleRefInclude(featTarget)
 	if tu.RefSelection["feat/a"] != core.RefSelectInclude {
 		t.Fatalf("RefSelection = %+v, want feat/a=Include", tu.RefSelection)
 	}
@@ -87,7 +91,7 @@ func TestToggleRefFolderAndSelection(t *testing.T) {
 		t.Errorf("included commits = %+v, want [c1]", tu.Commits)
 	}
 
-	tu.toggleRefExclude(featNode)
+	tu.toggleRefExclude(featTarget)
 	if tu.RefSelection["feat/a"] != core.RefSelectExclude {
 		t.Fatalf("RefSelection = %+v, want feat/a=Exclude", tu.RefSelection)
 	}
@@ -95,14 +99,20 @@ func TestToggleRefFolderAndSelection(t *testing.T) {
 		t.Errorf("excluded commits = %+v, want [c2]", tu.Commits)
 	}
 
-	tu.toggleRefExclude(featNode)
+	tu.toggleRefExclude(featTarget)
 	if len(tu.RefSelection) != 0 || len(tu.Commits) != 2 {
 		t.Errorf("cleared filter: selection=%+v commits=%d, want empty, 2", tu.RefSelection, len(tu.Commits))
 	}
 
 	tagNode := tu.refNode("v1")
-	tu.toggleRefInclude(tagNode)
-	tu.toggleRefInclude(featFolder)
+	tagTarget, ok := refTargetFromNode(tagNode)
+	if !ok {
+		t.Fatal("tag node did not produce a ref target")
+	}
+	tu.toggleRefInclude(tagTarget)
+	if folderTarget, ok := refTargetFromNode(featFolder); ok {
+		t.Errorf("folder node produced ref target: %+v", folderTarget)
+	}
 	if len(tu.RefSelection) != 0 {
 		t.Errorf("non-branch nodes modified RefSelection: %+v", tu.RefSelection)
 	}

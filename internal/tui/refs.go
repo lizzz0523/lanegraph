@@ -279,31 +279,81 @@ func buildRefTree(branches []core.Branch, tags []core.Tag, stashes []core.Stash,
 	return rootNode
 }
 
-// refName 返回节点对应引用的名字（本地/远端分支名、标签名或 stash 名）；
-// 分组标题和目录返回空。
-func refName(node *tview.TreeNode) string {
+// refTarget 表示引用树中的一条分支、标签或 stash，作为引用动作的统一目标。
+type refTarget struct {
+	branch *core.Branch
+	tag    *core.Tag
+	stash  *core.Stash
+}
+
+// branchTarget 返回指向分支的引用目标。
+func branchTarget(branch core.Branch) refTarget {
+	return refTarget{branch: &branch}
+}
+
+// tagTarget 返回指向标签的引用目标。
+func tagTarget(tag core.Tag) refTarget {
+	return refTarget{tag: &tag}
+}
+
+// stashTarget 返回指向 stash 的引用目标。
+func stashTarget(stash core.Stash) refTarget {
+	return refTarget{stash: &stash}
+}
+
+// refTargetFromNode 从树节点取引用目标；节点为空、目录或分组标题返回 false。
+func refTargetFromNode(node *tview.TreeNode) (refTarget, bool) {
+	if node == nil {
+		return refTarget{}, false
+	}
 	switch ref := node.GetReference().(type) {
 	case core.Branch:
-		return ref.Name
+		return branchTarget(ref), true
 	case core.Tag:
-		return ref.Name
+		return tagTarget(ref), true
 	case core.Stash:
-		return ref.Name
+		return stashTarget(ref), true
+	}
+	return refTarget{}, false
+}
+
+// name 返回引用目标对应的引用名；无效目标返回空。
+func (r refTarget) name() string {
+	switch {
+	case r.branch != nil:
+		return r.branch.Name
+	case r.tag != nil:
+		return r.tag.Name
+	case r.stash != nil:
+		return r.stash.Name
 	}
 	return ""
 }
 
-// refHash 返回节点对应提交的 hash；分组标题和目录返回空。
-func refHash(node *tview.TreeNode) string {
-	switch ref := node.GetReference().(type) {
-	case core.Branch:
-		return ref.Hash
-	case core.Tag:
-		return ref.Hash
-	case core.Stash:
-		return ref.Hash
+// hash 返回引用目标对应的提交 hash；无效目标返回空。
+func (r refTarget) hash() string {
+	switch {
+	case r.branch != nil:
+		return r.branch.Hash
+	case r.tag != nil:
+		return r.tag.Hash
+	case r.stash != nil:
+		return r.stash.Hash
 	}
 	return ""
+}
+
+// refName 返回节点对应引用的名字（本地/远端分支名、标签名或 stash 名）；
+// 分组标题和目录返回空。
+func refName(node *tview.TreeNode) string {
+	target, _ := refTargetFromNode(node)
+	return target.name()
+}
+
+// refHash 返回节点对应提交的 hash；分组标题和目录返回空。
+func refHash(node *tview.TreeNode) string {
+	target, _ := refTargetFromNode(node)
+	return target.hash()
 }
 
 // firstRefNode 返回树中第一个引用节点，跳过分组标题和目录。
@@ -399,6 +449,15 @@ func buildWorktreeTree(worktrees []core.Worktree, selectedStyle tcell.Style) *tv
 	return root
 }
 
+// worktreeFromNode 从树节点取 worktree；节点为空或不是 worktree 返回 false。
+func worktreeFromNode(node *tview.TreeNode) (core.Worktree, bool) {
+	if node == nil {
+		return core.Worktree{}, false
+	}
+	worktree, ok := node.GetReference().(core.Worktree)
+	return worktree, ok
+}
+
 // findWorktreeNode 按路径查找 worktree 节点；路径为空或不存在时返回 nil。
 func findWorktreeNode(root *tview.TreeNode, path string) *tview.TreeNode {
 	if path == "" {
@@ -411,7 +470,7 @@ func findWorktreeNode(root *tview.TreeNode, path string) *tview.TreeNode {
 		if found != nil {
 			return false
 		}
-		if worktree, ok := node.GetReference().(core.Worktree); ok && worktree.Path == path {
+		if worktree, ok := worktreeFromNode(node); ok && worktree.Path == path {
 			found = node
 		}
 		return true
