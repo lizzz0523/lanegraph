@@ -262,14 +262,14 @@ func (t *TUI) paletteCommands() []paletteItem {
 			},
 		},
 		{
-			label:    "Include branch commits",
+			label:    "Show only commits of branch",
 			shortcut: shortcutFor(t.refList, keymap.refInclude),
 			children: func() []paletteItem {
 				return t.paletteRefItems(true, false, false, false, t.toggleRefInclude)
 			},
 		},
 		{
-			label:    "Exclude branch commits",
+			label:    "Hide commits of branch",
 			shortcut: shortcutFor(t.refList, keymap.refExclude),
 			children: func() []paletteItem {
 				return t.paletteRefItems(true, false, false, false, t.toggleRefExclude)

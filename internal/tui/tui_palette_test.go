@@ -329,9 +329,9 @@ func TestCommandPaletteSidebarTargets(t *testing.T) {
 		t.Errorf("copy targets = %v, want all ref kinds", copyTargets)
 	}
 
-	// 通过二级选择执行 Include branch commits。
+	// 通过二级选择执行 Show only commits of branch。
 	tu.app.SetFocus(tu.commitList)
-	openAndRunPalette(t, tu, "Include branch commits", "feat")
+	openAndRunPalette(t, tu, "Show only commits of branch", "feat")
 	if tu.paletteVisible || tu.RefSelection["feat"] != core.RefSelectInclude {
 		t.Errorf("include execution: visible=%v selection=%v", tu.paletteVisible, tu.RefSelection)
 	}
