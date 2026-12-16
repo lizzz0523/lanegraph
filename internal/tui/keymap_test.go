@@ -16,6 +16,7 @@ func TestKeymapNoConflicts(t *testing.T) {
 		"suspend":              keymap.suspend,
 		"amend":                keymap.amend,
 		"palette":              keymap.palette,
+		"console":              keymap.console,
 		"globalPull":           keymap.globalPull,
 		"globalPush":           keymap.globalPush,
 		"globalFetch":          keymap.globalFetch,
@@ -31,6 +32,18 @@ func TestKeymapNoConflicts(t *testing.T) {
 		"listUp":    keymap.listUp,
 		"listFirst": keymap.listFirst,
 		"listLast":  keymap.listLast,
+		"escape":    keymap.escape,
+		"enter":     keymap.enter,
+		"tab":       keymap.tab,
+		"backtab":   keymap.backtab,
+		"up":        keymap.up,
+		"down":      keymap.down,
+		"left":      keymap.left,
+		"right":     keymap.right,
+		"pgUp":      keymap.pgUp,
+		"pgDn":      keymap.pgDn,
+		"home":      keymap.home,
+		"end":       keymap.end,
 	}
 
 	covered := make(map[string]bool)
@@ -168,8 +181,8 @@ func TestKeyFromEvent(t *testing.T) {
 		event *tcell.EventKey
 		want  key
 	}{
-		{"uppercase rune", tcell.NewEventKey(tcell.KeyRune, 'P', tcell.ModShift), keyRune('P')},
-		{"space", tcell.NewEventKey(tcell.KeyRune, ' ', tcell.ModNone), keyRune(' ')},
+		{"uppercase rune", tcell.NewEventKey(tcell.KeyRune, 'P', tcell.ModShift), runeKey('P')},
+		{"space", tcell.NewEventKey(tcell.KeyRune, ' ', tcell.ModNone), runeKey(' ')},
 		{"ctrl+a", tcell.NewEventKey(tcell.KeyCtrlA, 0, tcell.ModCtrl), keymap.amend},
 		{"ctrl+z", tcell.NewEventKey(tcell.KeyCtrlZ, 0, tcell.ModCtrl), keymap.suspend},
 		{"ctrl+c", tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModCtrl), keymap.forceQuit},
@@ -182,16 +195,16 @@ func TestKeyFromEvent(t *testing.T) {
 }
 
 func TestRenderKeyBindingsFormatting(t *testing.T) {
-	if got := keyRune(' ').label(); got != "space" {
+	if got := runeKey(' ').label(); got != "space" {
 		t.Errorf("space label = %q, want space", got)
 	}
-	if got := keyRune('q').label(); got != "q" {
+	if got := runeKey('q').label(); got != "q" {
 		t.Errorf("q label = %q, want q", got)
 	}
-	if got := keyRune('?').label(); got != "?" {
+	if got := runeKey('?').label(); got != "?" {
 		t.Errorf("? label = %q, want ?", got)
 	}
-	if got := keyRune('P').label(); got != "shift + p" {
+	if got := runeKey('P').label(); got != "shift + p" {
 		t.Errorf("P label = %q, want shift + p", got)
 	}
 	if got := keymap.amend.label(); got != "ctrl + a" {
@@ -202,6 +215,25 @@ func TestRenderKeyBindingsFormatting(t *testing.T) {
 	}
 	if got := keymap.forceQuit.label(); got != "ctrl + c" {
 		t.Errorf("forceQuit label = %q, want ctrl + c", got)
+	}
+	for k, want := range map[key]string{
+		keymap.escape:  "esc",
+		keymap.enter:   "enter",
+		keymap.tab:     "tab",
+		keymap.backtab: "shift + tab",
+		keymap.up:      "↑",
+		keymap.down:    "↓",
+		keymap.left:    "←",
+		keymap.right:   "→",
+		keymap.pgUp:    "pgup",
+		keymap.pgDn:    "pgdn",
+		keymap.home:    "home",
+		keymap.end:     "end",
+		keymap.console: "f12",
+	} {
+		if got := k.label(); got != want {
+			t.Errorf("key %+v label = %q, want %q", k, got, want)
+		}
 	}
 
 	rendered := renderKeyBindings()

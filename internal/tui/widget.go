@@ -479,11 +479,11 @@ func (f *modalForm) SetLabel(label string) *modalForm {
 		SetLabel(label)
 	f.input.SetBackgroundColor(colorPopup.cell)
 	f.input.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		switch event.Key() {
-		case tcell.KeyEnter:
+		switch keyFromEvent(event) {
+		case keymap.enter:
 			f.accept()
 			return nil
-		case tcell.KeyEscape:
+		case keymap.escape:
 			f.finish(-1, "")
 			return nil
 		}
@@ -540,10 +540,10 @@ func (f *modalForm) SetButtons(labels []string) *modalForm {
 		// 和 tview.Modal 一样，方向键在按钮之间移动。
 		button := f.GetButton(f.GetButtonCount() - 1)
 		button.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-			switch event.Key() {
-			case tcell.KeyDown, tcell.KeyRight:
+			switch keyFromEvent(event) {
+			case keymap.down, keymap.right:
 				return tcell.NewEventKey(tcell.KeyTab, 0, tcell.ModNone)
-			case tcell.KeyUp, tcell.KeyLeft:
+			case keymap.up, keymap.left:
 				return tcell.NewEventKey(tcell.KeyBacktab, 0, tcell.ModNone)
 			}
 			return event

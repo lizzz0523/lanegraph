@@ -60,28 +60,19 @@ func newRebaseForm(
 	// 中间列表复用 commit list 的渲染和交互，只在每行最左侧加一列动作。
 	list := newListView(selectedStyle, tcell.StyleDefault)
 	list.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		switch event.Key() {
-		case tcell.KeyLeft:
+		switch keyFromEvent(event) {
+		case keymap.left, keymap.rebasePrev:
 			onCycleAction(-1)
 			return nil
-		case tcell.KeyRight:
+		case keymap.right, keymap.rebaseNext:
 			onCycleAction(1)
 			return nil
-		case tcell.KeyRune:
-			switch keyFromEvent(event) {
-			case keymap.rebasePrev:
-				onCycleAction(-1)
-				return nil
-			case keymap.rebaseNext:
-				onCycleAction(1)
-				return nil
-			case keymap.rebaseMoveUp:
-				onMoveCommit(-1)
-				return nil
-			case keymap.rebaseMoveDown:
-				onMoveCommit(1)
-				return nil
-			}
+		case keymap.rebaseMoveUp:
+			onMoveCommit(-1)
+			return nil
+		case keymap.rebaseMoveDown:
+			onMoveCommit(1)
+			return nil
 		}
 		return event
 	})
@@ -538,26 +529,26 @@ func newPaletteView(
 		onQuery(input.GetText())
 	})
 	input.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		switch event.Key() {
-		case tcell.KeyUp:
+		switch keyFromEvent(event) {
+		case keymap.up:
 			onMove(-1)
 			return nil
-		case tcell.KeyDown:
+		case keymap.down:
 			onMove(1)
 			return nil
-		case tcell.KeyPgUp:
+		case keymap.pgUp:
 			onPage(-1)
 			return nil
-		case tcell.KeyPgDn:
+		case keymap.pgDn:
 			onPage(1)
 			return nil
-		case tcell.KeyHome:
+		case keymap.home:
 			onFirst()
 			return nil
-		case tcell.KeyEnd:
+		case keymap.end:
 			onLast()
 			return nil
-		case tcell.KeyEnter:
+		case keymap.enter:
 			onActivate()
 			return nil
 		}

@@ -107,35 +107,32 @@ func (v *listView) InputHandler() func(event *tcell.EventKey, setFocus func(p tv
 		if len(v.items) == 0 {
 			return
 		}
-		switch event.Key() {
-		case tcell.KeyUp:
+		switch keyFromEvent(event) {
+		case keymap.up:
 			v.move(-1)
-		case tcell.KeyDown:
+		case keymap.down:
 			v.move(1)
-		case tcell.KeyPgUp:
+		case keymap.pgUp:
 			v.move(-v.pageItems())
-		case tcell.KeyPgDn:
+		case keymap.pgDn:
 			v.move(v.pageItems())
-		case tcell.KeyHome:
+		case keymap.home:
 			v.SetCurrentItem(0)
-		case tcell.KeyEnd:
+		case keymap.end:
 			v.SetCurrentItem(len(v.items) - 1)
-		case tcell.KeyEnter:
+		case keymap.enter:
 			if v.activated != nil {
 				v.activated()
 			}
-		case tcell.KeyRune:
-			// 与 tview.TreeView 保持一致：j/k 移动，g/G 跳到首尾。
-			switch keyFromEvent(event) {
-			case keymap.listDown:
-				v.move(1)
-			case keymap.listUp:
-				v.move(-1)
-			case keymap.listFirst:
-				v.SetCurrentItem(0)
-			case keymap.listLast:
-				v.SetCurrentItem(len(v.items) - 1)
-			}
+		// 与 tview.TreeView 保持一致：j/k 移动，g/G 跳到首尾。
+		case keymap.listDown:
+			v.move(1)
+		case keymap.listUp:
+			v.move(-1)
+		case keymap.listFirst:
+			v.SetCurrentItem(0)
+		case keymap.listLast:
+			v.SetCurrentItem(len(v.items) - 1)
 		}
 	})
 }

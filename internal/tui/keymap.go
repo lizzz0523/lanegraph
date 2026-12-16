@@ -13,11 +13,11 @@ type key struct {
 	ch   rune // 仅 code == tcell.KeyRune 时有效
 }
 
-func keyRune(r rune) key {
+func runeKey(r rune) key {
 	return key{code: tcell.KeyRune, ch: r}
 }
 
-func keyCode(k tcell.Key) key {
+func codeKey(k tcell.Key) key {
 	return key{code: k}
 }
 
@@ -42,21 +42,51 @@ func (k key) label() string {
 			return string(k.ch)
 		}
 	}
+	switch k.code {
+	case tcell.KeyEscape:
+		return "esc"
+	case tcell.KeyEnter:
+		return "enter"
+	case tcell.KeyTab:
+		return "tab"
+	case tcell.KeyBacktab:
+		return "shift + tab"
+	case tcell.KeyUp:
+		return "↑"
+	case tcell.KeyDown:
+		return "↓"
+	case tcell.KeyLeft:
+		return "←"
+	case tcell.KeyRight:
+		return "→"
+	case tcell.KeyPgUp:
+		return "pgup"
+	case tcell.KeyPgDn:
+		return "pgdn"
+	case tcell.KeyHome:
+		return "home"
+	case tcell.KeyEnd:
+		return "end"
+	case tcell.KeyF12:
+		return "f12"
+	}
 	if k.code >= tcell.KeyCtrlA && k.code <= tcell.KeyCtrlZ {
 		return "ctrl + " + string(rune('a'+int(k.code-tcell.KeyCtrlA)))
 	}
 	return ""
 }
 
-// keymap 集中定义 TUI 中所有快捷键。
-// Esc、Tab、Enter、方向键等界面基础按键仍由各控件直接判断。
+// keymap 集中定义 TUI 中所有按键绑定，包括界面基础按键。
+// tcell.KeyRune 等事件类型判断、tview 内置控件行为和合成按键事件不属于绑定定义。
 var keymap = struct {
-	quit      key
-	forceQuit key
-	suspend   key
-	amend     key
-	copy      key
-	palette   key
+	quit        key
+	forceQuit   key
+	suspend     key
+	amend       key
+	copy        key
+	palette     key
+	console     key
+	dialogClose key
 
 	globalPull           key
 	globalPush           key
@@ -120,78 +150,102 @@ var keymap = struct {
 	listFirst key
 	listLast  key
 
-	dialogClose key
+	escape  key
+	enter   key
+	tab     key
+	backtab key
+	up      key
+	down    key
+	left    key
+	right   key
+	pgUp    key
+	pgDn    key
+	home    key
+	end     key
 }{
-	quit:      keyRune('q'),
-	forceQuit: keyCode(tcell.KeyCtrlC),
-	suspend:   keyCode(tcell.KeyCtrlZ),
-	amend:     keyCode(tcell.KeyCtrlA),
-	copy:      keyRune('y'),
-	palette:   keyRune('?'),
+	quit:        runeKey('q'),
+	forceQuit:   codeKey(tcell.KeyCtrlC),
+	suspend:     codeKey(tcell.KeyCtrlZ),
+	amend:       codeKey(tcell.KeyCtrlA),
+	copy:        runeKey('y'),
+	palette:     runeKey('?'),
+	console:     codeKey(tcell.KeyF12),
+	dialogClose: runeKey('q'),
 
-	globalPull:           keyRune('p'),
-	globalPush:           keyRune('P'),
-	globalFetch:          keyRune('f'),
-	globalCreateWorktree: keyRune('W'),
-	globalCreateBranch:   keyRune('B'),
-	globalCreateTag:      keyRune('T'),
-	globalStash:          keyRune('S'),
-	globalContinue:       keyRune('C'),
-	globalAbort:          keyRune('A'),
+	globalPull:           runeKey('p'),
+	globalPush:           runeKey('P'),
+	globalFetch:          runeKey('f'),
+	globalCreateWorktree: runeKey('W'),
+	globalCreateBranch:   runeKey('B'),
+	globalCreateTag:      runeKey('T'),
+	globalStash:          runeKey('S'),
+	globalContinue:       runeKey('C'),
+	globalAbort:          runeKey('A'),
 
-	refPrimary:     keyRune(' '),
-	refDelete:      keyRune('d'),
-	refRename:      keyRune('r'),
-	refFastForward: keyRune('F'),
-	refInclude:     keyRune('m'),
-	refExclude:     keyRune('M'),
-	refWorktree:    keyRune('w'),
+	refPrimary:     runeKey(' '),
+	refDelete:      runeKey('d'),
+	refRename:      runeKey('r'),
+	refFastForward: runeKey('F'),
+	refInclude:     runeKey('m'),
+	refExclude:     runeKey('M'),
+	refWorktree:    runeKey('w'),
 
-	worktreeSwitch: keyRune(' '),
-	worktreeDelete: keyRune('d'),
-	worktreeLock:   keyRune('l'),
+	worktreeSwitch: runeKey(' '),
+	worktreeDelete: runeKey('d'),
+	worktreeLock:   runeKey('l'),
 
-	commitReset:             keyRune('R'),
-	commitRebase:            keyRune('r'),
-	commitInteractiveRebase: keyRune('i'),
-	commitReword:            keyRune('w'),
-	commitMerge:             keyRune('m'),
-	commitRevert:            keyRune('v'),
-	commitCherryPick:        keyRune('c'),
-	commitBranch:            keyRune('b'),
-	commitTag:               keyRune('t'),
-	commitParent:            keyRune('n'),
-	commitChild:             keyRune('N'),
-	commitOnlyMine:          keyRune('M'),
-	commitDetail:            keyRune(' '),
+	commitReset:             runeKey('R'),
+	commitRebase:            runeKey('r'),
+	commitInteractiveRebase: runeKey('i'),
+	commitReword:            runeKey('w'),
+	commitMerge:             runeKey('m'),
+	commitRevert:            runeKey('v'),
+	commitCherryPick:        runeKey('c'),
+	commitBranch:            runeKey('b'),
+	commitTag:               runeKey('t'),
+	commitParent:            runeKey('n'),
+	commitChild:             runeKey('N'),
+	commitOnlyMine:          runeKey('M'),
+	commitDetail:            runeKey(' '),
 
-	rebasePrev:     keyRune('h'),
-	rebaseNext:     keyRune('l'),
-	rebaseMoveUp:   keyRune('['),
-	rebaseMoveDown: keyRune(']'),
+	rebasePrev:     runeKey('h'),
+	rebaseNext:     runeKey('l'),
+	rebaseMoveUp:   runeKey('['),
+	rebaseMoveDown: runeKey(']'),
 
-	fileOpen:    keyRune('o'),
-	fileHistory: keyRune('h'),
+	fileOpen:    runeKey('o'),
+	fileHistory: runeKey('h'),
 
-	changeStage:   keyRune(' '),
-	changeDiscard: keyRune('d'),
+	changeStage:   runeKey(' '),
+	changeDiscard: runeKey('d'),
 
-	diffWhitespace:  keyRune('w'),
-	diffSideBySide:  keyRune('s'),
-	diffContextDown: keyRune('['),
-	diffContextUp:   keyRune(']'),
-	diffFullContext: keyRune('a'),
-	diffChangeNext:  keyRune('n'),
-	diffChangePrev:  keyRune('N'),
-	diffStage:       keyRune(' '),
-	diffDiscard:     keyRune('d'),
+	diffWhitespace:  runeKey('w'),
+	diffSideBySide:  runeKey('s'),
+	diffContextDown: runeKey('['),
+	diffContextUp:   runeKey(']'),
+	diffFullContext: runeKey('a'),
+	diffChangeNext:  runeKey('n'),
+	diffChangePrev:  runeKey('N'),
+	diffStage:       runeKey(' '),
+	diffDiscard:     runeKey('d'),
 
-	listDown:  keyRune('j'),
-	listUp:    keyRune('k'),
-	listFirst: keyRune('g'),
-	listLast:  keyRune('G'),
+	listDown:  runeKey('j'),
+	listUp:    runeKey('k'),
+	listFirst: runeKey('g'),
+	listLast:  runeKey('G'),
 
-	dialogClose: keyRune('q'),
+	escape:  codeKey(tcell.KeyEscape),
+	enter:   codeKey(tcell.KeyEnter),
+	tab:     codeKey(tcell.KeyTab),
+	backtab: codeKey(tcell.KeyBacktab),
+	up:      codeKey(tcell.KeyUp),
+	down:    codeKey(tcell.KeyDown),
+	left:    codeKey(tcell.KeyLeft),
+	right:   codeKey(tcell.KeyRight),
+	pgUp:    codeKey(tcell.KeyPgUp),
+	pgDn:    codeKey(tcell.KeyPgDn),
+	home:    codeKey(tcell.KeyHome),
+	end:     codeKey(tcell.KeyEnd),
 }
 
 // keyBinding 描述一个快捷键及其说明。
@@ -252,8 +306,8 @@ var keyBindings = []struct {
 		{keymap.copy.label(), "Copy short hash and subject"},
 	}},
 	{"Interactive Rebase", []keyBinding{
-		{"← / " + keymap.rebasePrev.label(), "Previous rebase action"},
-		{"→ / " + keymap.rebaseNext.label(), "Next rebase action"},
+		{keymap.left.label() + " / " + keymap.rebasePrev.label(), "Previous rebase action"},
+		{keymap.right.label() + " / " + keymap.rebaseNext.label(), "Next rebase action"},
 		{keymap.rebaseMoveUp.label() + " / " + keymap.rebaseMoveDown.label(), "Move selected commit up or down"},
 	}},
 	{"Commit Detail", []keyBinding{
@@ -283,12 +337,12 @@ var keyBindings = []struct {
 		{keymap.copy.label(), "Copy selected lines"},
 	}},
 	{"Navigation", []keyBinding{
-		{"↑ / ↓ or " + keymap.listDown.label() + " / " + keymap.listUp.label(), "Move cursor"},
-		{"pgup / pgdn", "Page up or down"},
-		{"home / end or " + keymap.listFirst.label() + " / " + keymap.listLast.label(), "First or last item"},
-		{"tab / shift + tab", "Switch focus"},
-		{"enter", "Confirm or expand folder"},
-		{"esc", "Close popup or leave input"},
+		{keymap.up.label() + " / " + keymap.down.label() + " or " + keymap.listDown.label() + " / " + keymap.listUp.label(), "Move cursor"},
+		{keymap.pgUp.label() + " / " + keymap.pgDn.label(), "Page up or down"},
+		{keymap.home.label() + " / " + keymap.end.label() + " or " + keymap.listFirst.label() + " / " + keymap.listLast.label(), "First or last item"},
+		{keymap.tab.label() + " / " + keymap.backtab.label(), "Switch focus"},
+		{keymap.enter.label(), "Confirm or expand folder"},
+		{keymap.escape.label(), "Close popup or leave input"},
 		{keymap.dialogClose.label(), "Close popup"},
 	}},
 }

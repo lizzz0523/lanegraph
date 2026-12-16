@@ -200,9 +200,11 @@ func (t *TUI) Run() error {
 	})
 
 	app.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		key := keyFromEvent(event)
+
 		// 切换 worktree 期间旧界面还在，新 worktree 数据尚未就绪；先屏蔽输入，Ctrl+C 仍可退出。
 		if t.switching {
-			if keyFromEvent(event) == keymap.forceQuit {
+			if key == keymap.forceQuit {
 				t.quit()
 			}
 			return nil
@@ -211,34 +213,24 @@ func (t *TUI) Run() error {
 		// 弹窗显示时，Esc/q 只关闭弹窗；Ctrl+C 仍然随时可退出。
 		// Tab/Backtab 在弹窗内部循环焦点。
 		if t.helpVisible {
-			switch event.Key() {
-			case tcell.KeyEscape:
+			switch key {
+			case keymap.escape, keymap.dialogClose:
 				t.closeHelp()
 				return nil
-			case tcell.KeyRune:
-				if keyFromEvent(event) == keymap.dialogClose {
-					t.closeHelp()
-					return nil
-				}
-			case tcell.KeyTab, tcell.KeyBacktab:
+			case keymap.tab, keymap.backtab:
 				return nil
 			}
 		}
 
 		if t.rebaseVisible {
-			switch event.Key() {
-			case tcell.KeyEscape:
+			switch key {
+			case keymap.escape, keymap.dialogClose:
 				t.closeRebaseInteractive()
 				return nil
-			case tcell.KeyRune:
-				if keyFromEvent(event) == keymap.dialogClose {
-					t.closeRebaseInteractive()
-					return nil
-				}
-			case tcell.KeyTab:
+			case keymap.tab:
 				app.SetFocus(t.nextFocus(1))
 				return nil
-			case tcell.KeyBacktab:
+			case keymap.backtab:
 				app.SetFocus(t.nextFocus(-1))
 				return nil
 			}
@@ -246,53 +238,43 @@ func (t *TUI) Run() error {
 
 		if t.rewordVisible {
 			editing := t.rewordForm.subject.HasFocus() || t.rewordForm.description.HasFocus()
-			switch event.Key() {
-			case tcell.KeyEscape:
+			switch key {
+			case keymap.escape:
 				t.closeReword()
 				return nil
-			case tcell.KeyRune:
-				if keyFromEvent(event) == keymap.dialogClose && !editing {
+			case keymap.dialogClose:
+				if !editing {
 					t.closeReword()
 					return nil
 				}
-			case tcell.KeyTab:
+			case keymap.tab:
 				app.SetFocus(t.nextFocus(1))
 				return nil
-			case tcell.KeyBacktab:
+			case keymap.backtab:
 				app.SetFocus(t.nextFocus(-1))
 				return nil
 			}
 		}
 
 		if t.commitVisible {
-			switch event.Key() {
-			case tcell.KeyEscape:
+			switch key {
+			case keymap.escape, keymap.dialogClose, keymap.commitDetail:
 				t.closeCommit()
 				return nil
-			case tcell.KeyRune:
-				if keyFromEvent(event) == keymap.dialogClose || keyFromEvent(event) == keymap.commitDetail {
-					t.closeCommit()
-					return nil
-				}
-			case tcell.KeyTab, tcell.KeyBacktab:
+			case keymap.tab, keymap.backtab:
 				return nil
 			}
 		}
 
 		if t.historyVisible {
-			switch event.Key() {
-			case tcell.KeyEscape:
+			switch key {
+			case keymap.escape, keymap.dialogClose:
 				t.closeHistory()
 				return nil
-			case tcell.KeyRune:
-				if keyFromEvent(event) == keymap.dialogClose {
-					t.closeHistory()
-					return nil
-				}
-			case tcell.KeyTab:
+			case keymap.tab:
 				app.SetFocus(t.nextFocus(1))
 				return nil
-			case tcell.KeyBacktab:
+			case keymap.backtab:
 				app.SetFocus(t.nextFocus(-1))
 				return nil
 			}
@@ -300,30 +282,25 @@ func (t *TUI) Run() error {
 
 		// 命令面板中 q 是过滤输入，只处理 Esc 关闭和焦点循环。
 		if t.paletteVisible {
-			switch event.Key() {
-			case tcell.KeyEscape:
+			switch key {
+			case keymap.escape:
 				t.paletteBack()
 				return nil
-			case tcell.KeyTab:
+			case keymap.tab:
 				app.SetFocus(t.nextFocus(1))
 				return nil
-			case tcell.KeyBacktab:
+			case keymap.backtab:
 				app.SetFocus(t.nextFocus(-1))
 				return nil
 			}
 		}
 
 		if t.consoleVisible {
-			switch event.Key() {
-			case tcell.KeyEscape, tcell.KeyF12:
+			switch key {
+			case keymap.escape, keymap.console, keymap.dialogClose:
 				t.closeConsole()
 				return nil
-			case tcell.KeyRune:
-				if keyFromEvent(event) == keymap.dialogClose {
-					t.closeConsole()
-					return nil
-				}
-			case tcell.KeyTab, tcell.KeyBacktab:
+			case keymap.tab, keymap.backtab:
 				return nil
 			}
 		}
@@ -333,7 +310,6 @@ func (t *TUI) Run() error {
 		paletteTyping := t.paletteVisible && t.paletteView != nil && t.paletteView.input.HasFocus()
 		// filter、commit 和命令面板输入框里要能正常输入字母；Ctrl+C 仍然随时可退出。
 		typing := filtering || committing || paletteTyping
-		key := keyFromEvent(event)
 		switch {
 		case key == keymap.forceQuit || (key == keymap.quit && !typing && !t.popupVisible()):
 			t.quit()
@@ -346,28 +322,28 @@ func (t *TUI) Run() error {
 		case key == keymap.amend && !typing && !t.popupVisible() && t.activeTab == tabChange:
 			t.toggleAmend()
 			return nil
-		case event.Key() == tcell.KeyF12 && t.Debug && !t.popupVisible():
+		case key == keymap.console && t.Debug && !t.popupVisible():
 			t.openConsole()
 			return nil
-		case event.Key() == tcell.KeyEscape && filtering:
+		case key == keymap.escape && filtering:
 			t.setRefFilter("")
 			t.refreshRefs(t.currentRef())
 			app.SetFocus(t.refList)
 			return nil
 		// commit 输入框里 Esc 回到 local changes 列表。
-		case event.Key() == tcell.KeyEscape && committing:
+		case key == keymap.escape && committing:
 			app.SetFocus(t.changeList)
 			return nil
-		case event.Key() == tcell.KeyTab && !t.promptVisible:
+		case key == keymap.tab && !t.promptVisible:
 			app.SetFocus(t.nextFocus(1))
 			return nil
-		case event.Key() == tcell.KeyBacktab && !t.promptVisible:
+		case key == keymap.backtab && !t.promptVisible:
 			app.SetFocus(t.nextFocus(-1))
 			return nil
 		// p / P / f 全局触发当前分支的 pull / push / fetch；
 		// B / T 全局从当前 HEAD 创建并检出分支 / 创建标签；输入框输入时不拦截。
 		case !typing && !t.popupVisible():
-			switch keyFromEvent(event) {
+			switch key {
 			case keymap.palette:
 				t.openPalette()
 				return nil
