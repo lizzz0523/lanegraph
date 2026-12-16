@@ -184,10 +184,10 @@ var keymap = struct {
 
 	refPrimary:     runeKey(' '),
 	refDelete:      runeKey('d'),
-	refRename:      runeKey('r'),
+	refRename:      codeKey(tcell.KeyCtrlR),
 	refFastForward: runeKey('F'),
-	refInclude:     runeKey('m'),
-	refExclude:     runeKey('M'),
+	refInclude:     runeKey('o'),
+	refExclude:     runeKey('O'),
 	refWorktree:    runeKey('w'),
 
 	worktreeSwitch: runeKey(' '),

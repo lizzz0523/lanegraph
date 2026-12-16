@@ -186,6 +186,7 @@ func TestKeyFromEvent(t *testing.T) {
 		{"ctrl+a", tcell.NewEventKey(tcell.KeyCtrlA, 0, tcell.ModCtrl), keymap.amend},
 		{"ctrl+z", tcell.NewEventKey(tcell.KeyCtrlZ, 0, tcell.ModCtrl), keymap.suspend},
 		{"ctrl+c", tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModCtrl), keymap.forceQuit},
+		{"ctrl+r", tcell.NewEventKey(tcell.KeyCtrlR, 0, tcell.ModCtrl), keymap.refRename},
 	}
 	for _, tc := range cases {
 		if got := keyFromEvent(tc.event); got != tc.want {

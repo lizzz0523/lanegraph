@@ -474,7 +474,7 @@ func (t *TUI) setupUI() tview.Primitive {
 		return marqueeLabel{}, false
 	})
 
-	// 空格 checkout 分支或标签、应用 stash，d 删除引用，r 重命名本地分支或标签，目录切换展开状态。
+	// 空格 checkout 分支或标签、应用 stash，d 删除引用，ctrl+r 重命名本地分支或标签，o/O 过滤提交，目录切换展开状态。
 	// TreeView 默认把空格当选中，必须在这里先截获。
 	refList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		node := refList.GetCurrentNode()
