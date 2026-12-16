@@ -86,7 +86,7 @@ func (t *TUI) deleteWorktree(worktree core.Worktree) {
 	}
 	if worktree.Locked {
 		t.statusDone("delete", "worktree "+filepath.Base(worktree.Path)+" is locked, press "+
-			keyLabel(keymap.worktreeLock)+" to unlock first")
+			keymap.worktreeLock.label()+" to unlock first")
 		return
 	}
 

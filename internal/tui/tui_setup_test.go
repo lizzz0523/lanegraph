@@ -66,7 +66,7 @@ func TestSetupUISidebarKeyActions(t *testing.T) {
 		t.Fatal("expected feat node in refList")
 	}
 	tu.refList.SetCurrentNode(featNode)
-	sendKey(tu.refList, tcell.KeyRune, keymap.copy, tcell.ModNone, focus)
+	sendKey(tu.refList, tcell.KeyRune, keymap.copy.ch, tcell.ModNone, focus)
 	if got := readClipboard(t, screen); got != "feat" {
 		t.Errorf("copied ref via key = %q, want feat", got)
 	}
@@ -77,7 +77,7 @@ func TestSetupUISidebarKeyActions(t *testing.T) {
 		t.Fatal("expected expanded local/feat folder in refList")
 	}
 	tu.refList.SetCurrentNode(featFolder)
-	sendKey(tu.refList, tcell.KeyRune, keymap.copy, tcell.ModNone, focus)
+	sendKey(tu.refList, tcell.KeyRune, keymap.copy.ch, tcell.ModNone, focus)
 	if got := readClipboard(t, screen); got != "feat" {
 		t.Errorf("copy on folder changed clipboard to %q, want feat", got)
 	}
@@ -86,7 +86,7 @@ func TestSetupUISidebarKeyActions(t *testing.T) {
 	}
 
 	tu.refList.SetCurrentNode(featNode)
-	sendKey(tu.refList, tcell.KeyRune, keymap.refInclude, tcell.ModNone, focus)
+	sendKey(tu.refList, tcell.KeyRune, keymap.refInclude.ch, tcell.ModNone, focus)
 	if tu.RefSelection["feat"] != core.RefSelectInclude {
 		t.Errorf("RefSelection = %+v, want feat=Include", tu.RefSelection)
 	}
@@ -97,11 +97,11 @@ func TestSetupUISidebarKeyActions(t *testing.T) {
 		t.Fatal("expected expanded local/feat folder after refreshRefs")
 	}
 	tu.refList.SetCurrentNode(featFolder)
-	sendKey(tu.refList, tcell.KeyRune, keymap.refInclude, tcell.ModNone, focus)
+	sendKey(tu.refList, tcell.KeyRune, keymap.refInclude.ch, tcell.ModNone, focus)
 	if len(tu.RefSelection) != 1 || tu.RefSelection["feat"] != core.RefSelectInclude {
 		t.Errorf("include on folder modified RefSelection: %+v", tu.RefSelection)
 	}
-	sendKey(tu.refList, tcell.KeyRune, keymap.refPrimary, tcell.ModNone, focus)
+	sendKey(tu.refList, tcell.KeyRune, keymap.refPrimary.ch, tcell.ModNone, focus)
 	if featFolder.IsExpanded() {
 		t.Error("primary key on folder did not collapse it")
 	}
@@ -112,11 +112,11 @@ func TestSetupUISidebarKeyActions(t *testing.T) {
 		t.Fatal("expected /tmp/repo-feat node in worktreeList")
 	}
 	tu.worktreeList.SetCurrentNode(wtNode)
-	sendKey(tu.worktreeList, tcell.KeyRune, keymap.copy, tcell.ModNone, focus)
+	sendKey(tu.worktreeList, tcell.KeyRune, keymap.copy.ch, tcell.ModNone, focus)
 	if got := readClipboard(t, screen); got != "/tmp/repo-feat" {
 		t.Errorf("copied worktree via key = %q, want /tmp/repo-feat", got)
 	}
-	sendKey(tu.worktreeList, tcell.KeyRune, keymap.worktreeDelete, tcell.ModNone, focus)
+	sendKey(tu.worktreeList, tcell.KeyRune, keymap.worktreeDelete.ch, tcell.ModNone, focus)
 	if !tu.promptVisible || !tu.root.HasPage("delete-worktree") {
 		t.Errorf("delete worktree via key: prompt=%v page=%v", tu.promptVisible, tu.root.HasPage("delete-worktree"))
 	}

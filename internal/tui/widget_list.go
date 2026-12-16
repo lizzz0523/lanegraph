@@ -126,7 +126,7 @@ func (v *listView) InputHandler() func(event *tcell.EventKey, setFocus func(p tv
 			}
 		case tcell.KeyRune:
 			// 与 tview.TreeView 保持一致：j/k 移动，g/G 跳到首尾。
-			switch event.Rune() {
+			switch keyFromEvent(event) {
 			case keymap.listDown:
 				v.move(1)
 			case keymap.listUp:

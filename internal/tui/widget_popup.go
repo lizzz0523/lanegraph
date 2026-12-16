@@ -68,7 +68,7 @@ func newRebaseForm(
 			onCycleAction(1)
 			return nil
 		case tcell.KeyRune:
-			switch event.Rune() {
+			switch keyFromEvent(event) {
 			case keymap.rebasePrev:
 				onCycleAction(-1)
 				return nil
@@ -379,10 +379,7 @@ func newHistoryView(
 	})
 
 	diff.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if event.Key() != tcell.KeyRune {
-			return event
-		}
-		switch event.Rune() {
+		switch keyFromEvent(event) {
 		case keymap.diffWhitespace:
 			onToggleWhitespace()
 			return nil

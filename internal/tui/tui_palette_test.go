@@ -142,7 +142,7 @@ func TestCommandPalettePopupLifecycleAndExecution(t *testing.T) {
 	}
 	tu.app.SetFocus(tu.paletteView.list)
 	beforeListDown := tu.paletteState.current()
-	sendKey(tu.paletteView.list, tcell.KeyRune, keymap.listDown, tcell.ModNone, focus)
+	sendKey(tu.paletteView.list, tcell.KeyRune, keymap.listDown.ch, tcell.ModNone, focus)
 	if want := (beforeListDown + 1) % total; tu.paletteState.current() != want || tu.paletteView.list.CurrentItem() != want {
 		t.Errorf("after list down: state=%d list=%d, want %d", tu.paletteState.current(), tu.paletteView.list.CurrentItem(), want)
 	}

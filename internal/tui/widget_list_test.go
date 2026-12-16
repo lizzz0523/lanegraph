@@ -229,19 +229,19 @@ func TestListViewKeyboardAndMouseInteraction(t *testing.T) {
 	if list.CurrentItem() != 2 {
 		t.Errorf("Up from 0 = %d, want 2", list.CurrentItem())
 	}
-	sendKey(list, tcell.KeyRune, keymap.listDown, tcell.ModNone, focus.set)
+	sendKey(list, tcell.KeyRune, keymap.listDown.ch, tcell.ModNone, focus.set)
 	if list.CurrentItem() != 0 {
 		t.Errorf("j from 2 = %d, want 0", list.CurrentItem())
 	}
-	sendKey(list, tcell.KeyRune, keymap.listUp, tcell.ModNone, focus.set)
+	sendKey(list, tcell.KeyRune, keymap.listUp.ch, tcell.ModNone, focus.set)
 	if list.CurrentItem() != 2 {
 		t.Errorf("k from 0 = %d, want 2", list.CurrentItem())
 	}
-	sendKey(list, tcell.KeyRune, keymap.listFirst, tcell.ModNone, focus.set)
+	sendKey(list, tcell.KeyRune, keymap.listFirst.ch, tcell.ModNone, focus.set)
 	if list.CurrentItem() != 0 {
 		t.Errorf("g = %d, want 0", list.CurrentItem())
 	}
-	sendKey(list, tcell.KeyRune, keymap.listLast, tcell.ModNone, focus.set)
+	sendKey(list, tcell.KeyRune, keymap.listLast.ch, tcell.ModNone, focus.set)
 	if list.CurrentItem() != 2 {
 		t.Errorf("G = %d, want 2", list.CurrentItem())
 	}

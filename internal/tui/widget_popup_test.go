@@ -68,17 +68,17 @@ func TestRebaseFormActionsAndKeys(t *testing.T) {
 	focus.set(form.list)
 	sendKey(form.list, tcell.KeyLeft, 0, tcell.ModNone, focus.set)
 	sendKey(form.list, tcell.KeyRight, 0, tcell.ModNone, focus.set)
-	sendKey(form.list, tcell.KeyRune, keymap.rebasePrev, tcell.ModNone, focus.set)
-	sendKey(form.list, tcell.KeyRune, keymap.rebaseNext, tcell.ModNone, focus.set)
-	sendKey(form.list, tcell.KeyRune, keymap.rebaseMoveUp, tcell.ModNone, focus.set)
-	sendKey(form.list, tcell.KeyRune, keymap.rebaseMoveDown, tcell.ModNone, focus.set)
+	sendKey(form.list, tcell.KeyRune, keymap.rebasePrev.ch, tcell.ModNone, focus.set)
+	sendKey(form.list, tcell.KeyRune, keymap.rebaseNext.ch, tcell.ModNone, focus.set)
+	sendKey(form.list, tcell.KeyRune, keymap.rebaseMoveUp.ch, tcell.ModNone, focus.set)
+	sendKey(form.list, tcell.KeyRune, keymap.rebaseMoveDown.ch, tcell.ModNone, focus.set)
 	if len(cycles) != 4 || cycles[0] != -1 || cycles[1] != 1 || cycles[2] != -1 || cycles[3] != 1 {
 		t.Errorf("cycle callbacks = %v, want [-1 1 -1 1]", cycles)
 	}
 	if len(moves) != 2 || moves[0] != -1 || moves[1] != 1 {
 		t.Errorf("move callbacks = %v, want [-1 1]", moves)
 	}
-	sendKey(form.list, tcell.KeyRune, keymap.listDown, tcell.ModNone, focus.set)
+	sendKey(form.list, tcell.KeyRune, keymap.listDown.ch, tcell.ModNone, focus.set)
 	if form.list.CurrentItem() != 1 {
 		t.Errorf("listDown inside rebaseForm = %d, want 1", form.list.CurrentItem())
 	}
@@ -268,23 +268,23 @@ func TestHistoryViewCommitsDiffAndShortcuts(t *testing.T) {
 	}
 
 	// diff 快捷键路由：选项开关与改动块跳转。
-	for _, key := range []rune{
+	for _, k := range []key{
 		keymap.diffWhitespace,
 		keymap.diffSideBySide,
 		keymap.diffContextDown,
 		keymap.diffContextUp,
 		keymap.diffFullContext,
 	} {
-		sendKey(hv.diff, tcell.KeyRune, key, tcell.ModNone, focus.set)
+		sendKey(hv.diff, tcell.KeyRune, k.ch, tcell.ModNone, focus.set)
 	}
 	if wsCount != 1 || sbsCount != 1 || fullCount != 1 || len(ctxDeltas) != 2 || ctxDeltas[0] != -1 || ctxDeltas[1] != 1 {
 		t.Errorf("diff shortcut counts: ws=%d sbs=%d full=%d ctx=%v", wsCount, sbsCount, fullCount, ctxDeltas)
 	}
-	sendKey(hv.diff, tcell.KeyRune, keymap.diffChangeNext, tcell.ModNone, focus.set)
+	sendKey(hv.diff, tcell.KeyRune, keymap.diffChangeNext.ch, tcell.ModNone, focus.set)
 	firstJump, _ := hv.diff.selectionRange()
-	sendKey(hv.diff, tcell.KeyRune, keymap.diffChangeNext, tcell.ModNone, focus.set)
+	sendKey(hv.diff, tcell.KeyRune, keymap.diffChangeNext.ch, tcell.ModNone, focus.set)
 	secondJump, _ := hv.diff.selectionRange()
-	sendKey(hv.diff, tcell.KeyRune, keymap.diffChangePrev, tcell.ModNone, focus.set)
+	sendKey(hv.diff, tcell.KeyRune, keymap.diffChangePrev.ch, tcell.ModNone, focus.set)
 	backJump, _ := hv.diff.selectionRange()
 	if firstJump < 0 || secondJump <= firstJump || backJump != firstJump {
 		t.Errorf("change jumps = (%d -> %d -> %d), expected forward then back", firstJump, secondJump, backJump)

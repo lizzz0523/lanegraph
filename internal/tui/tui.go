@@ -202,7 +202,7 @@ func (t *TUI) Run() error {
 	app.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		// 切换 worktree 期间旧界面还在，新 worktree 数据尚未就绪；先屏蔽输入，Ctrl+C 仍可退出。
 		if t.switching {
-			if event.Key() == tcell.KeyCtrlC {
+			if keyFromEvent(event) == keymap.forceQuit {
 				t.quit()
 			}
 			return nil
@@ -216,7 +216,7 @@ func (t *TUI) Run() error {
 				t.closeHelp()
 				return nil
 			case tcell.KeyRune:
-				if event.Rune() == keymap.dialogClose {
+				if keyFromEvent(event) == keymap.dialogClose {
 					t.closeHelp()
 					return nil
 				}
@@ -231,7 +231,7 @@ func (t *TUI) Run() error {
 				t.closeRebaseInteractive()
 				return nil
 			case tcell.KeyRune:
-				if event.Rune() == keymap.dialogClose {
+				if keyFromEvent(event) == keymap.dialogClose {
 					t.closeRebaseInteractive()
 					return nil
 				}
@@ -251,7 +251,7 @@ func (t *TUI) Run() error {
 				t.closeReword()
 				return nil
 			case tcell.KeyRune:
-				if event.Rune() == keymap.dialogClose && !editing {
+				if keyFromEvent(event) == keymap.dialogClose && !editing {
 					t.closeReword()
 					return nil
 				}
@@ -270,7 +270,7 @@ func (t *TUI) Run() error {
 				t.closeCommit()
 				return nil
 			case tcell.KeyRune:
-				if event.Rune() == keymap.dialogClose || event.Rune() == keymap.commitDetail {
+				if keyFromEvent(event) == keymap.dialogClose || keyFromEvent(event) == keymap.commitDetail {
 					t.closeCommit()
 					return nil
 				}
@@ -285,7 +285,7 @@ func (t *TUI) Run() error {
 				t.closeHistory()
 				return nil
 			case tcell.KeyRune:
-				if event.Rune() == keymap.dialogClose {
+				if keyFromEvent(event) == keymap.dialogClose {
 					t.closeHistory()
 					return nil
 				}
@@ -319,7 +319,7 @@ func (t *TUI) Run() error {
 				t.closeConsole()
 				return nil
 			case tcell.KeyRune:
-				if event.Rune() == keymap.dialogClose {
+				if keyFromEvent(event) == keymap.dialogClose {
 					t.closeConsole()
 					return nil
 				}
@@ -333,16 +333,17 @@ func (t *TUI) Run() error {
 		paletteTyping := t.paletteVisible && t.paletteView != nil && t.paletteView.input.HasFocus()
 		// filter、commit 和命令面板输入框里要能正常输入字母；Ctrl+C 仍然随时可退出。
 		typing := filtering || committing || paletteTyping
+		key := keyFromEvent(event)
 		switch {
-		case event.Key() == tcell.KeyCtrlC || (event.Key() == tcell.KeyRune && event.Rune() == keymap.quit && !typing && !t.popupVisible()):
+		case key == keymap.forceQuit || (key == keymap.quit && !typing && !t.popupVisible()):
 			t.quit()
 			return nil
 		// Ctrl+Z 像 vim 一样退到后台；输入框里留给文本撤销。
-		case event.Key() == tcell.KeyCtrlZ && !typing:
+		case key == keymap.suspend && !typing:
 			t.suspend()
 			return nil
 		// Ctrl+A 在 Local Changes 标签页切换 Amend；a 留给 diff 的完整文件视图。
-		case event.Key() == tcell.KeyCtrlA && !typing && !t.popupVisible() && t.activeTab == tabChange:
+		case key == keymap.amend && !typing && !t.popupVisible() && t.activeTab == tabChange:
 			t.toggleAmend()
 			return nil
 		case event.Key() == tcell.KeyF12 && t.Debug && !t.popupVisible():
@@ -365,8 +366,8 @@ func (t *TUI) Run() error {
 			return nil
 		// p / P / f 全局触发当前分支的 pull / push / fetch；
 		// B / T 全局从当前 HEAD 创建并检出分支 / 创建标签；输入框输入时不拦截。
-		case event.Key() == tcell.KeyRune && !typing && !t.popupVisible():
-			switch event.Rune() {
+		case !typing && !t.popupVisible():
+			switch keyFromEvent(event) {
 			case keymap.palette:
 				t.openPalette()
 				return nil

@@ -194,31 +194,31 @@ func (t *TUI) paletteCommands() []paletteItem {
 	if t.app != nil {
 		focus = t.app.GetFocus()
 	}
-	shortcutFor := func(target tview.Primitive, key rune) string {
+	shortcutFor := func(target tview.Primitive, k key) string {
 		if target != nil && focus == target {
-			return keyLabel(key)
+			return k.label()
 		}
 		return ""
 	}
 
 	commands := []paletteItem{
 		{label: "Help", execute: t.openHelp},
-		{label: "Quit", shortcut: keyLabel(keymap.quit), execute: t.quit},
-		{label: "Suspend to background", shortcut: "ctrl + z", execute: t.suspend},
-		{label: "Pull current branch", shortcut: keyLabel(keymap.globalPull), available: canSync, execute: func() { t.syncBranch(opPull) }},
-		{label: "Push current branch", shortcut: keyLabel(keymap.globalPush), available: canSync, execute: func() { t.syncBranch(opPush) }},
-		{label: "Fetch remotes", shortcut: keyLabel(keymap.globalFetch), available: canSync, execute: func() { t.syncBranch(opFetch) }},
-		{label: "New worktree from HEAD", shortcut: keyLabel(keymap.globalCreateWorktree), available: func() bool { return canCreate() && len(t.Worktrees) > 0 }, execute: func() { t.createWorktree(nil) }},
-		{label: "Create branch from HEAD", shortcut: keyLabel(keymap.globalCreateBranch), available: canCreate, execute: func() { t.createRef(opCreateBranch, nil) }},
-		{label: "Create tag from HEAD", shortcut: keyLabel(keymap.globalCreateTag), available: canCreate, execute: func() { t.createRef(opCreateTag, nil) }},
-		{label: "Stash local changes", shortcut: keyLabel(keymap.globalStash), available: canStash, execute: t.pushStash},
-		{label: "Toggle amend", shortcut: "ctrl + a", available: canAmend, execute: t.toggleAmend},
-		{label: "Continue unfinished operation", shortcut: keyLabel(keymap.globalContinue), available: canContinue, execute: func() {
+		{label: "Quit", shortcut: keymap.quit.label(), execute: t.quit},
+		{label: "Suspend to background", shortcut: keymap.suspend.label(), execute: t.suspend},
+		{label: "Pull current branch", shortcut: keymap.globalPull.label(), available: canSync, execute: func() { t.syncBranch(opPull) }},
+		{label: "Push current branch", shortcut: keymap.globalPush.label(), available: canSync, execute: func() { t.syncBranch(opPush) }},
+		{label: "Fetch remotes", shortcut: keymap.globalFetch.label(), available: canSync, execute: func() { t.syncBranch(opFetch) }},
+		{label: "New worktree from HEAD", shortcut: keymap.globalCreateWorktree.label(), available: func() bool { return canCreate() && len(t.Worktrees) > 0 }, execute: func() { t.createWorktree(nil) }},
+		{label: "Create branch from HEAD", shortcut: keymap.globalCreateBranch.label(), available: canCreate, execute: func() { t.createRef(opCreateBranch, nil) }},
+		{label: "Create tag from HEAD", shortcut: keymap.globalCreateTag.label(), available: canCreate, execute: func() { t.createRef(opCreateTag, nil) }},
+		{label: "Stash local changes", shortcut: keymap.globalStash.label(), available: canStash, execute: t.pushStash},
+		{label: "Toggle amend", shortcut: keymap.amend.label(), available: canAmend, execute: t.toggleAmend},
+		{label: "Continue unfinished operation", shortcut: keymap.globalContinue.label(), available: canContinue, execute: func() {
 			if _, _, continueFunc, _ := t.inProgressActions(); continueFunc != nil {
 				continueFunc()
 			}
 		}},
-		{label: "Abort unfinished operation", shortcut: keyLabel(keymap.globalAbort), available: canAbort, execute: func() {
+		{label: "Abort unfinished operation", shortcut: keymap.globalAbort.label(), available: canAbort, execute: func() {
 			if _, _, _, abortFunc := t.inProgressActions(); abortFunc != nil {
 				abortFunc()
 			}

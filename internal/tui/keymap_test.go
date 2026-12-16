@@ -1,15 +1,20 @@
 package tui
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/tview"
 )
 
 func TestKeymapNoConflicts(t *testing.T) {
-	global := map[string]rune{
+	global := map[string]key{
 		"quit":                 keymap.quit,
+		"forceQuit":            keymap.forceQuit,
+		"suspend":              keymap.suspend,
+		"amend":                keymap.amend,
 		"palette":              keymap.palette,
 		"globalPull":           keymap.globalPull,
 		"globalPush":           keymap.globalPush,
@@ -21,39 +26,41 @@ func TestKeymapNoConflicts(t *testing.T) {
 		"globalContinue":       keymap.globalContinue,
 		"globalAbort":          keymap.globalAbort,
 	}
-	navigation := map[string]rune{
+	navigation := map[string]key{
 		"listDown":  keymap.listDown,
 		"listUp":    keymap.listUp,
 		"listFirst": keymap.listFirst,
 		"listLast":  keymap.listLast,
 	}
 
-	assertUnique := func(scope string, keys map[string]rune) map[rune]string {
+	covered := make(map[string]bool)
+	assertUnique := func(scope string, keys map[string]key) map[key]string {
 		t.Helper()
-		seen := make(map[rune]string, len(keys))
-		for name, r := range keys {
-			if r == 0 {
+		seen := make(map[key]string, len(keys))
+		for name, k := range keys {
+			covered[name] = true
+			if k == (key{}) {
 				t.Errorf("%s key %s is zero", scope, name)
 				continue
 			}
-			if prev, exists := seen[r]; exists {
-				t.Errorf("%s duplicate key %q for %s and %s", scope, r, prev, name)
+			if prev, exists := seen[k]; exists {
+				t.Errorf("%s duplicate key %q for %s and %s", scope, k.label(), prev, name)
 			}
-			seen[r] = name
+			seen[k] = name
 		}
 		return seen
 	}
 
 	globalSeen := assertUnique("Global", global)
 	navSeen := assertUnique("Navigation", navigation)
-	for r, navName := range navSeen {
-		if gName, exists := globalSeen[r]; exists {
-			t.Errorf("Global.%s conflicts with Navigation.%s on key %q", gName, navName, r)
+	for k, navName := range navSeen {
+		if gName, exists := globalSeen[k]; exists {
+			t.Errorf("Global.%s conflicts with Navigation.%s on key %q", gName, navName, k.label())
 		}
 	}
 
 	// 主面板局部快捷键不能内部冲突，也不能与全局/导航键冲突（全局捕获先拦截）。
-	panels := map[string]map[string]rune{
+	panels := map[string]map[string]key{
 		"Sidebar": {
 			"refPrimary":     keymap.refPrimary,
 			"refDelete":      keymap.refDelete,
@@ -111,21 +118,20 @@ func TestKeymapNoConflicts(t *testing.T) {
 			"copy":            keymap.copy,
 		},
 	}
-
 	for panel, keys := range panels {
 		panelSeen := assertUnique(panel, keys)
-		for r, name := range panelSeen {
-			if gName, exists := globalSeen[r]; exists {
-				t.Errorf("%s.%s shadowed by Global.%s on key %q", panel, name, gName, r)
+		for k, name := range panelSeen {
+			if gName, exists := globalSeen[k]; exists {
+				t.Errorf("%s.%s shadowed by Global.%s on key %q", panel, name, gName, k.label())
 			}
-			if navName, exists := navSeen[r]; exists {
-				t.Errorf("%s.%s conflicts with Navigation.%s on key %q", panel, name, navName, r)
+			if navName, exists := navSeen[k]; exists {
+				t.Errorf("%s.%s conflicts with Navigation.%s on key %q", panel, name, navName, k.label())
 			}
 		}
 	}
 
 	// 弹窗内的快捷键在弹窗打开时不受主面板全局键影响，只校验自身及列表导航不冲突。
-	assertUnique("Interactive Rebase", map[string]rune{
+	rebase := map[string]key{
 		"rebasePrev":     keymap.rebasePrev,
 		"rebaseNext":     keymap.rebaseNext,
 		"rebaseMoveUp":   keymap.rebaseMoveUp,
@@ -135,21 +141,67 @@ func TestKeymapNoConflicts(t *testing.T) {
 		"listFirst":      keymap.listFirst,
 		"listLast":       keymap.listLast,
 		"dialogClose":    keymap.dialogClose,
-	})
+	}
+	assertUnique("Interactive Rebase", rebase)
+
+	// 用反射校验所有 keymap 字段都已被某个作用域覆盖，防止新增快捷键忘了写进测试。
+	keymapType := reflect.TypeOf(keymap)
+	all := make(map[string]bool, keymapType.NumField())
+	for i := 0; i < keymapType.NumField(); i++ {
+		all[keymapType.Field(i).Name] = true
+	}
+	for name := range all {
+		if !covered[name] {
+			t.Errorf("keymap.%s is not covered by any scope in TestKeymapNoConflicts", name)
+		}
+	}
+	for name := range covered {
+		if !all[name] {
+			t.Errorf("scope references unknown keymap field %q", name)
+		}
+	}
+}
+
+func TestKeyFromEvent(t *testing.T) {
+	cases := []struct {
+		name  string
+		event *tcell.EventKey
+		want  key
+	}{
+		{"uppercase rune", tcell.NewEventKey(tcell.KeyRune, 'P', tcell.ModShift), keyRune('P')},
+		{"space", tcell.NewEventKey(tcell.KeyRune, ' ', tcell.ModNone), keyRune(' ')},
+		{"ctrl+a", tcell.NewEventKey(tcell.KeyCtrlA, 0, tcell.ModCtrl), keymap.amend},
+		{"ctrl+z", tcell.NewEventKey(tcell.KeyCtrlZ, 0, tcell.ModCtrl), keymap.suspend},
+		{"ctrl+c", tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModCtrl), keymap.forceQuit},
+	}
+	for _, tc := range cases {
+		if got := keyFromEvent(tc.event); got != tc.want {
+			t.Errorf("%s: keyFromEvent = %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
 }
 
 func TestRenderKeyBindingsFormatting(t *testing.T) {
-	if got := keyLabel(' '); got != "space" {
-		t.Errorf("keyLabel(' ') = %q, want space", got)
+	if got := keyRune(' ').label(); got != "space" {
+		t.Errorf("space label = %q, want space", got)
 	}
-	if got := keyLabel('q'); got != "q" {
-		t.Errorf("keyLabel('q') = %q, want q", got)
+	if got := keyRune('q').label(); got != "q" {
+		t.Errorf("q label = %q, want q", got)
 	}
-	if got := keyLabel('?'); got != "?" {
-		t.Errorf("keyLabel('?') = %q, want ?", got)
+	if got := keyRune('?').label(); got != "?" {
+		t.Errorf("? label = %q, want ?", got)
 	}
-	if got := keyLabel('P'); got != "shift + p" {
-		t.Errorf("keyLabel('P') = %q, want shift + p", got)
+	if got := keyRune('P').label(); got != "shift + p" {
+		t.Errorf("P label = %q, want shift + p", got)
+	}
+	if got := keymap.amend.label(); got != "ctrl + a" {
+		t.Errorf("amend label = %q, want ctrl + a", got)
+	}
+	if got := keymap.suspend.label(); got != "ctrl + z" {
+		t.Errorf("suspend label = %q, want ctrl + z", got)
+	}
+	if got := keymap.forceQuit.label(); got != "ctrl + c" {
+		t.Errorf("forceQuit label = %q, want ctrl + c", got)
 	}
 
 	rendered := renderKeyBindings()

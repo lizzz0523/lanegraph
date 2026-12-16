@@ -89,10 +89,7 @@ func (t *TUI) setupUI() tview.Primitive {
 	// b / t 从选中的 commit 创建分支 / 标签；
 	// M 切换是否只显示当前用户的提交。
 	commitList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if event.Key() != tcell.KeyRune {
-			return event
-		}
-		switch event.Rune() {
+		switch keyFromEvent(event) {
 		case keymap.commitParent:
 			t.jumpToParent()
 			return nil
@@ -107,7 +104,7 @@ func (t *TUI) setupUI() tview.Primitive {
 		if !ok {
 			return event
 		}
-		switch event.Rune() {
+		switch keyFromEvent(event) {
 		case keymap.commitReset:
 			t.resetCommit(commit)
 			return nil
@@ -171,7 +168,7 @@ func (t *TUI) setupUI() tview.Primitive {
 
 	// 空格弹窗查看完整的 commit 信息。
 	commitInfo.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if event.Key() == tcell.KeyRune && event.Rune() == keymap.commitDetail {
+		if keyFromEvent(event) == keymap.commitDetail {
 			t.openCommit(t.CurrentCommit)
 			return nil
 		}
@@ -186,14 +183,11 @@ func (t *TUI) setupUI() tview.Primitive {
 
 	// o 用系统默认应用打开选中的文件，h 查看文件历史，y 复制文件或目录路径。
 	fileList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if event.Key() != tcell.KeyRune {
-			return event
-		}
 		node := fileList.GetCurrentNode()
 		if node == nil {
 			return event
 		}
-		switch event.Rune() {
+		switch keyFromEvent(event) {
 		case keymap.fileOpen:
 			t.openFile(node)
 			return nil
@@ -228,10 +222,7 @@ func (t *TUI) setupUI() tview.Primitive {
 	fileDiff.SetText(colorMuted.markup("select a file"))
 
 	fileDiff.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if event.Key() != tcell.KeyRune {
-			return event
-		}
-		switch event.Rune() {
+		switch keyFromEvent(event) {
 		case keymap.diffWhitespace:
 			t.toggleWhitespace()
 			return nil
@@ -290,14 +281,11 @@ func (t *TUI) setupUI() tview.Primitive {
 	// 空格 stage/unstage 当前文件或目录内的全部变更，d 丢弃文件改动，o 打开文件，h 查看文件历史，
 	// y 复制文件或目录路径；目录的展开/收起用 Enter。
 	changeList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if event.Key() != tcell.KeyRune {
-			return event
-		}
 		node := changeList.GetCurrentNode()
 		if node == nil {
 			return event
 		}
-		switch event.Rune() {
+		switch keyFromEvent(event) {
 		case keymap.changeStage:
 			t.toggleLocalChange(node)
 			return nil
@@ -338,10 +326,7 @@ func (t *TUI) setupUI() tview.Primitive {
 	changeDiff.SetText(colorMuted.markup("select a file"))
 
 	changeDiff.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if event.Key() != tcell.KeyRune {
-			return event
-		}
-		switch event.Rune() {
+		switch keyFromEvent(event) {
 		case keymap.diffWhitespace:
 			t.toggleWhitespace()
 			return nil
@@ -492,15 +477,12 @@ func (t *TUI) setupUI() tview.Primitive {
 	// 空格 checkout 分支或标签、应用 stash，d 删除引用，r 重命名本地分支或标签，目录切换展开状态。
 	// TreeView 默认把空格当选中，必须在这里先截获。
 	refList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if event.Key() != tcell.KeyRune {
-			return event
-		}
 		node := refList.GetCurrentNode()
 		if node == nil {
 			return event
 		}
 		if _, isFolder := node.GetReference().(folder); isFolder {
-			if event.Rune() == keymap.refPrimary {
+			if keyFromEvent(event) == keymap.refPrimary {
 				t.toggleRefFolder(node)
 				return nil
 			}
@@ -510,7 +492,7 @@ func (t *TUI) setupUI() tview.Primitive {
 		if !ok {
 			return event
 		}
-		switch event.Rune() {
+		switch keyFromEvent(event) {
 		case keymap.refPrimary:
 			if target.stash != nil {
 				t.applyStash(target)
@@ -572,9 +554,6 @@ func (t *TUI) setupUI() tview.Primitive {
 
 	// 空格把仓库上下文切到选中的 worktree；d 删除非主工作区；l 切换锁定状态。
 	worktreeList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
-		if event.Key() != tcell.KeyRune {
-			return event
-		}
 		node := worktreeList.GetCurrentNode()
 		if node == nil {
 			return event
@@ -583,7 +562,7 @@ func (t *TUI) setupUI() tview.Primitive {
 		if !ok {
 			return event
 		}
-		switch event.Rune() {
+		switch keyFromEvent(event) {
 		case keymap.worktreeSwitch:
 			t.switchWorktree(worktree)
 			return nil
