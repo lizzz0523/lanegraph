@@ -75,23 +75,28 @@ func commitDate(date, now time.Time) string {
 	return date.Format("Jan _2  2006")
 }
 
-// stashCommits 把 stash 转成提交行，保持 git stash list 的顺序（最新在前）。
+// stashCommit 把单条 stash 转成提交行。
 // stash 的 index/untracked parent 不参与 graph，只保留基准提交，避免多出无法汇合的 lane。
+func stashCommit(stash core.Stash) core.Commit {
+	var parents []string
+	if len(stash.Parents) > 0 {
+		parents = stash.Parents[:1]
+	}
+	return core.Commit{
+		Hash:    stash.Hash,
+		Parents: parents,
+		Refs:    []core.CommitRef{{Label: stash.Name, Stash: true}},
+		Author:  stash.Author,
+		Date:    stash.Date,
+		Subject: stash.Subject,
+	}
+}
+
+// stashCommits 把 stash 转成提交行，保持 git stash list 的顺序（最新在前）。
 func stashCommits(stashes []core.Stash) []core.Commit {
 	commits := make([]core.Commit, 0, len(stashes))
 	for _, stash := range stashes {
-		var parents []string
-		if len(stash.Parents) > 0 {
-			parents = stash.Parents[:1]
-		}
-		commits = append(commits, core.Commit{
-			Hash:    stash.Hash,
-			Parents: parents,
-			Refs:    []core.CommitRef{{Label: stash.Name, Stash: true}},
-			Author:  stash.Author,
-			Date:    stash.Date,
-			Subject: stash.Subject,
-		})
+		commits = append(commits, stashCommit(stash))
 	}
 	return commits
 }

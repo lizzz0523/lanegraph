@@ -654,7 +654,7 @@ func TestCommandPaletteCommitTargets(t *testing.T) {
 	tu.closeCommit()
 }
 
-func TestCommandPaletteJumpToCommit(t *testing.T) {
+func TestCommandPaletteJump(t *testing.T) {
 	c1 := newTestCommit("1111111111", "first commit")
 	c2 := newTestCommit("2222222222", "second commit", c1.Hash)
 	c3 := newTestCommit("3333333333", "third commit", c2.Hash)
@@ -664,6 +664,11 @@ func TestCommandPaletteJumpToCommit(t *testing.T) {
 			HeadRef:    "main",
 			HeadHash:   c3.Hash,
 			HeadBranch: "main",
+			Branches: []core.Branch{
+				{Name: "main", Hash: c3.Hash},
+				{Name: "feat", Hash: c2.Hash},
+			},
+			Tags: []core.Tag{{Name: "v1.0", Hash: c1.Hash}},
 			Stashes: []core.Stash{
 				{Name: "stash@{0}", Hash: "stash00000", Parents: []string{c3.Hash}, Subject: "wip local changes"},
 			},
@@ -672,33 +677,45 @@ func TestCommandPaletteJumpToCommit(t *testing.T) {
 		CurrentCommit: c3,
 	})
 
-	// Jump to commit 是无快捷键的只读命令，目标包含 commit 和 stash 行。
-	jump := findPaletteCommand(t, tu.paletteCommands(), "Jump to commit")
-	if jump.shortcut != "" {
-		t.Error("Jump to commit should not have a shortcut")
-	}
-	assertSameElements(t, "jump commit targets", paletteTargetLabels(t, jump), []string{
+	commands := tu.paletteCommands()
+	assertSameElements(t, "jump commit targets", paletteTargetLabels(t, findPaletteCommand(t, commands, "Jump to commit")), []string{
 		"Stash: stash00 wip local changes",
 		"Commit: 3333333 third commit",
 		"Commit: 2222222 second commit",
 		"Commit: 1111111 first commit",
 	})
+	assertSameElements(t, "jump ref targets", paletteTargetLabels(t, findPaletteCommand(t, commands, "Jump to branch, tag or stash")), []string{
+		"Branch: main",
+		"Branch: feat",
+		"Tag: v1.0",
+		"Stash: wip local changes",
+	})
 
-	// 在 commit tab 下直接定位到目标行并聚焦 commitList。
+	// 在 commit tab 下定位到目标行并聚焦 commitList。
 	tu.app.SetFocus(tu.refList)
-	openAndRunPalette(t, tu, "Jump to commit", "first commit")
-	row := tu.commitRow(c1.Hash)
-	if tu.paletteVisible || tu.activeTab != tabCommit || row < 0 || tu.commitList.CurrentItem() != row ||
-		tu.pendingCommit.kind != pendingKindNone || !tu.commitList.HasFocus() {
-		t.Errorf("jump on commit tab: palette=%v tab=%q row=%d current=%d pending=%+v focused=%v",
-			tu.paletteVisible, tu.activeTab, row, tu.commitList.CurrentItem(), tu.pendingCommit, tu.commitList.HasFocus())
+	for _, tc := range []struct {
+		command string
+		target  string
+		hash    string
+	}{
+		{command: "Jump to commit", target: "first commit", hash: c1.Hash},
+		{command: "Jump to branch, tag or stash", target: "Branch: feat", hash: c2.Hash},
+		{command: "Jump to branch, tag or stash", target: "wip local changes", hash: "stash00000"},
+	} {
+		openAndRunPalette(t, tu, tc.command, tc.target)
+		row := tu.commitRow(tc.hash)
+		if tu.paletteVisible || tu.activeTab != tabCommit || row < 0 || tu.commitList.CurrentItem() != row ||
+			tu.pendingCommit != pendingNone() || !tu.commitList.HasFocus() {
+			t.Errorf("jump %q -> %q: palette=%v tab=%q row=%d current=%d pending=%+v focused=%v",
+				tc.command, tc.target, tu.paletteVisible, tu.activeTab, row, tu.commitList.CurrentItem(), tu.pendingCommit, tu.commitList.HasFocus())
+		}
 	}
 
 	// 在 change tab 下切到 commit tab，并保留 pendingCommit 等待刷新后选中目标。
 	tu.activeTab = tabChange
 	tu.app.SetFocus(tu.changeList)
-	openAndRunPalette(t, tu, "Jump to commit", "second commit")
-	if tu.paletteVisible || tu.activeTab != tabCommit || tu.pendingCommit != pendingValue(c2.Hash) || !tu.commitList.HasFocus() {
+	openAndRunPalette(t, tu, "Jump to branch, tag or stash", "Branch: main")
+	if tu.paletteVisible || tu.activeTab != tabCommit || tu.pendingCommit != pendingValue(c3.Hash) || !tu.commitList.HasFocus() {
 		t.Errorf("jump from change tab: palette=%v tab=%q pending=%+v focused=%v",
 			tu.paletteVisible, tu.activeTab, tu.pendingCommit, tu.commitList.HasFocus())
 	}

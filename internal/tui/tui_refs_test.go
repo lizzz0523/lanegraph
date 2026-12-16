@@ -292,3 +292,17 @@ func TestShowWorktreeLockAndSwitchStateReset(t *testing.T) {
 		t.Error("ErrWorktreeDirty during switch should prompt force-delete")
 	}
 }
+
+func TestRefCommitResolvesStash(t *testing.T) {
+	stash := core.Stash{Name: "stash@{0}", Hash: "s0", Parents: []string{"base0", "index0"}, Author: "Alice", Subject: "wip"}
+	tu := newTestTUI(t, &core.State{
+		Repo: core.Repo{Path: "/tmp/repo", Name: "repo"},
+		Refs: core.Refs{Stashes: []core.Stash{stash}},
+	})
+
+	commit, ok := tu.refCommit(stashTarget(stash))
+	if !ok || commit.Hash != stash.Hash || !commit.IsStash() || commit.Subject != stash.Subject ||
+		len(commit.Parents) != 1 || commit.Parents[0] != "base0" {
+		t.Fatalf("refCommit(stash) = (%+v, %v), want stash commit row", commit, ok)
+	}
+}

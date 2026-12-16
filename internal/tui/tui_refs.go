@@ -596,14 +596,15 @@ func (t *TUI) showRefs(_ refsRequest, refs core.Refs, err error) {
 	}
 }
 
-// refCommit 返回分支或标签指向的 commit；stash、目录或找不到对应 commit 时返回 false。
+// refCommit 返回引用目标对应的 commit：分支和标签从完整提交列表里查，stash 转成对应的提交行；
+// 无效目标或找不到对应 commit 时返回 false。
 func (t *TUI) refCommit(target refTarget) (core.Commit, bool) {
-	if target.stash != nil {
-		return core.Commit{}, false
-	}
 	hash := target.hash()
 	if hash == "" {
 		return core.Commit{}, false
+	}
+	if target.stash != nil {
+		return stashCommit(*target.stash), true
 	}
 	for _, commit := range t.AllCommits {
 		if commit.Hash == hash {

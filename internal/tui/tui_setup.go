@@ -524,7 +524,8 @@ func (t *TUI) setupUI() tview.Primitive {
 			return nil
 		}
 		commit, ok := t.refCommit(target)
-		if !ok {
+		// stash 不参与 commit 操作，避免按键被下面的 commit 分发吞掉。
+		if !ok || commit.IsStash() {
 			return event
 		}
 		switch keyFromEvent(event) {

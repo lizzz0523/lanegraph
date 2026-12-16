@@ -284,10 +284,13 @@ func (t *TUI) paletteCommands() []paletteItem {
 			},
 		},
 		{
-			label:    "Copy ref name",
-			shortcut: shortcutFor(t.refList, keymap.copy),
+			label: "Jump to branch, tag or stash",
 			children: func() []paletteItem {
-				return t.paletteRefItems(true, true, true, false, t.copyRef)
+				return t.paletteRefItems(true, true, true, false, func(target refTarget) {
+					if commit, ok := t.refCommit(target); ok {
+						t.jumpToCommit(commit)
+					}
+				})
 			},
 		},
 		{
@@ -325,6 +328,13 @@ func (t *TUI) paletteCommands() []paletteItem {
 			shortcut:  shortcutFor(t.refList, keymap.cherryPick),
 			available: canCommit,
 			children:  func() []paletteItem { return t.paletteRefCommitItems(t.cherryPickCommit) },
+		},
+		{
+			label:    "Copy ref name",
+			shortcut: shortcutFor(t.refList, keymap.copy),
+			children: func() []paletteItem {
+				return t.paletteRefItems(true, true, true, false, t.copyRef)
+			},
 		},
 		{
 			label:     "Switch to worktree",
