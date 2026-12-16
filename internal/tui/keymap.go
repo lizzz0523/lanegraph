@@ -98,6 +98,14 @@ var keymap = struct {
 	globalContinue       key
 	globalAbort          key
 
+	reset             key
+	rebase            key
+	interactiveRebase key
+	reword            key
+	merge             key
+	revert            key
+	cherryPick        key
+
 	refPrimary     key
 	refDelete      key
 	refRename      key
@@ -110,19 +118,12 @@ var keymap = struct {
 	worktreeDelete key
 	worktreeLock   key
 
-	commitReset             key
-	commitRebase            key
-	commitInteractiveRebase key
-	commitReword            key
-	commitMerge             key
-	commitRevert            key
-	commitCherryPick        key
-	commitBranch            key
-	commitTag               key
-	commitParent            key
-	commitChild             key
-	commitOnlyMine          key
-	commitDetail            key
+	commitCreateBranch key
+	commitCreateTag    key
+	commitJumpParent   key
+	commitJumpChild    key
+	commitOnlyMine     key
+	commitDetail       key
 
 	rebasePrev     key
 	rebaseNext     key
@@ -182,6 +183,14 @@ var keymap = struct {
 	globalContinue:       runeKey('C'),
 	globalAbort:          runeKey('A'),
 
+	reset:             runeKey('R'),
+	rebase:            runeKey('r'),
+	interactiveRebase: runeKey('i'),
+	reword:            runeKey('w'),
+	merge:             runeKey('m'),
+	revert:            runeKey('v'),
+	cherryPick:        runeKey('c'),
+
 	refPrimary:     runeKey(' '),
 	refDelete:      runeKey('d'),
 	refRename:      codeKey(tcell.KeyCtrlR),
@@ -194,19 +203,12 @@ var keymap = struct {
 	worktreeDelete: runeKey('d'),
 	worktreeLock:   runeKey('l'),
 
-	commitReset:             runeKey('R'),
-	commitRebase:            runeKey('r'),
-	commitInteractiveRebase: runeKey('i'),
-	commitReword:            runeKey('w'),
-	commitMerge:             runeKey('m'),
-	commitRevert:            runeKey('v'),
-	commitCherryPick:        runeKey('c'),
-	commitBranch:            runeKey('b'),
-	commitTag:               runeKey('t'),
-	commitParent:            runeKey('n'),
-	commitChild:             runeKey('N'),
-	commitOnlyMine:          runeKey('M'),
-	commitDetail:            runeKey(' '),
+	commitCreateBranch: runeKey('b'),
+	commitCreateTag:    runeKey('t'),
+	commitJumpParent:   runeKey('n'),
+	commitJumpChild:    runeKey('N'),
+	commitOnlyMine:     runeKey('M'),
+	commitDetail:       runeKey(' '),
 
 	rebasePrev:     runeKey('h'),
 	rebaseNext:     runeKey('l'),
@@ -282,6 +284,12 @@ var keyBindings = []struct {
 		{keymap.refInclude.label(), "Show only commits of branch"},
 		{keymap.refExclude.label(), "Hide commits of branch"},
 		{keymap.refWorktree.label(), "Create worktree from branch"},
+		{keymap.reset.label(), "Reset current branch to selected branch or tag"},
+		{keymap.rebase.label(), "Rebase current branch onto selected branch or tag"},
+		{keymap.interactiveRebase.label(), "Start interactive rebase from selected branch or tag"},
+		{keymap.merge.label(), "Merge selected branch or tag into current branch"},
+		{keymap.revert.label(), "Revert selected branch or tag"},
+		{keymap.cherryPick.label(), "Cherry-pick selected branch or tag onto current branch"},
 		{keymap.copy.label(), "Copy ref name"},
 	}},
 	{"Worktrees", []keyBinding{
@@ -291,18 +299,18 @@ var keyBindings = []struct {
 		{keymap.copy.label(), "Copy worktree path"},
 	}},
 	{"All Commits", []keyBinding{
-		{keymap.commitReset.label(), "Reset current branch to selected commit"},
-		{keymap.commitRebase.label(), "Rebase current branch onto selected commit"},
-		{keymap.commitInteractiveRebase.label(), "Start interactive rebase"},
-		{keymap.commitReword.label(), "Reword selected commit"},
-		{keymap.commitMerge.label(), "Merge selected commit into current branch"},
-		{keymap.commitRevert.label(), "Revert selected commit"},
-		{keymap.commitCherryPick.label(), "Cherry-pick selected commit onto current branch"},
-		{keymap.commitBranch.label(), "Create and checkout branch from selected commit"},
-		{keymap.commitTag.label(), "Create tag from selected commit"},
-		{keymap.commitParent.label(), "Jump to first parent of selected commit"},
-		{keymap.commitChild.label(), "Jump to first child of selected commit"},
+		{keymap.commitCreateBranch.label(), "Create and checkout branch from selected commit"},
+		{keymap.commitCreateTag.label(), "Create tag from selected commit"},
+		{keymap.commitJumpParent.label(), "Jump to first parent of selected commit"},
+		{keymap.commitJumpChild.label(), "Jump to first child of selected commit"},
 		{keymap.commitOnlyMine.label(), "Show only my commits"},
+		{keymap.reset.label(), "Reset current branch to selected commit"},
+		{keymap.rebase.label(), "Rebase current branch onto selected commit"},
+		{keymap.interactiveRebase.label(), "Start interactive rebase"},
+		{keymap.reword.label(), "Reword selected commit"},
+		{keymap.merge.label(), "Merge selected commit into current branch"},
+		{keymap.revert.label(), "Revert selected commit"},
+		{keymap.cherryPick.label(), "Cherry-pick selected commit onto current branch"},
 		{keymap.copy.label(), "Copy short hash and subject"},
 	}},
 	{"Interactive Rebase", []keyBinding{

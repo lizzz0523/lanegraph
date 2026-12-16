@@ -291,6 +291,42 @@ func (t *TUI) paletteCommands() []paletteItem {
 			},
 		},
 		{
+			label:     "Reset branch to branch or tag",
+			shortcut:  shortcutFor(t.refList, keymap.reset),
+			available: canCommit,
+			children:  func() []paletteItem { return t.paletteRefCommitItems(t.resetCommit) },
+		},
+		{
+			label:     "Rebase branch onto branch or tag",
+			shortcut:  shortcutFor(t.refList, keymap.rebase),
+			available: canCommit,
+			children:  func() []paletteItem { return t.paletteRefCommitItems(t.rebaseCommit) },
+		},
+		{
+			label:     "Interactive rebase from branch or tag",
+			shortcut:  shortcutFor(t.refList, keymap.interactiveRebase),
+			available: canCommit,
+			children:  func() []paletteItem { return t.paletteRefCommitItems(t.rebaseCommitInteractive) },
+		},
+		{
+			label:     "Merge branch or tag into branch",
+			shortcut:  shortcutFor(t.refList, keymap.merge),
+			available: canCommit,
+			children:  func() []paletteItem { return t.paletteRefCommitItems(t.mergeCommit) },
+		},
+		{
+			label:     "Revert branch or tag",
+			shortcut:  shortcutFor(t.refList, keymap.revert),
+			available: canCommit,
+			children:  func() []paletteItem { return t.paletteRefCommitItems(t.revertCommit) },
+		},
+		{
+			label:     "Cherry-pick branch or tag",
+			shortcut:  shortcutFor(t.refList, keymap.cherryPick),
+			available: canCommit,
+			children:  func() []paletteItem { return t.paletteRefCommitItems(t.cherryPickCommit) },
+		},
+		{
 			label:     "Switch to worktree",
 			shortcut:  shortcutFor(t.worktreeList, keymap.worktreeSwitch),
 			available: canSwitchWorktree,
@@ -335,49 +371,49 @@ func (t *TUI) paletteCommands() []paletteItem {
 		},
 		{
 			label:     "Reset branch to commit",
-			shortcut:  shortcutFor(t.commitList, keymap.commitReset),
+			shortcut:  shortcutFor(t.commitList, keymap.reset),
 			available: canCommit,
 			children:  func() []paletteItem { return t.paletteCommitItems(false, t.resetCommit) },
 		},
 		{
 			label:     "Rebase branch onto commit",
-			shortcut:  shortcutFor(t.commitList, keymap.commitRebase),
+			shortcut:  shortcutFor(t.commitList, keymap.rebase),
 			available: canCommit,
 			children:  func() []paletteItem { return t.paletteCommitItems(false, t.rebaseCommit) },
 		},
 		{
 			label:     "Interactive rebase from commit",
-			shortcut:  shortcutFor(t.commitList, keymap.commitInteractiveRebase),
+			shortcut:  shortcutFor(t.commitList, keymap.interactiveRebase),
 			available: canCommit,
 			children:  func() []paletteItem { return t.paletteCommitItems(false, t.rebaseCommitInteractive) },
 		},
 		{
 			label:     "Reword commit",
-			shortcut:  shortcutFor(t.commitList, keymap.commitReword),
+			shortcut:  shortcutFor(t.commitList, keymap.reword),
 			available: canCommit,
 			children:  func() []paletteItem { return t.paletteCommitItems(false, t.rewordCommit) },
 		},
 		{
 			label:     "Merge commit into branch",
-			shortcut:  shortcutFor(t.commitList, keymap.commitMerge),
+			shortcut:  shortcutFor(t.commitList, keymap.merge),
 			available: canCommit,
 			children:  func() []paletteItem { return t.paletteCommitItems(false, t.mergeCommit) },
 		},
 		{
 			label:     "Revert commit",
-			shortcut:  shortcutFor(t.commitList, keymap.commitRevert),
+			shortcut:  shortcutFor(t.commitList, keymap.revert),
 			available: canCommit,
 			children:  func() []paletteItem { return t.paletteCommitItems(false, t.revertCommit) },
 		},
 		{
 			label:     "Cherry-pick commit",
-			shortcut:  shortcutFor(t.commitList, keymap.commitCherryPick),
+			shortcut:  shortcutFor(t.commitList, keymap.cherryPick),
 			available: canCommit,
 			children:  func() []paletteItem { return t.paletteCommitItems(false, t.cherryPickCommit) },
 		},
 		{
 			label:     "Create branch from commit",
-			shortcut:  shortcutFor(t.commitList, keymap.commitBranch),
+			shortcut:  shortcutFor(t.commitList, keymap.commitCreateBranch),
 			available: canCreate,
 			children: func() []paletteItem {
 				return t.paletteCommitItems(false, func(commit core.Commit) {
@@ -387,7 +423,7 @@ func (t *TUI) paletteCommands() []paletteItem {
 		},
 		{
 			label:     "Create tag from commit",
-			shortcut:  shortcutFor(t.commitList, keymap.commitTag),
+			shortcut:  shortcutFor(t.commitList, keymap.commitCreateTag),
 			available: canCreate,
 			children: func() []paletteItem {
 				return t.paletteCommitItems(false, func(commit core.Commit) {
@@ -504,6 +540,15 @@ func (t *TUI) paletteRefItems(branches, tags, stashes, localOnly bool, run func(
 		}
 	}
 	return items
+}
+
+// paletteRefCommitItems 收集分支和标签作为 commit 操作的下一级条目；stash 不参与这些操作。
+func (t *TUI) paletteRefCommitItems(run func(core.Commit)) []paletteItem {
+	return t.paletteRefItems(true, true, false, false, func(target refTarget) {
+		if commit, ok := t.refCommit(target); ok {
+			run(commit)
+		}
+	})
 }
 
 // paletteWorktreeItems 按 keep 过滤收集 worktree 作为下一级条目；keep 为 nil 时保留全部。

@@ -125,6 +125,104 @@ func TestSetupUISidebarKeyActions(t *testing.T) {
 	}
 }
 
+func TestSetupUIRefListCommitActions(t *testing.T) {
+	c3 := core.Commit{Hash: "3333333", Subject: "third", Author: "Alice", Date: time.Date(2026, 2, 1, 13, 0, 0, 0, time.UTC), Parents: []string{"2222222"}}
+	c2 := core.Commit{Hash: "2222222", Subject: "second", Author: "Alice", Date: time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC), Parents: []string{"1111111"}}
+	c1 := core.Commit{Hash: "1111111", Subject: "first", Author: "Alice", Date: time.Date(2026, 2, 1, 11, 0, 0, 0, time.UTC)}
+	stash := core.Stash{Name: "stash@{0}", Hash: "s000000", Parents: []string{c3.Hash}, Subject: "wip"}
+
+	tu := newTestTUI(t, &core.State{
+		Repo: core.Repo{Path: "/tmp/repo", Name: "repo"},
+		Refs: core.Refs{
+			HeadRef:    "feature",
+			HeadHash:   c3.Hash,
+			HeadBranch: "feature",
+			Branches: []core.Branch{
+				{Name: "feature", Hash: c3.Hash},
+				{Name: "main", Hash: c2.Hash},
+				{Name: "feat/x", Hash: c1.Hash},
+			},
+			Tags:    []core.Tag{{Name: "v1", Hash: c1.Hash}},
+			Stashes: []core.Stash{stash},
+		},
+		AllCommits: []core.Commit{c3, c2, c1},
+	})
+	tu.app.SetFocus(tu.refList)
+	tu.refreshRefs("main")
+
+	prompts := []struct {
+		key  key
+		page string
+		text string
+	}{
+		{keymap.reset, "reset", "Reset feature to 2222222?"},
+		{keymap.rebase, "rebase", "Rebase feature onto 2222222?"},
+		{keymap.merge, "merge", "Merge 2222222 into feature?"},
+		{keymap.revert, "revert", "Revert 2222222 on feature?"},
+		{keymap.cherryPick, "cherry-pick", "Cherry-pick 2222222 onto feature?"},
+	}
+	for _, tc := range prompts {
+		tu.refList.SetCurrentNode(tu.refNode("main"))
+		sendKey(tu.refList, tc.key.code, tc.key.ch, tcell.ModNone, func(p tview.Primitive) { tu.app.SetFocus(p) })
+		if !tu.promptVisible || !tu.root.HasPage(tc.page) {
+			t.Fatalf("key %s on main: prompt=%v page=%v, want %s", tc.key.label(), tu.promptVisible, tu.root.HasPage(tc.page), tc.page)
+		}
+		if text := renderedPromptText(t, tu); !strings.Contains(text, tc.text) {
+			t.Errorf("key %s prompt missing %q:\n%s", tc.key.label(), tc.text, text)
+		}
+		tu.promptVisible = false
+		tu.closePopup(tc.page)
+	}
+
+	// interactive rebase 以选中分支的提交为 base，只重放其后的提交。
+	tu.refList.SetCurrentNode(tu.refNode("main"))
+	sendKey(tu.refList, keymap.interactiveRebase.code, keymap.interactiveRebase.ch, tcell.ModNone, func(p tview.Primitive) { tu.app.SetFocus(p) })
+	if !tu.rebaseVisible || !tu.root.HasPage("interactive-rebase") || tu.rebaseState == nil {
+		t.Fatalf("interactive rebase on main did not open: visible=%v state=%v", tu.rebaseVisible, tu.rebaseState)
+	}
+	if tu.rebaseState.base.Hash != c2.Hash || len(tu.rebaseState.commits) != 1 || tu.rebaseState.commits[0].Hash != c3.Hash {
+		t.Errorf("interactive rebase state = base %s commits %+v, want base %s commits [%s]",
+			tu.rebaseState.base.Hash, tu.rebaseState.commits, c2.Hash, c3.Hash)
+	}
+	tu.closeRebaseInteractive()
+
+	// 标签指向的提交同样支持这些操作。
+	tu.refList.SetCurrentNode(tu.refNode("v1"))
+	sendKey(tu.refList, keymap.reset.code, keymap.reset.ch, tcell.ModNone, func(p tview.Primitive) { tu.app.SetFocus(p) })
+	if !tu.promptVisible || !tu.root.HasPage("reset") {
+		t.Fatalf("reset on tag v1 did not open reset prompt")
+	}
+	if text := renderedPromptText(t, tu); !strings.Contains(text, "Reset feature to 1111111?") {
+		t.Errorf("reset on tag prompt missing target hash:\n%s", text)
+	}
+	tu.promptVisible = false
+	tu.closePopup("reset")
+
+	// stash 和目录节点不触发这些操作。
+	stashNode := tu.refNode("stash@{0}")
+	if stashNode == nil {
+		t.Fatal("expected stash@{0} node in refList")
+	}
+	folderNode := findFolderByKey(tu.refList.GetRoot(), "local/feat")
+	if folderNode == nil {
+		t.Fatal("expected local/feat folder in refList")
+	}
+	for _, node := range []*tview.TreeNode{stashNode, folderNode} {
+		tu.refList.SetCurrentNode(node)
+		for _, k := range []key{keymap.reset, keymap.rebase, keymap.interactiveRebase, keymap.merge, keymap.revert, keymap.cherryPick} {
+			sendKey(tu.refList, k.code, k.ch, tcell.ModNone, func(p tview.Primitive) { tu.app.SetFocus(p) })
+			if tu.promptVisible || tu.rebaseVisible {
+				t.Errorf("key %s on %q opened a popup", k.label(), node.GetText())
+			}
+			for _, page := range []string{"reset", "rebase", "interactive-rebase", "merge", "revert", "cherry-pick"} {
+				if tu.root.HasPage(page) {
+					t.Errorf("key %s on %q opened page %q", k.label(), node.GetText(), page)
+				}
+			}
+		}
+	}
+}
+
 func TestSetupUIMouseGuards(t *testing.T) {
 	screen := newTestScreen(t, 140, 40)
 	tu := newTestTUI(t, &core.State{

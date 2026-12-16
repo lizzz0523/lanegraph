@@ -596,6 +596,23 @@ func (t *TUI) showRefs(_ refsRequest, refs core.Refs, err error) {
 	}
 }
 
+// refCommit 返回分支或标签指向的 commit；stash、目录或找不到对应 commit 时返回 false。
+func (t *TUI) refCommit(target refTarget) (core.Commit, bool) {
+	if target.stash != nil {
+		return core.Commit{}, false
+	}
+	hash := target.hash()
+	if hash == "" {
+		return core.Commit{}, false
+	}
+	for _, commit := range t.AllCommits {
+		if commit.Hash == hash {
+			return commit, true
+		}
+	}
+	return core.Commit{}, false
+}
+
 // refNode 返回引用 name 对应的节点，分支和标签都会匹配；name 为空或不存在时返回 nil。
 func (t *TUI) refNode(name string) *tview.TreeNode {
 	if t.refList == nil {

@@ -280,6 +280,24 @@ func TestCommandPaletteSidebarTargets(t *testing.T) {
 	commands := tu.paletteCommands()
 
 	// 不同 Sidebar 命令只提供其合法目标类型。
+	commitRefCommands := []string{
+		"Reset branch to branch or tag",
+		"Rebase branch onto branch or tag",
+		"Interactive rebase from branch or tag",
+		"Merge branch or tag into branch",
+		"Revert branch or tag",
+		"Cherry-pick branch or tag",
+	}
+	for _, label := range commitRefCommands {
+		targets := paletteTargetLabels(t, findPaletteCommand(t, commands, label))
+		assertSameElements(t, label+" targets", targets, []string{
+			"Branch: main",
+			"Branch: feat",
+			"Branch: origin/main",
+			"Tag: v1.0",
+		})
+	}
+
 	rename := paletteTargetLabels(t, findPaletteCommand(t, commands, "Rename branch or tag"))
 	if !slices.Contains(rename, "Branch: main") || !slices.Contains(rename, "Branch: feat") || !slices.Contains(rename, "Tag: v1.0") {
 		t.Errorf("rename targets = %v, want local branches and tags", rename)
@@ -406,6 +424,63 @@ func TestCommandPaletteSidebarTargets(t *testing.T) {
 	tu.paletteBack()
 	if tu.paletteVisible || tu.paletteView != nil || tu.paletteState != nil {
 		t.Error("second back did not close palette")
+	}
+}
+
+func TestCommandPaletteRefCommitExecution(t *testing.T) {
+	c1 := newTestCommit("1111111111", "first commit")
+	c2 := newTestCommit("2222222222", "second commit", c1.Hash)
+	c3 := newTestCommit("3333333333", "third commit", c2.Hash)
+
+	tu := newTestTUI(t, &core.State{
+		Repo: core.Repo{Path: "/tmp/repo", Name: "repo", User: core.User{Name: "Alice"}},
+		Refs: core.Refs{
+			HeadRef:    "feature",
+			HeadHash:   c3.Hash,
+			HeadBranch: "feature",
+			Branches: []core.Branch{
+				{Name: "feature", Hash: c3.Hash},
+				{Name: "main", Hash: c2.Hash},
+				{Name: "origin/main", Remote: true, RemoteName: "origin", Hash: c2.Hash},
+			},
+			Tags:    []core.Tag{{Name: "v1.0", Hash: c1.Hash}},
+			Stashes: []core.Stash{{Name: "stash@{0}", Hash: "stash00000", Parents: []string{c3.Hash}, Subject: "wip local changes"}},
+		},
+		AllCommits:    []core.Commit{c3, c2, c1},
+		CurrentCommit: c3,
+	})
+
+	cases := []struct {
+		command string
+		target  string
+		page    string
+		prompt  string
+	}{
+		{"Reset branch to branch or tag", "Branch: main", "reset", "Reset feature to 2222222?"},
+		{"Rebase branch onto branch or tag", "Branch: main", "rebase", "Rebase feature onto 2222222?"},
+		{"Interactive rebase from branch or tag", "Branch: main", "interactive-rebase", ""},
+		{"Merge branch or tag into branch", "Branch: main", "merge", "Merge 2222222 into feature?"},
+		{"Revert branch or tag", "Tag: v1.0", "revert", "Revert 1111111 on feature?"},
+		{"Cherry-pick branch or tag", "Branch: origin/main", "cherry-pick", "Cherry-pick 2222222 onto feature?"},
+	}
+	for _, tc := range cases {
+		tu.app.SetFocus(tu.commitList)
+		openAndRunPalette(t, tu, tc.command, tc.target)
+		if tc.page == "interactive-rebase" {
+			if !tu.rebaseVisible || !tu.root.HasPage(tc.page) || tu.rebaseState == nil || tu.rebaseState.base.Hash != c2.Hash {
+				t.Fatalf("%s: visible=%v page=%v state=%+v", tc.command, tu.rebaseVisible, tu.root.HasPage(tc.page), tu.rebaseState)
+			}
+			tu.closeRebaseInteractive()
+			continue
+		}
+		if tu.paletteVisible || !tu.promptVisible || !tu.root.HasPage(tc.page) {
+			t.Fatalf("%s: palette=%v prompt=%v page=%v, want %s", tc.command, tu.paletteVisible, tu.promptVisible, tu.root.HasPage(tc.page), tc.page)
+		}
+		if text := renderedPromptText(t, tu); !strings.Contains(text, tc.prompt) {
+			t.Errorf("%s prompt missing %q:\n%s", tc.command, tc.prompt, text)
+		}
+		tu.promptVisible = false
+		tu.closePopup(tc.page)
 	}
 }
 
@@ -762,11 +837,17 @@ func TestCommandPaletteContextualShortcuts(t *testing.T) {
 			name:  "refList",
 			focus: tu.refList,
 			want: map[string]string{
-				"Pull current branch":           "p",
-				"Help":                          "",
-				"Checkout branch, tag or stash": "space",
-				"Delete branch, tag or stash":   "d",
-				"Copy ref name":                 "y",
+				"Pull current branch":                   "p",
+				"Help":                                  "",
+				"Checkout branch, tag or stash":         "space",
+				"Delete branch, tag or stash":           "d",
+				"Copy ref name":                         "y",
+				"Reset branch to branch or tag":         "shift + r",
+				"Rebase branch onto branch or tag":      "r",
+				"Interactive rebase from branch or tag": "i",
+				"Merge branch or tag into branch":       "m",
+				"Revert branch or tag":                  "v",
+				"Cherry-pick branch or tag":             "c",
 			},
 			hide: []string{"Delete worktree", "Reset branch to commit", "Show commit detail", "Discard file changes"},
 		},
@@ -785,12 +866,18 @@ func TestCommandPaletteContextualShortcuts(t *testing.T) {
 			name:  "commitList",
 			focus: tu.commitList,
 			want: map[string]string{
-				"Pull current branch":    "p",
-				"Reset branch to commit": "shift + r",
-				"Show only my commits":   "shift + m",
-				"Copy commit":            "y",
+				"Pull current branch":       "p",
+				"Reset branch to commit":    "shift + r",
+				"Rebase branch onto commit": "r",
+				"Show only my commits":      "shift + m",
+				"Copy commit":               "y",
 			},
-			hide: []string{"Show commit detail", "Delete branch, tag or stash", "Open commit file"},
+			hide: []string{
+				"Show commit detail", "Delete branch, tag or stash", "Open commit file",
+				"Reset branch to branch or tag", "Rebase branch onto branch or tag",
+				"Interactive rebase from branch or tag", "Merge branch or tag into branch",
+				"Revert branch or tag", "Cherry-pick branch or tag",
+			},
 		},
 		{
 			name:  "commitInfo",
@@ -870,6 +957,12 @@ func TestCommandPaletteContextualShortcuts(t *testing.T) {
 	}
 	if got := entryShortcut("Delete worktree"); got != "" {
 		t.Errorf("openPalette Delete worktree shortcut = %q, want empty", got)
+	}
+	if got := entryShortcut("Rebase branch onto branch or tag"); got != "r" {
+		t.Errorf("openPalette Rebase branch onto branch or tag shortcut = %q, want r", got)
+	}
+	if got := entryShortcut("Rebase branch onto commit"); got != "" {
+		t.Errorf("openPalette Rebase branch onto commit shortcut = %q, want empty", got)
 	}
 	tu.closePalette()
 }

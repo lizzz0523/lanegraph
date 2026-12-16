@@ -90,10 +90,10 @@ func (t *TUI) setupUI() tview.Primitive {
 	// M 切换是否只显示当前用户的提交。
 	commitList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		switch keyFromEvent(event) {
-		case keymap.commitParent:
+		case keymap.commitJumpParent:
 			t.jumpToParent()
 			return nil
-		case keymap.commitChild:
+		case keymap.commitJumpChild:
 			t.jumpToChild()
 			return nil
 		case keymap.commitOnlyMine:
@@ -105,31 +105,31 @@ func (t *TUI) setupUI() tview.Primitive {
 			return event
 		}
 		switch keyFromEvent(event) {
-		case keymap.commitReset:
+		case keymap.reset:
 			t.resetCommit(commit)
 			return nil
-		case keymap.commitRebase:
+		case keymap.rebase:
 			t.rebaseCommit(commit)
 			return nil
-		case keymap.commitInteractiveRebase:
+		case keymap.interactiveRebase:
 			t.rebaseCommitInteractive(commit)
 			return nil
-		case keymap.commitReword:
+		case keymap.reword:
 			t.rewordCommit(commit)
 			return nil
-		case keymap.commitMerge:
+		case keymap.merge:
 			t.mergeCommit(commit)
 			return nil
-		case keymap.commitRevert:
+		case keymap.revert:
 			t.revertCommit(commit)
 			return nil
-		case keymap.commitCherryPick:
+		case keymap.cherryPick:
 			t.cherryPickCommit(commit)
 			return nil
-		case keymap.commitBranch:
+		case keymap.commitCreateBranch:
 			t.createRef(opCreateBranch, &commit)
 			return nil
-		case keymap.commitTag:
+		case keymap.commitCreateTag:
 			t.createRef(opCreateTag, &commit)
 			return nil
 		case keymap.copy:
@@ -474,7 +474,8 @@ func (t *TUI) setupUI() tview.Primitive {
 		return marqueeLabel{}, false
 	})
 
-	// 空格 checkout 分支或标签、应用 stash，d 删除引用，ctrl+r 重命名本地分支或标签，o/O 过滤提交，目录切换展开状态。
+	// 空格 checkout 分支或标签、应用 stash，d 删除引用，ctrl+r 重命名本地分支或标签，o/O 过滤提交，目录切换展开状态；
+	// R/r/i/m/v/c 复用 commit list 的重置、rebase、交互式 rebase、合并、revert 和 cherry-pick。
 	// TreeView 默认把空格当选中，必须在这里先截获。
 	refList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		node := refList.GetCurrentNode()
@@ -520,6 +521,30 @@ func (t *TUI) setupUI() tview.Primitive {
 			return nil
 		case keymap.copy:
 			t.copyRef(target)
+			return nil
+		}
+		commit, ok := t.refCommit(target)
+		if !ok {
+			return event
+		}
+		switch keyFromEvent(event) {
+		case keymap.reset:
+			t.resetCommit(commit)
+			return nil
+		case keymap.rebase:
+			t.rebaseCommit(commit)
+			return nil
+		case keymap.interactiveRebase:
+			t.rebaseCommitInteractive(commit)
+			return nil
+		case keymap.merge:
+			t.mergeCommit(commit)
+			return nil
+		case keymap.revert:
+			t.revertCommit(commit)
+			return nil
+		case keymap.cherryPick:
+			t.cherryPickCommit(commit)
 			return nil
 		}
 		return event
