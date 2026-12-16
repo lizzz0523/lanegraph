@@ -654,6 +654,56 @@ func TestCommandPaletteCommitTargets(t *testing.T) {
 	tu.closeCommit()
 }
 
+func TestCommandPaletteJumpToCommit(t *testing.T) {
+	c1 := newTestCommit("1111111111", "first commit")
+	c2 := newTestCommit("2222222222", "second commit", c1.Hash)
+	c3 := newTestCommit("3333333333", "third commit", c2.Hash)
+	tu := newTestTUI(t, &core.State{
+		Repo: core.Repo{Path: "/tmp/repo", Name: "repo", User: core.User{Name: "Alice"}},
+		Refs: core.Refs{
+			HeadRef:    "main",
+			HeadHash:   c3.Hash,
+			HeadBranch: "main",
+			Stashes: []core.Stash{
+				{Name: "stash@{0}", Hash: "stash00000", Parents: []string{c3.Hash}, Subject: "wip local changes"},
+			},
+		},
+		AllCommits:    []core.Commit{c3, c2, c1},
+		CurrentCommit: c3,
+	})
+
+	// Jump to commit 是无快捷键的只读命令，目标包含 commit 和 stash 行。
+	jump := findPaletteCommand(t, tu.paletteCommands(), "Jump to commit")
+	if jump.shortcut != "" {
+		t.Error("Jump to commit should not have a shortcut")
+	}
+	assertSameElements(t, "jump commit targets", paletteTargetLabels(t, jump), []string{
+		"Stash: stash00 wip local changes",
+		"Commit: 3333333 third commit",
+		"Commit: 2222222 second commit",
+		"Commit: 1111111 first commit",
+	})
+
+	// 在 commit tab 下直接定位到目标行并聚焦 commitList。
+	tu.app.SetFocus(tu.refList)
+	openAndRunPalette(t, tu, "Jump to commit", "first commit")
+	row := tu.commitRow(c1.Hash)
+	if tu.paletteVisible || tu.activeTab != tabCommit || row < 0 || tu.commitList.CurrentItem() != row ||
+		tu.pendingCommit.kind != pendingKindNone || !tu.commitList.HasFocus() {
+		t.Errorf("jump on commit tab: palette=%v tab=%q row=%d current=%d pending=%+v focused=%v",
+			tu.paletteVisible, tu.activeTab, row, tu.commitList.CurrentItem(), tu.pendingCommit, tu.commitList.HasFocus())
+	}
+
+	// 在 change tab 下切到 commit tab，并保留 pendingCommit 等待刷新后选中目标。
+	tu.activeTab = tabChange
+	tu.app.SetFocus(tu.changeList)
+	openAndRunPalette(t, tu, "Jump to commit", "second commit")
+	if tu.paletteVisible || tu.activeTab != tabCommit || tu.pendingCommit != pendingValue(c2.Hash) || !tu.commitList.HasFocus() {
+		t.Errorf("jump from change tab: palette=%v tab=%q pending=%+v focused=%v",
+			tu.paletteVisible, tu.activeTab, tu.pendingCommit, tu.commitList.HasFocus())
+	}
+}
+
 func TestCommandPaletteCommitFileTargets(t *testing.T) {
 	tu := newTestTUI(t, nil)
 	tu.fileList.SetRoot(buildFileTree([]core.FileChange{

@@ -432,6 +432,10 @@ func (t *TUI) paletteCommands() []paletteItem {
 			},
 		},
 		{
+			label:    "Jump to commit",
+			children: func() []paletteItem { return t.paletteCommitItems(true, t.jumpToCommit) },
+		},
+		{
 			label:    "Show only my commits",
 			shortcut: shortcutFor(t.commitList, keymap.commitOnlyMine),
 			execute:  t.toggleOnlyMine,

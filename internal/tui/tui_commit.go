@@ -98,6 +98,23 @@ func (t *TUI) jumpToChild() {
 	}
 }
 
+// jumpToCommit 切到 commit tab 并定位到指定 commit；目标尚未加载时等刷新后按 hash 选中。
+func (t *TUI) jumpToCommit(commit core.Commit) {
+	if commit.Hash == "" {
+		return
+	}
+	t.pendingCommit = pendingValue(commit.Hash)
+	if t.activeTab != tabCommit {
+		t.switchTab(tabCommit)
+	} else if row := t.commitRow(commit.Hash); row >= 0 {
+		t.pendingCommit = pendingNone()
+		t.commitList.SetCurrentItem(row)
+	} else {
+		t.reload(scopeCommits)
+	}
+	t.app.SetFocus(t.commitList)
+}
+
 // resetCommit 先弹窗选择 reset 模式，确认后把当前分支重置到选中的 commit。
 func (t *TUI) resetCommit(commit core.Commit) {
 	if t.tasks.commit == nil || t.root == nil || t.promptVisible || t.tasks.busy() || commit.IsStash() {

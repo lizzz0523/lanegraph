@@ -122,19 +122,8 @@ func (t *TUI) locateHistory() {
 	if !ok {
 		return
 	}
-	hash := commit.Hash
-
 	t.closeHistory()
-	t.pendingCommit = pendingValue(hash)
-	if t.activeTab != tabCommit {
-		t.switchTab(tabCommit)
-	} else if row := t.commitRow(hash); row >= 0 {
-		t.pendingCommit = pendingNone()
-		t.commitList.SetCurrentItem(row)
-	} else {
-		t.reload(scopeCommits)
-	}
-	t.app.SetFocus(t.commitList)
+	t.jumpToCommit(commit)
 }
 
 // toggleLocalFolder 切换本地变更目录的展开状态，并记住用户的选择以便重建列表时恢复。
