@@ -322,6 +322,23 @@ func (f *rewordForm) focusables() []tview.Primitive {
 	return []tview.Primitive{f.subject, f.description, f.cancelButton, f.rewordButton}
 }
 
+// MARK: help view
+
+// helpView 把快捷键帮助限制在最多 104 列并水平居中，窄终端下收缩到屏幕宽度。
+type helpView struct {
+	*tview.Flex
+}
+
+func (v *helpView) Draw(screen tcell.Screen) {
+	screenWidth, screenHeight := screen.Size()
+	width := min(104, screenWidth)
+	if width <= 0 || screenHeight <= 0 {
+		return
+	}
+	v.SetRect((screenWidth-width)/2, 0, width, screenHeight)
+	v.Flex.Draw(screen)
+}
+
 // MARK: history view
 
 // historyView 是文件历史弹窗：左侧 commit 列表，右侧文件 diff。

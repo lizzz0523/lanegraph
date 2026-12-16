@@ -149,6 +149,31 @@ func TestFixWideOverlaps(t *testing.T) {
 	}
 }
 
+func TestHelpPopupWidth(t *testing.T) {
+	tu := newPopupTestTUI(false)
+	tu.root.SetRect(0, 0, 120, 40)
+	tu.openHelp()
+
+	view, ok := tu.root.GetPage("help").(*helpView)
+	if !ok {
+		t.Fatalf("help page = %T, want *helpView", tu.root.GetPage("help"))
+	}
+
+	screen := newTestScreen(t, 120, 40)
+	tu.root.Draw(screen)
+	if x, y, w, h := view.GetRect(); x != 8 || y != 0 || w != 104 || h != 40 {
+		t.Errorf("help rect = (%d, %d, %d, %d), want (8, 0, 104, 40)", x, y, w, h)
+	}
+
+	// 窄屏下宽度收缩到屏幕宽度。
+	tu.root.SetRect(0, 0, 80, 24)
+	screen = newTestScreen(t, 80, 24)
+	tu.root.Draw(screen)
+	if x, _, w, _ := view.GetRect(); x != 0 || w != 80 {
+		t.Errorf("narrow help rect x, width = (%d, %d), want (0, 80)", x, w)
+	}
+}
+
 func TestHelpAndConsolePopupGuards(t *testing.T) {
 	// 非 Debug 模式下打开控制台直接忽略。
 	plain := newPopupTestTUI(false)

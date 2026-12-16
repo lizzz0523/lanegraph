@@ -121,16 +121,12 @@ func (t *TUI) openHelp() {
 		SetBackgroundColor(colorPanelFocus.cell).
 		SetContent(body)
 
-	// 左右按比例留白，窄终端下也能保留足够的说明宽度。
 	inner := tview.NewFlex().SetDirection(tview.FlexRow).
 		AddItem(nil, 10, 0, false).
 		AddItem(bodyPanel, 0, 1, true).
 		AddItem(nil, 10, 0, false)
 
-	popup := tview.NewFlex().
-		AddItem(nil, 0, 2, false).
-		AddItem(inner, 0, 3, true).
-		AddItem(nil, 0, 2, false)
+	popup := &helpView{Flex: tview.NewFlex().AddItem(inner, 0, 1, true)}
 
 	t.helpVisible = true
 	t.openPopup("help", popup, help)
