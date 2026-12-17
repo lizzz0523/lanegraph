@@ -58,10 +58,11 @@ func renderHunk(b *builder, hunk diffHunk, highlighter *highlighter, options Opt
 	block.HeaderEnd = len(b.rows)
 	block.ContentStart = block.HeaderEnd
 
+	spans := hunkLineSpans(hunk, highlighter)
 	if options.SideBySide {
-		renderSideBySide(b, hunk, highlighter, options.Width)
+		renderSideBySide(b, hunk, spans, options.Width)
 	} else {
-		renderUnified(b, hunk, highlighter, options.Width)
+		renderUnified(b, hunk, spans, options.Width)
 	}
 
 	block.ContentEnd = len(b.rows)
@@ -94,13 +95,7 @@ func renderHunkHeader(b *builder, hunk diffHunk, width int) {
 	b.endRow(Row{WrapOf: -1})
 }
 
-type span struct {
-	text string
-	fg   string
-	bg   string
-}
-
-func renderUnified(b *builder, hunk diffHunk, highlighter *highlighter, width int) {
+func renderUnified(b *builder, hunk diffHunk, spans []lineSides, width int) {
 	lnw := lineNoWidth(hunk)
 	prefixWidth := lnw + 4
 	contentWidth := width - prefixWidth
@@ -108,9 +103,13 @@ func renderUnified(b *builder, hunk diffHunk, highlighter *highlighter, width in
 		contentWidth = 1
 	}
 
-	for _, line := range hunk.lines {
+	for i, line := range hunk.lines {
 		bg := lineBackground(line.kind)
-		chunks := wrapSpans(highlighter.highlight(line.text, bg, line.emph), contentWidth)
+		side := spans[i].new
+		if line.kind == deletedLine {
+			side = spans[i].old
+		}
+		chunks := wrapSpans(side, contentWidth)
 
 		number, sign := line.oldNo, " "
 		switch line.kind {
@@ -156,7 +155,7 @@ func renderUnified(b *builder, hunk diffHunk, highlighter *highlighter, width in
 	}
 }
 
-func renderSideBySide(b *builder, hunk diffHunk, highlighter *highlighter, width int) {
+func renderSideBySide(b *builder, hunk diffHunk, spans []lineSides, width int) {
 	lnw := lineNoWidth(hunk)
 	prefixWidth := lnw + 4
 	contentWidth := (width - 2*prefixWidth) / 2
@@ -165,29 +164,37 @@ func renderSideBySide(b *builder, hunk diffHunk, highlighter *highlighter, width
 	}
 
 	for _, row := range pairLines(hunk) {
+		var oldLine, newLine *diffLine
+		if row.old >= 0 {
+			oldLine = &hunk.lines[row.old]
+		}
+		if row.new >= 0 {
+			newLine = &hunk.lines[row.new]
+		}
+
 		oldBg, newBg := "", ""
 		oldSign, newSign := " ", " "
-		if row.old != nil {
-			oldBg = lineBackground(row.old.kind)
-			if row.old.kind == deletedLine {
+		if oldLine != nil {
+			oldBg = lineBackground(oldLine.kind)
+			if oldLine.kind == deletedLine {
 				oldSign = "-"
 			}
 		}
-		if row.new != nil {
-			newBg = lineBackground(row.new.kind)
-			if row.new.kind == addedLine {
+		if newLine != nil {
+			newBg = lineBackground(newLine.kind)
+			if newLine.kind == addedLine {
 				newSign = "+"
 			}
 		}
 
 		var oldChunks, newChunks [][]span
-		if row.old != nil {
-			oldChunks = wrapSpans(highlighter.highlight(row.old.text, oldBg, row.old.emph), contentWidth)
+		if oldLine != nil {
+			oldChunks = wrapSpans(spans[row.old].old, contentWidth)
 		} else {
 			oldChunks = [][]span{{}}
 		}
-		if row.new != nil {
-			newChunks = wrapSpans(highlighter.highlight(row.new.text, newBg, row.new.emph), contentWidth)
+		if newLine != nil {
+			newChunks = wrapSpans(spans[row.new].new, contentWidth)
 		} else {
 			newChunks = [][]span{{}}
 		}
@@ -205,15 +212,15 @@ func renderSideBySide(b *builder, hunk diffHunk, highlighter *highlighter, width
 			meta := Row{WrapOf: -1}
 			if i == 0 {
 				first = len(b.rows)
-				if row.old != nil {
-					meta.OldNo = row.old.oldNo
-					meta.Old, meta.HasOld = row.old.text, true
-					meta.OldNoEOL = row.old.oldNoEOL
+				if oldLine != nil {
+					meta.OldNo = oldLine.oldNo
+					meta.Old, meta.HasOld = oldLine.text, true
+					meta.OldNoEOL = oldLine.oldNoEOL
 				}
-				if row.new != nil {
-					meta.NewNo = row.new.newNo
-					meta.New, meta.HasNew = row.new.text, true
-					meta.NewNoEOL = row.new.newNoEOL
+				if newLine != nil {
+					meta.NewNo = newLine.newNo
+					meta.New, meta.HasNew = newLine.text, true
+					meta.NewNoEOL = newLine.newNoEOL
 				}
 			} else {
 				meta.WrapOf = first
@@ -221,28 +228,28 @@ func renderSideBySide(b *builder, hunk diffHunk, highlighter *highlighter, width
 
 			line := b.beginRow()
 			switch {
-			case row.old == nil:
+			case oldLine == nil:
 				writeEmptyCells(line, prefixWidth)
 			case i == 0:
-				writeLinePrefix(line, row.old.oldNo, oldSign, row.old.kind, lnw)
+				writeLinePrefix(line, oldLine.oldNo, oldSign, oldLine.kind, lnw)
 			default:
 				writeStyledCells(line, lnw+4, " ", "", oldBg)
 			}
-			if row.old == nil {
+			if oldLine == nil {
 				writeEmptyCells(line, contentWidth)
 			} else {
 				writeLineSpans(line, oldChunk, contentWidth, oldBg)
 			}
 
 			switch {
-			case row.new == nil:
+			case newLine == nil:
 				writeEmptyCells(line, prefixWidth)
 			case i == 0:
-				writeLinePrefix(line, row.new.newNo, newSign, row.new.kind, lnw)
+				writeLinePrefix(line, newLine.newNo, newSign, newLine.kind, lnw)
 			default:
 				writeStyledCells(line, lnw+4, " ", "", newBg)
 			}
-			if row.new == nil {
+			if newLine == nil {
 				writeEmptyCells(line, contentWidth)
 			} else {
 				writeLineSpans(line, newChunk, contentWidth, newBg)
@@ -250,6 +257,55 @@ func renderSideBySide(b *builder, hunk diffHunk, highlighter *highlighter, width
 			b.endRow(meta)
 		}
 	}
+}
+
+type lineSides struct {
+	old []span
+	new []span
+}
+
+type span struct {
+	text string
+	fg   string
+	bg   string
+}
+
+// hunkLineSpans 分别按旧侧、新侧还原连续文本后计算语法着色，
+// 避免删除/新增行交错打断多行注释等跨行状态。
+func hunkLineSpans(hunk diffHunk, highlighter *highlighter) []lineSides {
+	spans := make([]lineSides, len(hunk.lines))
+	var oldIndexes, newIndexes []int
+	var oldLines, newLines []highlightLine
+	for i, line := range hunk.lines {
+		item := highlightLine{text: line.text, bg: lineBackground(line.kind), emph: line.emph}
+		switch line.kind {
+		case addedLine:
+			newIndexes = append(newIndexes, i)
+			newLines = append(newLines, item)
+		case deletedLine:
+			oldIndexes = append(oldIndexes, i)
+			oldLines = append(oldLines, item)
+		default:
+			oldIndexes = append(oldIndexes, i)
+			oldLines = append(oldLines, item)
+			newIndexes = append(newIndexes, i)
+			newLines = append(newLines, item)
+		}
+	}
+
+	if len(oldLines) > 0 {
+		oldSpans := highlighter.highlight(oldLines)
+		for i, index := range oldIndexes {
+			spans[index].old = oldSpans[i]
+		}
+	}
+	if len(newLines) > 0 {
+		newSpans := highlighter.highlight(newLines)
+		for i, index := range newIndexes {
+			spans[index].new = newSpans[i]
+		}
+	}
+	return spans
 }
 
 // writeLineSpans 写入一行的内容片段，并补齐到 width。
@@ -350,41 +406,40 @@ func wrapSpans(spans []span, width int) [][]span {
 }
 
 type diffRow struct {
-	old *diffLine
-	new *diffLine
+	old int
+	new int
 }
 
 func pairLines(hunk diffHunk) []diffRow {
 	var rows []diffRow
-	var deleted, added []*diffLine
+	var deleted, added []int
 	flush := func() {
 		for i := 0; i < len(deleted) || i < len(added); i++ {
-			var oldLine, newLine *diffLine
+			oldIndex, newIndex := -1, -1
 			if i < len(deleted) {
-				oldLine = deleted[i]
+				oldIndex = deleted[i]
 			}
 			if i < len(added) {
-				newLine = added[i]
+				newIndex = added[i]
 			}
-			rows = append(rows, diffRow{old: oldLine, new: newLine})
+			rows = append(rows, diffRow{old: oldIndex, new: newIndex})
 		}
 		deleted = nil
 		added = nil
 	}
 
-	for i := range hunk.lines {
-		line := &hunk.lines[i]
+	for i, line := range hunk.lines {
 		switch line.kind {
 		case contextLine:
 			flush()
-			rows = append(rows, diffRow{old: line, new: line})
+			rows = append(rows, diffRow{old: i, new: i})
 		case deletedLine:
 			if len(added) > 0 {
 				flush()
 			}
-			deleted = append(deleted, line)
+			deleted = append(deleted, i)
 		case addedLine:
-			added = append(added, line)
+			added = append(added, i)
 		}
 	}
 	flush()

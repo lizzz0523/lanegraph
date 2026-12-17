@@ -2,6 +2,7 @@ package diff
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/lexers"
@@ -44,69 +45,102 @@ func newHighlighter(path string) *highlighter {
 	}
 }
 
-// highlight 返回一行文本的语法着色片段，并把词级强调和整行背景叠加进去。
-func (h *highlighter) highlight(text, lineBg string, emph []runeRange) []span {
-	runes := []rune(text)
-	if len(runes) == 0 {
-		return nil
+type highlightLine struct {
+	text string
+	bg   string
+	emph []runeRange
+}
+
+// highlight 为一组连续行生成语法着色片段，并叠加词级强调和整行背景。
+// 同一组文本一次 tokenise，让多行注释、字符串等跨行语法状态得以保留。
+func (h *highlighter) highlight(lines []highlightLine) [][]span {
+	foregrounds := h.lineColors(lines)
+	result := make([][]span, len(lines))
+	for li, line := range lines {
+		runes := []rune(line.text)
+		if len(runes) == 0 {
+			continue
+		}
+
+		foreground := foregrounds[li]
+		background := make([]string, len(runes))
+		for i := range background {
+			background[i] = line.bg
+		}
+
+		for _, r := range line.emph {
+			start := min(max(r.start, 0), len(runes))
+			end := min(max(r.end, start), len(runes))
+			for i := start; i < end; i++ {
+				switch line.bg {
+				case bgDeleted:
+					foreground[i] = fgWordDeleted
+					background[i] = bgWordDeleted
+				case bgInserted:
+					foreground[i] = fgWordInserted
+					background[i] = bgWordInserted
+				}
+			}
+		}
+
+		var spans []span
+		for i := 0; i < len(runes); {
+			j := i + 1
+			for j < len(runes) && foreground[j] == foreground[i] && background[j] == background[i] {
+				j++
+			}
+			spans = append(spans, span{text: string(runes[i:j]), fg: foreground[i], bg: background[i]})
+			i = j
+		}
+		result[li] = spans
+	}
+	return result
+}
+
+// lineColors 把一组连续行拼成文本一次 tokenise，返回每行每个 rune 的前景色。
+// 每行末尾补一个换行，让以换行收尾的行注释规则也能匹配，并保证行号对齐。
+func (h *highlighter) lineColors(lines []highlightLine) [][]string {
+	colors := make([][]string, len(lines))
+	var block strings.Builder
+	for i, line := range lines {
+		fg := make([]string, utf8.RuneCountInString(line.text))
+		for j := range fg {
+			fg[j] = fgText
+		}
+		colors[i] = fg
+		block.WriteString(line.text)
+		block.WriteByte('\n')
+	}
+	if len(lines) == 0 {
+		return colors
 	}
 
-	foreground := make([]string, len(runes))
-	background := make([]string, len(runes))
-	for i := range foreground {
-		foreground[i] = fgText
-		background[i] = lineBg
+	iterator, err := h.lexer.Tokenise(nil, block.String())
+	if err != nil {
+		return colors
 	}
-
-	// 部分 lexer（如 Protocol Buffer）的行注释规则以换行收尾；
-	// 逐行着色时补一个，保证本行按完整一行解析。
-	if !strings.HasSuffix(text, "\n") {
-		text += "\n"
-	}
-	iterator, err := h.lexer.Tokenise(nil, text)
-	if err == nil {
-		pos := 0
-		for token := iterator(); token != chroma.EOF; token = iterator() {
-			value := []rune(token.Value)
-			color := h.color(token.Type)
-			for range value {
-				if pos >= len(runes) {
+	line, col := 0, 0
+	for token := iterator(); token != chroma.EOF; token = iterator() {
+		color := h.color(token.Type)
+		for _, r := range token.Value {
+			if r == '\n' {
+				line++
+				col = 0
+				if line >= len(colors) {
 					break
 				}
-				foreground[pos] = color
-				pos++
+				continue
 			}
-			if pos >= len(runes) {
-				break
+			if col < len(colors[line]) {
+				colors[line][col] = color
 			}
+			col++
+		}
+		if line >= len(colors) {
+			break
 		}
 	}
-
-	for _, r := range emph {
-		start := min(max(r.start, 0), len(runes))
-		end := min(max(r.end, start), len(runes))
-		for i := start; i < end; i++ {
-			switch lineBg {
-			case bgDeleted:
-				foreground[i] = fgWordDeleted
-				background[i] = bgWordDeleted
-			case bgInserted:
-				foreground[i] = fgWordInserted
-				background[i] = bgWordInserted
-			}
-		}
-	}
-
-	var spans []span
-	for i := 0; i < len(runes); {
-		j := i + 1
-		for j < len(runes) && foreground[j] == foreground[i] && background[j] == background[i] {
-			j++
-		}
-		spans = append(spans, span{text: string(runes[i:j]), fg: foreground[i], bg: background[i]})
-		i = j
-	}
-	return spans
+	return colors
 }
 
 func (h *highlighter) color(tokenType chroma.TokenType) string {
