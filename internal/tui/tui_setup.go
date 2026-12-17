@@ -474,7 +474,7 @@ func (t *TUI) setupUI() tview.Primitive {
 		return marqueeLabel{}, false
 	})
 
-	// 空格 checkout 分支或标签、应用 stash，d 删除引用，ctrl+r 重命名本地分支或标签，o/O 过滤提交，目录切换展开状态；
+	// 空格 checkout 分支或标签、应用 stash，d 删除引用，e 重命名本地分支或标签，o/O 过滤提交，目录切换展开状态；
 	// R/r/i/m/v/c 复用 commit list 的重置、rebase、交互式 rebase、合并、revert 和 cherry-pick。
 	// TreeView 默认把空格当选中，必须在这里先截获。
 	refList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
