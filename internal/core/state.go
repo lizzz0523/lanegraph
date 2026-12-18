@@ -86,15 +86,6 @@ func (s *State) RepoGone() bool {
 
 // MARK: refs
 
-// RefSelectMode 表示分支参与提交过滤的方式；map 里没有的 key 视为不过滤。
-type RefSelectMode int
-
-const (
-	RefSelectNone RefSelectMode = iota
-	RefSelectInclude
-	RefSelectExclude
-)
-
 // Refs 是仓库的分支、标签、stash 与 HEAD 快照。
 type Refs struct {
 	// Snapshot 是读取这组 refs 前的指纹，与 RefsSnapshot 比较可判断 refs 是否又被修改；

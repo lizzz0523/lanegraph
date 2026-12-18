@@ -87,9 +87,12 @@ func (t *TUI) setupUI() tview.Primitive {
 	// v 生成一条撤销选中 commit 的新提交；
 	// c 把选中的 commit cherry-pick 到当前分支；
 	// b / t 从选中的 commit 创建分支 / 标签；
-	// M 切换是否只显示当前用户的提交。
+	// M 切换是否只显示当前用户的提交；U 按用户名过滤或清除自定义用户过滤。
 	commitList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		switch keyFromEvent(event) {
+		case keymap.escape:
+			t.clearFilterByUser()
+			return nil
 		case keymap.commitJumpParent:
 			t.jumpToParent()
 			return nil
@@ -98,6 +101,9 @@ func (t *TUI) setupUI() tview.Primitive {
 			return nil
 		case keymap.commitOnlyMine:
 			t.toggleOnlyMine()
+			return nil
+		case keymap.commitFilterUser:
+			t.toggleFilterByUser()
 			return nil
 		}
 		commit, ok := t.selectedCommit()
@@ -154,7 +160,7 @@ func (t *TUI) setupUI() tview.Primitive {
 	commitListPanel := newPanelView().
 		SetTitle("All Commits").
 		SetPadding(0, 1, 1).
-		SetBadgeFunc(t.commitBadge).
+		SetBadgeSpansFunc(t.commitBadge).
 		SetContent(commitList)
 
 	commitInfo := tview.NewTextView().
@@ -478,6 +484,10 @@ func (t *TUI) setupUI() tview.Primitive {
 	// R/r/i/m/v/c 复用 commit list 的重置、rebase、交互式 rebase、合并、revert 和 cherry-pick。
 	// TreeView 默认把空格当选中，必须在这里先截获。
 	refList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		if keyFromEvent(event) == keymap.escape {
+			t.clearRefSelection()
+			return nil
+		}
 		node := refList.GetCurrentNode()
 		if node == nil {
 			return event

@@ -193,7 +193,7 @@ func TestPanelViewFocusAndLayout(t *testing.T) {
 		SetContent(content)
 	panel.SetRect(0, 0, 30, 8)
 
-	// 未聚焦时：标题在内容区第 0 行、内容在第 2 行（中间留 1 行空行），标题/badge 用静音色、底色为常态面板色。
+	// 未聚焦时：标题在内容区第 0 行、内容在第 2 行（中间留 1 行空行），标题/badge 用静音色、底色为常态面板色，badge 底色为控件色。
 	panel.Draw(screen)
 	_, iy, _, _ := panel.GetInnerRect()
 	_, cy, _, _ := content.GetRect()
@@ -215,11 +215,20 @@ func TestPanelViewFocusAndLayout(t *testing.T) {
 	if fg := cellFG(screen, 28, iy); fg != colorMuted.cell {
 		t.Errorf("unfocused badge fg = %v, want colorMuted", fg)
 	}
+	if bg := cellBG(screen, 28, iy); bg != colorElement.cell {
+		t.Errorf("unfocused badge bg = %v, want colorElement", bg)
+	}
+	if bg := cellBG(screen, 27, iy); bg != colorPanel.cell {
+		t.Errorf("unfocused separator bg = %v, want colorPanel", bg)
+	}
+	if bg := cellBG(screen, 1, iy); bg != colorPanel.cell {
+		t.Errorf("unfocused title bg = %v, want colorPanel", bg)
+	}
 	if bg := cellBG(screen, 0, 0); bg != colorPanel.cell {
 		t.Errorf("unfocused panel bg = %v, want colorPanel", bg)
 	}
 
-	// 聚焦到 panel 时，Focus 应委托给 content，且标题、badge 和面板/内容底色同步切为聚焦态。
+	// 聚焦到 panel 时，Focus 应委托给 content，且标题、badge 前景色和面板/内容底色同步切为聚焦态，badge 底色切为聚焦控件色。
 	focus.set(panel)
 	if !content.HasFocus() || !panel.HasFocus() {
 		t.Fatal("focusing panel did not delegate focus to content")
@@ -230,6 +239,15 @@ func TestPanelViewFocusAndLayout(t *testing.T) {
 	}
 	if fg := cellFG(screen, 28, iy); fg != colorAccent.cell {
 		t.Errorf("focused badge fg = %v, want colorAccent", fg)
+	}
+	if bg := cellBG(screen, 28, iy); bg != colorElementFocus.cell {
+		t.Errorf("focused badge bg = %v, want colorElementFocus", bg)
+	}
+	if bg := cellBG(screen, 27, iy); bg != colorPanelFocus.cell {
+		t.Errorf("focused separator bg = %v, want colorPanelFocus", bg)
+	}
+	if bg := cellBG(screen, 1, iy); bg != colorPanelFocus.cell {
+		t.Errorf("focused title bg = %v, want colorPanelFocus", bg)
 	}
 	if bg := cellBG(screen, 0, 0); bg != colorPanelFocus.cell {
 		t.Errorf("focused panel bg = %v, want colorPanelFocus", bg)
@@ -274,9 +292,15 @@ func TestPanelViewBadgeAndNarrowSpace(t *testing.T) {
 	if !strings.HasSuffix(row, "12/34") {
 		t.Errorf("title row = %q, want right-aligned badge 12/34", row)
 	}
-	// badge 左侧必须留出 1 格间隔。
+	// badge 左侧必须留出 1 格间隔，badge 背景覆盖自身但不溢出到间隔。
 	if ch, _ := cellAt(screen, 1+16-len("12/34")-1, 1); ch != ' ' {
 		t.Errorf("cell before badge = %q, want space separator", ch)
+	}
+	if bg := cellBG(screen, 1+16-len("12/34"), 1); bg != colorElement.cell {
+		t.Errorf("badge bg = %v, want colorElement", bg)
+	}
+	if bg := cellBG(screen, 1+16-len("12/34")-1, 1); bg != colorPanel.cell {
+		t.Errorf("separator bg = %v, want colorPanel", bg)
 	}
 
 	// 无标题时：自定义 padding 生效，且 badge 画在顶部内边距（y=0）右侧。
@@ -294,6 +318,9 @@ func TestPanelViewBadgeAndNarrowSpace(t *testing.T) {
 	if top := screenRow(screen, 1, 0, 14); !strings.HasSuffix(top, "5") {
 		t.Errorf("top padding row = %q, want badge 5", top)
 	}
+	if bg := cellBG(screen, 14, 0); bg != colorElement.cell {
+		t.Errorf("top padding badge bg = %v, want colorElement", bg)
+	}
 
 	// 宽度不足容纳 badge 时：不绘制 badge 也不 panic。
 	screen.Clear()
@@ -304,6 +331,74 @@ func TestPanelViewBadgeAndNarrowSpace(t *testing.T) {
 	narrow.Draw(screen)
 	if top := strings.TrimSpace(screenRow(screen, 0, 0, 6)); top != "" {
 		t.Errorf("narrow top row = %q, want empty when badge does not fit", top)
+	}
+}
+
+func TestPanelViewMultiSpanBadge(t *testing.T) {
+	screen := newTestScreen(t, 30, 8)
+	var focus focusTracker
+
+	content := newTextView()
+	panel := newPanelView().
+		SetTitle("Commits").
+		SetBadgeSpansFunc(func() []badgeSpan {
+			return labelBadge("U", "alice")
+		}).
+		SetContent(content)
+	panel.SetRect(0, 0, 24, 8)
+
+	panel.Draw(screen)
+	_, iy, _, _ := panel.GetInnerRect()
+	row := screenRow(screen, 1, iy, 22)
+	if !strings.HasPrefix(row, "Commits") || !strings.HasSuffix(row, "U alice ") {
+		t.Fatalf("title row = %q, want prefix Commits and suffix 'U alice '", row)
+	}
+	start := 1 + 22 - len("U alice ")
+	if fg := cellFG(screen, start, iy); fg != colorMuted.cell {
+		t.Errorf("unfocused badge U fg = %v, want colorMuted", fg)
+	}
+	if bg := cellBG(screen, start, iy); bg != colorElement.cell {
+		t.Errorf("badge U bg = %v, want colorElement", bg)
+	}
+	for _, offset := range []int{1, 2, len("U alice ") - 1} {
+		if fg := cellFG(screen, start+offset, iy); fg != colorMuted.cell {
+			t.Errorf("badge label fg at offset %d = %v, want colorMuted", offset, fg)
+		}
+		if bg := cellBG(screen, start+offset, iy); bg != colorElement.cell {
+			t.Errorf("badge label bg at offset %d = %v, want colorElement", offset, bg)
+		}
+	}
+	if bg := cellBG(screen, start-1, iy); bg != colorPanel.cell {
+		t.Errorf("badge separator bg = %v, want colorPanel", bg)
+	}
+	if bg := cellBG(screen, start-2, iy); bg != colorPanel.cell {
+		t.Errorf("title row before badge bg = %v, want colorPanel", bg)
+	}
+
+	focus.set(panel)
+	panel.Draw(screen)
+	if fg := cellFG(screen, start, iy); fg != colorAccent.cell {
+		t.Errorf("focused badge U fg = %v, want colorAccent", fg)
+	}
+	if fg := cellFG(screen, start+len("U alice ")-1, iy); fg != colorMuted.cell {
+		t.Errorf("focused badge label fg = %v, want colorMuted", fg)
+	}
+	if bg := cellBG(screen, start+1, iy); bg != colorElementFocus.cell {
+		t.Errorf("focused badge label bg = %v, want colorElementFocus", bg)
+	}
+
+	// 宽度不足时整段 badge 都不画。
+	screen.Clear()
+	narrow := newPanelView().
+		SetTitle("Commits").
+		SetBadgeSpansFunc(func() []badgeSpan {
+			return labelBadge("U", "alice")
+		}).
+		SetContent(newTextView())
+	narrow.SetRect(0, 0, 5, 4)
+	narrow.Draw(screen)
+	if row := screenRow(screen, 1, 1, 3); strings.Contains(row, "U") {
+		t.Errorf("narrow row = %q, should not draw badge", row)
 	}
 }
 

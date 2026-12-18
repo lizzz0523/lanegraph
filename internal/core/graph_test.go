@@ -297,6 +297,12 @@ func TestFilterCommitsByUser(t *testing.T) {
 	if want := []string{"a", "b", "c"}; !slices.Equal(got, want) {
 		t.Errorf("filtered = %v, want %v", got, want)
 	}
+
+	// 只有 name 的虚拟用户按名字匹配，不触发邮箱规则。
+	got = commitHashes(FilterCommitsByUser(commits, User{Name: "John Doe"}))
+	if want := []string{"a", "b"}; !slices.Equal(got, want) {
+		t.Errorf("name-only filtered = %v, want %v", got, want)
+	}
 }
 
 func TestFilterCommitsByUserNeedsNameMatch(t *testing.T) {

@@ -7,6 +7,9 @@ import (
 	"time"
 
 	"github.com/lizzz0523/lanegraph/internal/core"
+
+	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
 )
 
 func TestRefreshWorktreesVisibilityAndFocus(t *testing.T) {
@@ -115,6 +118,49 @@ func TestToggleRefFolderAndSelection(t *testing.T) {
 	}
 	if len(tu.RefSelection) != 0 {
 		t.Errorf("non-branch nodes modified RefSelection: %+v", tu.RefSelection)
+	}
+}
+
+func TestEscClearsRefSelectionOnly(t *testing.T) {
+	c2 := core.Commit{Hash: "2222222", Subject: "on main", Author: "Alice", Date: time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC)}
+	c1 := core.Commit{Hash: "1111111", Subject: "on feat", Author: "Alice", Date: time.Date(2026, 2, 1, 11, 0, 0, 0, time.UTC)}
+
+	tu := newTestTUI(t, &core.State{
+		Repo: core.Repo{Path: "/tmp/repo", Name: "repo"},
+		Refs: core.Refs{
+			HeadBranch: "main",
+			Branches: []core.Branch{
+				{Name: "main", Hash: c2.Hash},
+				{Name: "feat/a", Hash: c1.Hash},
+			},
+		},
+		AllCommits: []core.Commit{c2, c1},
+	})
+	tu.refreshRefs("")
+	tu.FilterByUser = &core.CommitUserFilter{User: core.User{Name: "Alice"}, Mine: true}
+	tu.setCommits(tu.displayCommits())
+
+	featTarget, ok := refTargetFromNode(tu.refNode("feat/a"))
+	if !ok {
+		t.Fatal("feat/a node did not produce a ref target")
+	}
+	tu.toggleRefInclude(featTarget)
+	if len(tu.Commits) != 1 || tu.Commits[0].Hash != c1.Hash {
+		t.Fatalf("included commits = %+v, want [c1]", tu.Commits)
+	}
+
+	// ref list 按 Esc 只清除 RefSelection，不影响 FilterByUser，并恢复对应的提交列表。
+	tu.app.SetFocus(tu.refList)
+	setFocus := func(p tview.Primitive) { tu.app.SetFocus(p) }
+	sendKey(tu.refList, tcell.KeyEscape, 0, tcell.ModNone, setFocus)
+	if len(tu.RefSelection) != 0 {
+		t.Errorf("RefSelection after Esc = %+v, want empty", tu.RefSelection)
+	}
+	if tu.FilterByUser == nil || !tu.FilterByUser.Mine || tu.FilterByUser.User.Name != "Alice" {
+		t.Errorf("FilterByUser after Esc = %+v, want preserved Alice M filter", tu.FilterByUser)
+	}
+	if len(tu.Commits) != 2 || tu.Commits[0].Hash != c2.Hash || tu.Commits[1].Hash != c1.Hash {
+		t.Errorf("commits after Esc = %+v, want [c2 c1]", tu.Commits)
 	}
 }
 

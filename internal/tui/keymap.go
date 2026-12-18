@@ -123,6 +123,7 @@ var keymap = struct {
 	commitJumpParent   key
 	commitJumpChild    key
 	commitOnlyMine     key
+	commitFilterUser   key
 	commitDetail       key
 
 	rebasePrev     key
@@ -208,6 +209,7 @@ var keymap = struct {
 	commitJumpParent:   runeKey('n'),
 	commitJumpChild:    runeKey('N'),
 	commitOnlyMine:     runeKey('M'),
+	commitFilterUser:   runeKey('U'),
 	commitDetail:       runeKey(' '),
 
 	rebasePrev:     runeKey('h'),
@@ -304,6 +306,7 @@ var keyBindings = []struct {
 		{keymap.commitJumpParent.label(), "Jump to first parent of selected commit"},
 		{keymap.commitJumpChild.label(), "Jump to first child of selected commit"},
 		{keymap.commitOnlyMine.label(), "Show only my commits"},
+		{keymap.commitFilterUser.label(), "Filter commits by user"},
 		{keymap.reset.label(), "Reset current branch to selected commit"},
 		{keymap.rebase.label(), "Rebase current branch onto selected commit"},
 		{keymap.interactiveRebase.label(), "Start interactive rebase from selected commit"},
@@ -350,7 +353,7 @@ var keyBindings = []struct {
 		{keymap.home.label() + " / " + keymap.end.label() + " or " + keymap.listFirst.label() + " / " + keymap.listLast.label(), "First or last item"},
 		{keymap.tab.label() + " / " + keymap.backtab.label(), "Switch focus"},
 		{keymap.enter.label(), "Confirm or expand folder"},
-		{keymap.escape.label(), "Close popup or leave input"},
+		{keymap.escape.label(), "Close popup, leave input or clear filter"},
 		{keymap.dialogClose.label(), "Close popup"},
 	}},
 }

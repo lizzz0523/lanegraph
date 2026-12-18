@@ -615,9 +615,18 @@ func TestCommandPaletteCommitTargets(t *testing.T) {
 	// 直接执行 Show only my commits。
 	tu.app.SetFocus(tu.commitList)
 	openAndRunPalette(t, tu, "Show only my commits", "")
-	if tu.paletteVisible || !tu.OnlyMine {
-		t.Errorf("only-mine execution: palette=%v onlyMine=%v", tu.paletteVisible, tu.OnlyMine)
+	if tu.paletteVisible || tu.FilterByUser == nil || !tu.FilterByUser.Mine || tu.FilterByUser.User != tu.User {
+		t.Errorf("only-mine execution: palette=%v filter=%+v want mine=%+v", tu.paletteVisible, tu.FilterByUser, tu.User)
 	}
+
+	// Filter commits by user 在已有 M 过滤时打开输入弹窗，取消后保留 M。
+	openAndRunPalette(t, tu, "Filter commits by user", "")
+	if tu.paletteVisible || !tu.promptVisible || !tu.root.HasPage("filter-user") {
+		t.Fatalf("filter-by-user execution: palette=%v prompt=%v page=%v",
+			tu.paletteVisible, tu.promptVisible, tu.root.HasPage("filter-user"))
+	}
+	tu.promptVisible = false
+	tu.closePopup("filter-user")
 
 	// 通过二级选择打开指定 commit 的详情弹窗（展示选中项而非 CurrentCommit）。
 	tu.app.SetFocus(tu.commitList)
