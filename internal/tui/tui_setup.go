@@ -90,6 +90,9 @@ func (t *TUI) setupUI() tview.Primitive {
 	// M 切换是否只显示当前用户的提交；U 按用户名过滤或清除自定义用户过滤。
 	commitList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		switch keyFromEvent(event) {
+		case keymap.escape:
+			t.clearFilterByUser()
+			return nil
 		case keymap.commitJumpParent:
 			t.jumpToParent()
 			return nil
@@ -481,6 +484,10 @@ func (t *TUI) setupUI() tview.Primitive {
 	// R/r/i/m/v/c 复用 commit list 的重置、rebase、交互式 rebase、合并、revert 和 cherry-pick。
 	// TreeView 默认把空格当选中，必须在这里先截获。
 	refList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		if keyFromEvent(event) == keymap.escape {
+			t.clearRefSelection()
+			return nil
+		}
 		node := refList.GetCurrentNode()
 		if node == nil {
 			return event

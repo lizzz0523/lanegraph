@@ -204,6 +204,16 @@ func (t *TUI) toggleRefSelection(target refTarget, mode core.RefSelectMode) {
 	t.setCommits(t.displayCommits())
 }
 
+// clearRefSelection 清除所有分支的 include/exclude 过滤，并刷新引用树和提交列表。
+func (t *TUI) clearRefSelection() {
+	if len(t.RefSelection) == 0 {
+		return
+	}
+	t.RefSelection = nil
+	t.refreshRefs(t.currentRef())
+	t.setCommits(t.displayCommits())
+}
+
 // checkoutRef 对目标分支或标签执行 checkout：
 // 本地分支直接切换；远端分支切换到同名本地分支，不存在时创建跟踪分支；标签进入 detached HEAD。
 func (t *TUI) checkoutRef(target refTarget) {

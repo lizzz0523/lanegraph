@@ -698,6 +698,15 @@ func (t *TUI) promptFilterByUser() {
 	t.openPopup(page, prompt, prompt)
 }
 
+// clearFilterByUser 清除提交列表的用户过滤（M 或 U）。
+func (t *TUI) clearFilterByUser() {
+	if t.FilterByUser == nil {
+		return
+	}
+	t.FilterByUser = nil
+	t.setCommits(t.displayCommits())
+}
+
 // filteredCommits 返回按 RefSelection 和 FilterByUser 过滤后的提交：
 // 只看 Include 分支可达的提交，并排除 Exclude 分支可达的提交，再按需只保留匹配用户的提交；
 // 都没有设置时返回完整列表。

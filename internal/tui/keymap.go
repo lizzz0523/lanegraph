@@ -353,7 +353,7 @@ var keyBindings = []struct {
 		{keymap.home.label() + " / " + keymap.end.label() + " or " + keymap.listFirst.label() + " / " + keymap.listLast.label(), "First or last item"},
 		{keymap.tab.label() + " / " + keymap.backtab.label(), "Switch focus"},
 		{keymap.enter.label(), "Confirm or expand folder"},
-		{keymap.escape.label(), "Close popup or leave input"},
+		{keymap.escape.label(), "Close popup, leave input or clear filter"},
 		{keymap.dialogClose.label(), "Close popup"},
 	}},
 }

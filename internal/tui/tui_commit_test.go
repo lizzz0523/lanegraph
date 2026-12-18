@@ -290,6 +290,49 @@ func TestCommitFilterByUserPopupAndToggle(t *testing.T) {
 	}
 }
 
+func TestEscClearsFilterByUserOnly(t *testing.T) {
+	cAlice := core.Commit{Hash: "a1", Subject: "alice", Author: "Alice", Email: "alice@corp.com", Date: time.Now()}
+	cBob := core.Commit{Hash: "b1", Subject: "bob", Author: "Bob", Email: "bob@corp.com", Date: time.Now()}
+	tu := newTestTUI(t, &core.State{
+		Repo:       core.Repo{Path: "/tmp/repo", Name: "repo", User: core.User{Name: "Alice", Email: "alice@corp.com"}},
+		Refs:       core.Refs{Branches: []core.Branch{{Name: "main", Hash: cBob.Hash}, {Name: "feat", Hash: cAlice.Hash}}},
+		AllCommits: []core.Commit{cAlice, cBob},
+	})
+	tu.RefSelection = map[string]core.RefSelectMode{"main": core.RefSelectInclude}
+	tu.FilterByUser = &core.CommitUserFilter{User: core.User{Name: "Alice"}}
+	tu.setCommits(tu.displayCommits())
+	if len(tu.Commits) != 0 {
+		t.Fatalf("combined filter commits = %+v, want empty", tu.Commits)
+	}
+
+	tu.app.SetFocus(tu.commitList)
+	setFocus := func(p tview.Primitive) { tu.app.SetFocus(p) }
+
+	// commit list 按 Esc 只清除 FilterByUser，不影响 RefSelection，并恢复对应提交。
+	sendKey(tu.commitList, tcell.KeyEscape, 0, tcell.ModNone, setFocus)
+	if tu.FilterByUser != nil || len(tu.commitBadge()) != 0 {
+		t.Errorf("FilterByUser after Esc = %+v badge=%+v, want cleared", tu.FilterByUser, tu.commitBadge())
+	}
+	if tu.RefSelection["main"] != core.RefSelectInclude {
+		t.Errorf("RefSelection after Esc = %+v, want main include preserved", tu.RefSelection)
+	}
+	if len(tu.Commits) != 1 || tu.Commits[0].Hash != cBob.Hash {
+		t.Errorf("commits after Esc = %+v, want [cBob]", tu.Commits)
+	}
+
+	// M 过滤同样可以通过 Esc 清除，且仍然保留 RefSelection。
+	tu.toggleOnlyMine()
+	if tu.FilterByUser == nil || !tu.FilterByUser.Mine || len(tu.Commits) != 0 {
+		t.Fatalf("M filter state = %+v commits=%+v, want active and empty", tu.FilterByUser, tu.Commits)
+	}
+	sendKey(tu.commitList, tcell.KeyEscape, 0, tcell.ModNone, setFocus)
+	if tu.FilterByUser != nil || tu.RefSelection["main"] != core.RefSelectInclude ||
+		len(tu.Commits) != 1 || tu.Commits[0].Hash != cBob.Hash {
+		t.Errorf("after Esc M filter=%+v selection=%+v commits=%+v, want cleared filter and [cBob]",
+			tu.FilterByUser, tu.RefSelection, tu.Commits)
+	}
+}
+
 func TestSetCommitsSelectionRecoveryAndEmpty(t *testing.T) {
 	screen := newTestScreen(t, 120, 30)
 	c3 := core.Commit{Hash: "3333333", Subject: "third", Author: "Alice", Date: time.Now(), Body: "long body text for width sync check"}
