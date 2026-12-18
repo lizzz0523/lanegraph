@@ -18,6 +18,15 @@ type CommitUserFilter struct {
 	Mine bool
 }
 
+// RefSelectMode 表示分支在会话中的提交过滤方式；RefSelection 里没有的 key 视为不过滤。
+type RefSelectMode int
+
+const (
+	RefSelectNone RefSelectMode = iota
+	RefSelectInclude
+	RefSelectExclude
+)
+
 // Session 是 TUI 与后续 GUI 共用的会话状态：展示偏好和调试信息。
 // 它不依赖任何终端或 UI 框架，前端按需持有同一个 Session。
 type Session struct {

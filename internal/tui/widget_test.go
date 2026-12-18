@@ -228,7 +228,7 @@ func TestPanelViewFocusAndLayout(t *testing.T) {
 		t.Errorf("unfocused panel bg = %v, want colorPanel", bg)
 	}
 
-	// 聚焦到 panel 时，Focus 应委托给 content，且标题、badge 前景色和面板/内容底色同步切为聚焦态，badge 底色保持控件色。
+	// 聚焦到 panel 时，Focus 应委托给 content，且标题、badge 前景色和面板/内容底色同步切为聚焦态，badge 底色切为聚焦控件色。
 	focus.set(panel)
 	if !content.HasFocus() || !panel.HasFocus() {
 		t.Fatal("focusing panel did not delegate focus to content")
@@ -240,8 +240,8 @@ func TestPanelViewFocusAndLayout(t *testing.T) {
 	if fg := cellFG(screen, 28, iy); fg != colorAccent.cell {
 		t.Errorf("focused badge fg = %v, want colorAccent", fg)
 	}
-	if bg := cellBG(screen, 28, iy); bg != colorElement.cell {
-		t.Errorf("focused badge bg = %v, want colorElement", bg)
+	if bg := cellBG(screen, 28, iy); bg != colorElementFocus.cell {
+		t.Errorf("focused badge bg = %v, want colorElementFocus", bg)
 	}
 	if bg := cellBG(screen, 27, iy); bg != colorPanelFocus.cell {
 		t.Errorf("focused separator bg = %v, want colorPanelFocus", bg)
@@ -361,8 +361,11 @@ func TestPanelViewMultiSpanBadge(t *testing.T) {
 		t.Errorf("badge U bg = %v, want colorElement", bg)
 	}
 	for _, offset := range []int{1, 2, len("U alice ") - 1} {
-		if bg := cellBG(screen, start+offset, iy); bg != colorSelection.cell {
-			t.Errorf("badge label bg at offset %d = %v, want colorSelection", offset, bg)
+		if fg := cellFG(screen, start+offset, iy); fg != colorMuted.cell {
+			t.Errorf("badge label fg at offset %d = %v, want colorMuted", offset, fg)
+		}
+		if bg := cellBG(screen, start+offset, iy); bg != colorElement.cell {
+			t.Errorf("badge label bg at offset %d = %v, want colorElement", offset, bg)
 		}
 	}
 	if bg := cellBG(screen, start-1, iy); bg != colorPanel.cell {
@@ -377,11 +380,11 @@ func TestPanelViewMultiSpanBadge(t *testing.T) {
 	if fg := cellFG(screen, start, iy); fg != colorAccent.cell {
 		t.Errorf("focused badge U fg = %v, want colorAccent", fg)
 	}
-	if fg := cellFG(screen, start+len("U alice ")-1, iy); fg != colorAccent.cell {
-		t.Errorf("focused badge label fg = %v, want colorAccent", fg)
+	if fg := cellFG(screen, start+len("U alice ")-1, iy); fg != colorMuted.cell {
+		t.Errorf("focused badge label fg = %v, want colorMuted", fg)
 	}
-	if bg := cellBG(screen, start+1, iy); bg != colorSelection.cell {
-		t.Errorf("focused badge label bg = %v, want colorSelection", bg)
+	if bg := cellBG(screen, start+1, iy); bg != colorElementFocus.cell {
+		t.Errorf("focused badge label bg = %v, want colorElementFocus", bg)
 	}
 
 	// 宽度不足时整段 badge 都不画。

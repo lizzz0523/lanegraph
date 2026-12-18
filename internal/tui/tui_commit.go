@@ -866,7 +866,7 @@ func (t *TUI) commitRow(hash string) int {
 }
 
 // commitBadge 返回提交列表标题右侧的 badge，表示当前按用户过滤：
-// 当前用户过滤显示 M；自定义用户过滤显示 U 加用户名，用户名段使用选中背景色。
+// 当前用户过滤显示 M；自定义用户过滤显示 U 加用户名，用户名段使用静音色。
 func (t *TUI) commitBadge() []badgeSpan {
 	if t.FilterByUser == nil {
 		return nil

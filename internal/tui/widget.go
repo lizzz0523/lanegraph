@@ -67,31 +67,31 @@ type panelContent interface {
 	SetBackgroundColor(tcell.Color) *tview.Box
 }
 
-// badgeSpan 是 badge 的一段文本及其背景色；前景色和粗体由 panelView 按焦点状态统一设置。
+// badgeSpan 是 badge 的一段文本及可选前景色；未指定前景色时由 panelView 按焦点状态统一设置。
 type badgeSpan struct {
 	text       string
-	background tcell.Color
+	foreground tcell.Color
 }
 
-// plainBadge 构造单段 badge，背景使用控件层颜色。
+// plainBadge 构造单段 badge，前景色由 panelView 按焦点状态决定。
 func plainBadge(text string) []badgeSpan {
 	if text == "" {
 		return nil
 	}
-	return []badgeSpan{{text: text, background: colorElement.cell}}
+	return []badgeSpan{{text: text}}
 }
 
-// labelBadge 构造两段 badge：text 段使用控件层背景色，label 段使用选中背景色并在两侧留空格。
+// labelBadge 构造两段 badge：text 段前景色由 panelView 按焦点状态决定，label 段使用静音色并在两侧留空格。
 func labelBadge(text, label string) []badgeSpan {
 	return []badgeSpan{
-		{text: text, background: colorElement.cell},
-		{text: " " + label + " ", background: colorSelection.cell},
+		{text: text},
+		{text: " " + label + " ", foreground: colorMuted.cell},
 	}
 }
 
 // panelView 给任意内容控件包一层统一的内边距、标题、焦点高亮、聚焦底色和右侧 badge。
-// 标题、badge 前景色和面板底色在绘制时按 content 的焦点状态决定；
-// 普通 badge 底色固定使用控件层背景色，多段 badge 由各段自行指定底色；
+// 标题和 badge 前景色、面板底色在绘制时按 content 的焦点状态决定；
+// badge 底色固定使用控件层背景色（未聚焦 colorElement，聚焦 colorElementFocus），多段 badge 的未指定段跟随面板前景色；
 // 不需要维护焦点回调或初始状态。
 type panelView struct {
 	*tview.Box
@@ -187,7 +187,7 @@ func (p *panelView) SetBadgeFunc(handler func() string) *panelView {
 	return p
 }
 
-// SetBadgeSpansFunc 设置面板右侧的多段 badge；每段可指定自己的背景色。
+// SetBadgeSpansFunc 设置面板右侧的多段 badge；每段可指定自己的前景色。
 func (p *panelView) SetBadgeSpansFunc(handler func() []badgeSpan) *panelView {
 	p.badge = handler
 	return p
@@ -207,9 +207,11 @@ func (p *panelView) Draw(screen tcell.Screen) {
 	focused := p.focusable && p.content != nil && p.content.HasFocus()
 	color := p.titleColor
 	bgColor := p.backgroundColor
+	badgeBg := colorElement.cell
 	if focused {
 		color = p.focusColor
 		bgColor = p.focusBackgroundColor
+		badgeBg = colorElementFocus.cell
 	}
 	if p.GetBackgroundColor() != bgColor {
 		p.applyBackground(bgColor)
@@ -225,7 +227,7 @@ func (p *panelView) Draw(screen tcell.Screen) {
 	if p.GetTitle() != "" {
 		if tx, ty, tw, th := p.title.GetRect(); tw > 0 && th > 0 {
 			if len(badge) > 0 {
-				tw -= p.drawBadge(screen, tx, ty, tw, badge, color)
+				tw -= p.drawBadge(screen, tx, ty, tw, badge, color, badgeBg)
 			}
 			if tw > 0 {
 				p.title.SetRect(tx, ty, tw, th)
@@ -237,7 +239,7 @@ func (p *panelView) Draw(screen tcell.Screen) {
 			}
 		}
 	} else if len(badge) > 0 {
-		p.drawBadge(screen, x+1, y, width-2, badge, color)
+		p.drawBadge(screen, x+1, y, width-2, badge, color, badgeBg)
 	}
 	if p.content != nil {
 		if _, _, cw, ch := p.content.GetRect(); cw > 0 && ch > 0 {
@@ -302,7 +304,7 @@ func (p *panelView) MouseHandler() func(action tview.MouseAction, event *tcell.E
 }
 
 // drawBadge 在指定区域的右侧画加粗的 badge，返回占用的列宽（含左侧 1 格间距）；空间不足时不画并返回 0。
-func (p *panelView) drawBadge(screen tcell.Screen, x, y, width int, badge []badgeSpan, color tcell.Color) int {
+func (p *panelView) drawBadge(screen tcell.Screen, x, y, width int, badge []badgeSpan, color, background tcell.Color) int {
 	total := 0
 	for _, span := range badge {
 		total += runewidth.StringWidth(span.text)
@@ -314,9 +316,13 @@ func (p *panelView) drawBadge(screen tcell.Screen, x, y, width int, badge []badg
 	start := x + width - total
 	column := start
 	for _, span := range badge {
+		foreground := color
+		if span.foreground != tcell.ColorDefault {
+			foreground = span.foreground
+		}
 		style := tcell.StyleDefault.
-			Foreground(color).
-			Background(span.background).
+			Foreground(foreground).
+			Background(background).
 			Bold(true)
 		for _, r := range span.text {
 			screen.SetContent(column, y, r, nil, style)

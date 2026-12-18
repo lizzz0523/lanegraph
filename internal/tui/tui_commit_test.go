@@ -173,8 +173,8 @@ func TestDisplayCommitsFilterAndStashPlacement(t *testing.T) {
 	if tu.FilterByUser == nil || !tu.FilterByUser.Mine || tu.FilterByUser.User != tu.User {
 		t.Errorf("M filter = %+v, want mine=%+v", tu.FilterByUser, tu.User)
 	}
-	if badge := tu.commitBadge(); len(badge) != 1 || badge[0].text != "M" || badge[0].background != colorElement.cell {
-		t.Errorf("M badge = %+v, want single M with colorElement background", badge)
+	if badge := tu.commitBadge(); len(badge) != 1 || badge[0].text != "M" || badge[0].foreground != tcell.ColorDefault {
+		t.Errorf("M badge = %+v, want single M with default foreground", badge)
 	}
 	gotHashes = nil
 	for _, c := range tu.Commits {
@@ -253,9 +253,9 @@ func TestCommitFilterByUserPopupAndToggle(t *testing.T) {
 	}
 	badge := tu.commitBadge()
 	if len(badge) != 2 ||
-		badge[0].text != "U" || badge[0].background != colorElement.cell ||
-		badge[1].text != " alice " || badge[1].background != colorSelection.cell {
-		t.Errorf("custom badge = %+v, want U(elem)+' alice '(selection)", badge)
+		badge[0].text != "U" || badge[0].foreground != tcell.ColorDefault ||
+		badge[1].text != " alice " || badge[1].foreground != colorMuted.cell {
+		t.Errorf("custom badge = %+v, want U(default)+' alice '(colorMuted)", badge)
 	}
 
 	// 当前是自定义过滤时再按 U：直接清空，不打开弹窗。
