@@ -193,7 +193,7 @@ func TestPanelViewFocusAndLayout(t *testing.T) {
 		SetContent(content)
 	panel.SetRect(0, 0, 30, 8)
 
-	// 未聚焦时：标题在内容区第 0 行、内容在第 2 行（中间留 1 行空行），标题/badge 用静音色、底色为常态面板色。
+	// 未聚焦时：标题在内容区第 0 行、内容在第 2 行（中间留 1 行空行），标题/badge 用静音色、底色为常态面板色，badge 底色为控件色。
 	panel.Draw(screen)
 	_, iy, _, _ := panel.GetInnerRect()
 	_, cy, _, _ := content.GetRect()
@@ -215,11 +215,20 @@ func TestPanelViewFocusAndLayout(t *testing.T) {
 	if fg := cellFG(screen, 28, iy); fg != colorMuted.cell {
 		t.Errorf("unfocused badge fg = %v, want colorMuted", fg)
 	}
+	if bg := cellBG(screen, 28, iy); bg != colorElement.cell {
+		t.Errorf("unfocused badge bg = %v, want colorElement", bg)
+	}
+	if bg := cellBG(screen, 27, iy); bg != colorPanel.cell {
+		t.Errorf("unfocused separator bg = %v, want colorPanel", bg)
+	}
+	if bg := cellBG(screen, 1, iy); bg != colorPanel.cell {
+		t.Errorf("unfocused title bg = %v, want colorPanel", bg)
+	}
 	if bg := cellBG(screen, 0, 0); bg != colorPanel.cell {
 		t.Errorf("unfocused panel bg = %v, want colorPanel", bg)
 	}
 
-	// 聚焦到 panel 时，Focus 应委托给 content，且标题、badge 和面板/内容底色同步切为聚焦态。
+	// 聚焦到 panel 时，Focus 应委托给 content，且标题、badge 前景色和面板/内容底色同步切为聚焦态，badge 底色保持控件色。
 	focus.set(panel)
 	if !content.HasFocus() || !panel.HasFocus() {
 		t.Fatal("focusing panel did not delegate focus to content")
@@ -230,6 +239,15 @@ func TestPanelViewFocusAndLayout(t *testing.T) {
 	}
 	if fg := cellFG(screen, 28, iy); fg != colorAccent.cell {
 		t.Errorf("focused badge fg = %v, want colorAccent", fg)
+	}
+	if bg := cellBG(screen, 28, iy); bg != colorElement.cell {
+		t.Errorf("focused badge bg = %v, want colorElement", bg)
+	}
+	if bg := cellBG(screen, 27, iy); bg != colorPanelFocus.cell {
+		t.Errorf("focused separator bg = %v, want colorPanelFocus", bg)
+	}
+	if bg := cellBG(screen, 1, iy); bg != colorPanelFocus.cell {
+		t.Errorf("focused title bg = %v, want colorPanelFocus", bg)
 	}
 	if bg := cellBG(screen, 0, 0); bg != colorPanelFocus.cell {
 		t.Errorf("focused panel bg = %v, want colorPanelFocus", bg)
@@ -274,9 +292,15 @@ func TestPanelViewBadgeAndNarrowSpace(t *testing.T) {
 	if !strings.HasSuffix(row, "12/34") {
 		t.Errorf("title row = %q, want right-aligned badge 12/34", row)
 	}
-	// badge 左侧必须留出 1 格间隔。
+	// badge 左侧必须留出 1 格间隔，badge 背景覆盖自身但不溢出到间隔。
 	if ch, _ := cellAt(screen, 1+16-len("12/34")-1, 1); ch != ' ' {
 		t.Errorf("cell before badge = %q, want space separator", ch)
+	}
+	if bg := cellBG(screen, 1+16-len("12/34"), 1); bg != colorElement.cell {
+		t.Errorf("badge bg = %v, want colorElement", bg)
+	}
+	if bg := cellBG(screen, 1+16-len("12/34")-1, 1); bg != colorPanel.cell {
+		t.Errorf("separator bg = %v, want colorPanel", bg)
 	}
 
 	// 无标题时：自定义 padding 生效，且 badge 画在顶部内边距（y=0）右侧。
@@ -293,6 +317,9 @@ func TestPanelViewBadgeAndNarrowSpace(t *testing.T) {
 	}
 	if top := screenRow(screen, 1, 0, 14); !strings.HasSuffix(top, "5") {
 		t.Errorf("top padding row = %q, want badge 5", top)
+	}
+	if bg := cellBG(screen, 14, 0); bg != colorElement.cell {
+		t.Errorf("top padding badge bg = %v, want colorElement", bg)
 	}
 
 	// 宽度不足容纳 badge 时：不绘制 badge 也不 panic。

@@ -67,7 +67,8 @@ type panelContent interface {
 }
 
 // panelView 给任意内容控件包一层统一的内边距、标题、焦点高亮、聚焦底色和右侧 badge。
-// 标题、badge 颜色和底色在绘制时按 content 的焦点状态决定，不需要维护焦点回调或初始状态。
+// 标题、badge 前景色和面板底色在绘制时按 content 的焦点状态决定，badge 底色固定使用控件层背景色；
+// 不需要维护焦点回调或初始状态。
 type panelView struct {
 	*tview.Box
 
@@ -273,7 +274,7 @@ func (p *panelView) drawBadge(screen tcell.Screen, x, y, width int, badge string
 
 	style := tcell.StyleDefault.
 		Foreground(color).
-		Background(p.GetBackgroundColor()).
+		Background(colorElement.cell).
 		Bold(true)
 	start := x + width - len(runes)
 	for i, r := range runes {
