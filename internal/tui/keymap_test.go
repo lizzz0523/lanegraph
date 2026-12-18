@@ -102,6 +102,7 @@ func TestKeymapNoConflicts(t *testing.T) {
 			"commitJumpParent":   keymap.commitJumpParent,
 			"commitJumpChild":    keymap.commitJumpChild,
 			"commitOnlyMine":     keymap.commitOnlyMine,
+			"commitFilterUser":   keymap.commitFilterUser,
 			"commitDetail":       keymap.commitDetail,
 			"reset":              keymap.reset,
 			"rebase":             keymap.rebase,

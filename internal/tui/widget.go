@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/mattn/go-runewidth"
 	"github.com/rivo/tview"
 )
 
@@ -66,8 +67,31 @@ type panelContent interface {
 	SetBackgroundColor(tcell.Color) *tview.Box
 }
 
+// badgeSpan 是 badge 的一段文本及其背景色；前景色和粗体由 panelView 按焦点状态统一设置。
+type badgeSpan struct {
+	text       string
+	background tcell.Color
+}
+
+// plainBadge 构造单段 badge，背景使用控件层颜色。
+func plainBadge(text string) []badgeSpan {
+	if text == "" {
+		return nil
+	}
+	return []badgeSpan{{text: text, background: colorElement.cell}}
+}
+
+// labelBadge 构造两段 badge：text 段使用控件层背景色，label 段使用选中背景色并在两侧留空格。
+func labelBadge(text, label string) []badgeSpan {
+	return []badgeSpan{
+		{text: text, background: colorElement.cell},
+		{text: " " + label + " ", background: colorSelection.cell},
+	}
+}
+
 // panelView 给任意内容控件包一层统一的内边距、标题、焦点高亮、聚焦底色和右侧 badge。
-// 标题、badge 前景色和面板底色在绘制时按 content 的焦点状态决定，badge 底色固定使用控件层背景色；
+// 标题、badge 前景色和面板底色在绘制时按 content 的焦点状态决定；
+// 普通 badge 底色固定使用控件层背景色，多段 badge 由各段自行指定底色；
 // 不需要维护焦点回调或初始状态。
 type panelView struct {
 	*tview.Box
@@ -79,7 +103,7 @@ type panelView struct {
 	backgroundColor      tcell.Color
 	focusBackgroundColor tcell.Color
 	focusable            bool
-	badge                func() string
+	badge                func() []badgeSpan
 }
 
 func newPanelView() *panelView {
@@ -151,8 +175,20 @@ func (p *panelView) SetFocusable(focusable bool) *panelView {
 	return p
 }
 
-// SetBadgeFunc 设置面板右侧的加粗 badge；有标题时画在标题行右侧，无标题时画在顶部内边距右侧，返回空串时不绘制。
+// SetBadgeFunc 设置面板右侧的加粗单色 badge；有标题时画在标题行右侧，无标题时画在顶部内边距右侧，返回空串时不绘制。
 func (p *panelView) SetBadgeFunc(handler func() string) *panelView {
+	if handler == nil {
+		p.badge = nil
+		return p
+	}
+	p.badge = func() []badgeSpan {
+		return plainBadge(handler())
+	}
+	return p
+}
+
+// SetBadgeSpansFunc 设置面板右侧的多段 badge；每段可指定自己的背景色。
+func (p *panelView) SetBadgeSpansFunc(handler func() []badgeSpan) *panelView {
 	p.badge = handler
 	return p
 }
@@ -180,7 +216,7 @@ func (p *panelView) Draw(screen tcell.Screen) {
 	}
 	p.Box.DrawForSubclass(screen, p)
 
-	badge := ""
+	var badge []badgeSpan
 	if p.badge != nil {
 		badge = p.badge()
 	}
@@ -188,7 +224,7 @@ func (p *panelView) Draw(screen tcell.Screen) {
 	p.layout()
 	if p.GetTitle() != "" {
 		if tx, ty, tw, th := p.title.GetRect(); tw > 0 && th > 0 {
-			if badge != "" {
+			if len(badge) > 0 {
 				tw -= p.drawBadge(screen, tx, ty, tw, badge, color)
 			}
 			if tw > 0 {
@@ -200,7 +236,7 @@ func (p *panelView) Draw(screen tcell.Screen) {
 				p.title.Draw(screen)
 			}
 		}
-	} else if badge != "" {
+	} else if len(badge) > 0 {
 		p.drawBadge(screen, x+1, y, width-2, badge, color)
 	}
 	if p.content != nil {
@@ -266,21 +302,28 @@ func (p *panelView) MouseHandler() func(action tview.MouseAction, event *tcell.E
 }
 
 // drawBadge 在指定区域的右侧画加粗的 badge，返回占用的列宽（含左侧 1 格间距）；空间不足时不画并返回 0。
-func (p *panelView) drawBadge(screen tcell.Screen, x, y, width int, badge string, color tcell.Color) int {
-	runes := []rune(badge)
-	if width < len(runes) {
+func (p *panelView) drawBadge(screen tcell.Screen, x, y, width int, badge []badgeSpan, color tcell.Color) int {
+	total := 0
+	for _, span := range badge {
+		total += runewidth.StringWidth(span.text)
+	}
+	if total == 0 || width < total {
 		return 0
 	}
 
-	style := tcell.StyleDefault.
-		Foreground(color).
-		Background(colorElement.cell).
-		Bold(true)
-	start := x + width - len(runes)
-	for i, r := range runes {
-		screen.SetContent(start+i, y, r, nil, style)
+	start := x + width - total
+	column := start
+	for _, span := range badge {
+		style := tcell.StyleDefault.
+			Foreground(color).
+			Background(span.background).
+			Bold(true)
+		for _, r := range span.text {
+			screen.SetContent(column, y, r, nil, style)
+			column += runewidth.RuneWidth(r)
+		}
 	}
-	return len(runes) + 1
+	return total + 1
 }
 
 func (p *panelView) applyBackground(color tcell.Color) {

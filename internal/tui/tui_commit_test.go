@@ -8,6 +8,9 @@ import (
 	"time"
 
 	"github.com/lizzz0523/lanegraph/internal/core"
+
+	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
 )
 
 func TestRefreshCommitAndCompareLifecycle(t *testing.T) {
@@ -165,10 +168,13 @@ func TestDisplayCommitsFilterAndStashPlacement(t *testing.T) {
 	tu.promptVisible = false
 	tu.closePopup("reset")
 
-	// 开启 OnlyMine：只保留 Alice 提交及其基准 stash，丢弃 Bob、Bob 的 stash 与孤立 stash。
+	// 开启 M 过滤：只保留 Alice 提交及其基准 stash，丢弃 Bob、Bob 的 stash 与孤立 stash。
 	tu.toggleOnlyMine()
-	if !tu.OnlyMine || tu.commitBadge() != "M" {
-		t.Errorf("OnlyMine state = (%v, badge=%q), want (true, M)", tu.OnlyMine, tu.commitBadge())
+	if tu.FilterByUser == nil || !tu.FilterByUser.Mine || tu.FilterByUser.User != tu.User {
+		t.Errorf("M filter = %+v, want mine=%+v", tu.FilterByUser, tu.User)
+	}
+	if badge := tu.commitBadge(); len(badge) != 1 || badge[0].text != "M" || badge[0].background != colorElement.cell {
+		t.Errorf("M badge = %+v, want single M with colorElement background", badge)
 	}
 	gotHashes = nil
 	for _, c := range tu.Commits {
@@ -177,6 +183,110 @@ func TestDisplayCommitsFilterAndStashPlacement(t *testing.T) {
 	wantFiltered := []string{"sa1", "sa2", "a1"}
 	if !slices.Equal(gotHashes, wantFiltered) {
 		t.Errorf("filtered displayCommits = %v, want %v", gotHashes, wantFiltered)
+	}
+
+	// 再按 M 清空过滤，恢复完整列表（包含孤立 stash）。
+	tu.toggleOnlyMine()
+	if tu.FilterByUser != nil || len(tu.commitBadge()) != 0 {
+		t.Errorf("clearing M filter = (%+v, badge=%+v), want nil/empty", tu.FilterByUser, tu.commitBadge())
+	}
+	if len(tu.Commits) != len(wantUnfiltered) {
+		t.Errorf("unfiltered commits after clearing = %d, want %d", len(tu.Commits), len(wantUnfiltered))
+	}
+}
+
+func TestCommitFilterByUserPopupAndToggle(t *testing.T) {
+	cAlice := core.Commit{Hash: "a1", Subject: "alice", Author: "Alice", Email: "alice@corp.com", Date: time.Now()}
+	cBob := core.Commit{Hash: "b1", Subject: "bob", Author: "Bob", Email: "bob@corp.com", Date: time.Now()}
+	tu := newTestTUI(t, &core.State{
+		Repo:       core.Repo{Path: "/tmp/repo", Name: "repo", User: core.User{Name: "Alice", Email: "alice@corp.com"}},
+		AllCommits: []core.Commit{cAlice, cBob},
+	})
+	tu.app.SetFocus(tu.commitList)
+	setFocus := func(p tview.Primitive) { tu.app.SetFocus(p) }
+
+	// 无过滤时按 U 打开与 rename 同布局的弹窗：标题、输入行标签和按钮。
+	sendKey(tu.commitList, tcell.KeyRune, keymap.commitFilterUser.ch, tcell.ModShift, setFocus)
+	if !tu.promptVisible || !tu.root.HasPage("filter-user") {
+		t.Fatalf("U did not open filter prompt: prompt=%v page=%v", tu.promptVisible, tu.root.HasPage("filter-user"))
+	}
+	prompt, ok := tu.root.GetPage("filter-user").(*modalForm)
+	if !ok {
+		t.Fatalf("filter page = %T, want *modalForm", tu.root.GetPage("filter-user"))
+	}
+	if got := prompt.text.GetText(true); got != "Filter commit by user" {
+		t.Errorf("filter prompt title = %q, want Filter commit by user", got)
+	}
+	if got := prompt.input.GetLabel(); got != "User name " {
+		t.Errorf("filter prompt label = %q, want 'User name '", got)
+	}
+	if !slices.Equal(prompt.buttons, []string{"Cancel", "Confirm"}) {
+		t.Errorf("filter prompt buttons = %v, want [Cancel Confirm]", prompt.buttons)
+	}
+
+	// 取消不改变过滤状态。
+	sendKey(prompt.input, tcell.KeyEscape, 0, tcell.ModNone, setFocus)
+	if tu.promptVisible || tu.root.HasPage("filter-user") || tu.FilterByUser != nil {
+		t.Errorf("cancel filter prompt: prompt=%v page=%v filter=%+v", tu.promptVisible, tu.root.HasPage("filter-user"), tu.FilterByUser)
+	}
+
+	// 空输入确认保持弹窗打开，不设置过滤。
+	sendKey(tu.commitList, tcell.KeyRune, keymap.commitFilterUser.ch, tcell.ModShift, setFocus)
+	prompt = tu.root.GetPage("filter-user").(*modalForm)
+	prompt.input.SetText("   ")
+	sendKey(prompt.input, tcell.KeyEnter, 0, tcell.ModNone, setFocus)
+	if !tu.promptVisible || !tu.root.HasPage("filter-user") || tu.FilterByUser != nil {
+		t.Errorf("empty confirm should keep prompt open: prompt=%v filter=%+v", tu.promptVisible, tu.FilterByUser)
+	}
+
+	// 输入用户名校验为只有 Name 的虚拟用户；确认后按该用户过滤并显示 U+用户名 badge。
+	prompt.input.SetText(" alice ")
+	sendKey(prompt.input, tcell.KeyEnter, 0, tcell.ModNone, setFocus)
+	if tu.promptVisible || tu.root.HasPage("filter-user") {
+		t.Errorf("confirm did not close filter prompt: prompt=%v", tu.promptVisible)
+	}
+	if tu.FilterByUser == nil || tu.FilterByUser.Mine || tu.FilterByUser.User != (core.User{Name: "alice"}) {
+		t.Fatalf("custom filter = %+v, want name-only alice", tu.FilterByUser)
+	}
+	if len(tu.Commits) != 1 || tu.Commits[0].Hash != cAlice.Hash {
+		t.Errorf("custom filtered commits = %+v, want only Alice", tu.Commits)
+	}
+	badge := tu.commitBadge()
+	if len(badge) != 2 ||
+		badge[0].text != "U" || badge[0].background != colorElement.cell ||
+		badge[1].text != " alice " || badge[1].background != colorSelection.cell {
+		t.Errorf("custom badge = %+v, want U(elem)+' alice '(selection)", badge)
+	}
+
+	// 当前是自定义过滤时再按 U：直接清空，不打开弹窗。
+	sendKey(tu.commitList, tcell.KeyRune, keymap.commitFilterUser.ch, tcell.ModShift, setFocus)
+	if tu.promptVisible || tu.FilterByUser != nil || len(tu.commitBadge()) != 0 || len(tu.Commits) != 2 {
+		t.Errorf("U clear custom filter: prompt=%v filter=%+v badge=%+v commits=%d",
+			tu.promptVisible, tu.FilterByUser, tu.commitBadge(), len(tu.Commits))
+	}
+
+	// M 与 U 互相切换；各自只能在自身激活时清空自己。
+	tu.toggleOnlyMine()
+	if tu.FilterByUser == nil || !tu.FilterByUser.Mine {
+		t.Fatalf("M filter not active: %+v", tu.FilterByUser)
+	}
+	sendKey(tu.commitList, tcell.KeyRune, keymap.commitFilterUser.ch, tcell.ModShift, setFocus)
+	if !tu.promptVisible || tu.FilterByUser == nil || !tu.FilterByUser.Mine {
+		t.Fatalf("U while M active should open prompt and keep M: prompt=%v filter=%+v", tu.promptVisible, tu.FilterByUser)
+	}
+	prompt = tu.root.GetPage("filter-user").(*modalForm)
+	prompt.input.SetText("bob")
+	sendKey(prompt.input, tcell.KeyEnter, 0, tcell.ModNone, setFocus)
+	if tu.FilterByUser == nil || tu.FilterByUser.Mine || tu.FilterByUser.User.Name != "bob" {
+		t.Fatalf("U while M active did not switch to custom: %+v", tu.FilterByUser)
+	}
+	tu.toggleOnlyMine()
+	if tu.FilterByUser == nil || !tu.FilterByUser.Mine {
+		t.Fatalf("M while U active did not switch to M: %+v", tu.FilterByUser)
+	}
+	tu.toggleOnlyMine()
+	if tu.FilterByUser != nil {
+		t.Fatalf("second M did not clear M filter: %+v", tu.FilterByUser)
 	}
 }
 

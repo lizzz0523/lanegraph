@@ -451,6 +451,11 @@ func (t *TUI) paletteCommands() []paletteItem {
 			execute:  t.toggleOnlyMine,
 		},
 		{
+			label:    "Filter commits by user",
+			shortcut: shortcutFor(t.commitList, keymap.commitFilterUser),
+			execute:  t.toggleFilterByUser,
+		},
+		{
 			label:    "Copy commit",
 			shortcut: shortcutFor(t.commitList, keymap.copy),
 			children: func() []paletteItem { return t.paletteCommitItems(true, t.copyCommit) },

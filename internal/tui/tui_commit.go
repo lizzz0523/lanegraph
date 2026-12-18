@@ -644,13 +644,62 @@ func (t *TUI) applyCommits(commits []core.Commit) {
 }
 
 // toggleOnlyMine 切换提交列表是否只显示当前用户的提交。
+// 当前是当前用户过滤时清空，否则切换到当前用户过滤。
 func (t *TUI) toggleOnlyMine() {
-	t.OnlyMine = !t.OnlyMine
+	if t.FilterByUser != nil && t.FilterByUser.Mine {
+		t.FilterByUser = nil
+	} else {
+		t.FilterByUser = &core.CommitUserFilter{User: t.User, Mine: true}
+	}
 	t.setCommits(t.displayCommits())
 }
 
-// filteredCommits 返回按 RefSelection 和 OnlyMine 过滤后的提交：
-// 只看 Include 分支可达的提交，并排除 Exclude 分支可达的提交，再按需只保留当前用户的提交；
+// toggleFilterByUser 处理自定义用户过滤：
+// 当前是自定义用户过滤时直接清空，否则弹出输入框。
+func (t *TUI) toggleFilterByUser() {
+	if t.FilterByUser != nil && !t.FilterByUser.Mine {
+		t.FilterByUser = nil
+		t.setCommits(t.displayCommits())
+		return
+	}
+	t.promptFilterByUser()
+}
+
+// promptFilterByUser 弹出与 rename 同布局的表单，确认后按输入的用户名过滤提交。
+func (t *TUI) promptFilterByUser() {
+	if t.root == nil || t.promptVisible {
+		return
+	}
+
+	const page = "filter-user"
+
+	prompt := newModalForm(80).
+		SetText("Filter commit by user").
+		SetLabel("User name ").
+		SetButtons([]string{"Cancel", "Confirm"})
+
+	prompt.SetDoneFunc(func(buttonIndex int, _ string) {
+		name := ""
+		if buttonIndex == 1 {
+			name = strings.TrimSpace(prompt.GetInputText())
+			if name == "" {
+				return
+			}
+		}
+		t.promptVisible = false
+		t.closePopup(page)
+		if buttonIndex == 1 {
+			t.FilterByUser = &core.CommitUserFilter{User: core.User{Name: name}}
+			t.setCommits(t.displayCommits())
+		}
+	})
+
+	t.promptVisible = true
+	t.openPopup(page, prompt, prompt)
+}
+
+// filteredCommits 返回按 RefSelection 和 FilterByUser 过滤后的提交：
+// 只看 Include 分支可达的提交，并排除 Exclude 分支可达的提交，再按需只保留匹配用户的提交；
 // 都没有设置时返回完整列表。
 func (t *TUI) filteredCommits() []core.Commit {
 	commits := t.AllCommits
@@ -667,8 +716,8 @@ func (t *TUI) filteredCommits() []core.Commit {
 		// 选中的分支可能已经不存在，此时两边都为空，退回完整列表。
 		commits = core.FilterCommits(t.AllCommits, included, excluded)
 	}
-	if t.OnlyMine {
-		commits = core.FilterCommitsByUser(commits, t.User)
+	if t.FilterByUser != nil {
+		commits = core.FilterCommitsByUser(commits, t.FilterByUser.User)
 	}
 	return commits
 }
@@ -686,7 +735,7 @@ func (t *TUI) displayCommits() []core.Commit {
 	for _, commit := range commits {
 		visible[commit.Hash] = true
 	}
-	filtered := len(t.RefSelection) > 0 || t.OnlyMine
+	filtered := len(t.RefSelection) > 0 || t.FilterByUser != nil
 
 	byBase := make(map[string][]core.Commit, len(t.Stashes))
 	var orphan []core.Commit
@@ -816,12 +865,16 @@ func (t *TUI) commitRow(hash string) int {
 	return -1
 }
 
-// commitBadge 返回提交列表标题右侧的 badge，表示只显示当前用户的提交。
-func (t *TUI) commitBadge() string {
-	if !t.OnlyMine {
-		return ""
+// commitBadge 返回提交列表标题右侧的 badge，表示当前按用户过滤：
+// 当前用户过滤显示 M；自定义用户过滤显示 U 加用户名，用户名段使用选中背景色。
+func (t *TUI) commitBadge() []badgeSpan {
+	if t.FilterByUser == nil {
+		return nil
 	}
-	return "M"
+	if t.FilterByUser.Mine {
+		return plainBadge("M")
+	}
+	return labelBadge("U", t.FilterByUser.User.Name)
 }
 
 // syncCommitInfoWidth 在 commit 信息面板宽度变化时重排文本。

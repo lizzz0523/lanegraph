@@ -87,7 +87,7 @@ func (t *TUI) setupUI() tview.Primitive {
 	// v 生成一条撤销选中 commit 的新提交；
 	// c 把选中的 commit cherry-pick 到当前分支；
 	// b / t 从选中的 commit 创建分支 / 标签；
-	// M 切换是否只显示当前用户的提交。
+	// M 切换是否只显示当前用户的提交；U 按用户名过滤或清除自定义用户过滤。
 	commitList.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		switch keyFromEvent(event) {
 		case keymap.commitJumpParent:
@@ -98,6 +98,9 @@ func (t *TUI) setupUI() tview.Primitive {
 			return nil
 		case keymap.commitOnlyMine:
 			t.toggleOnlyMine()
+			return nil
+		case keymap.commitFilterUser:
+			t.toggleFilterByUser()
 			return nil
 		}
 		commit, ok := t.selectedCommit()
@@ -154,7 +157,7 @@ func (t *TUI) setupUI() tview.Primitive {
 	commitListPanel := newPanelView().
 		SetTitle("All Commits").
 		SetPadding(0, 1, 1).
-		SetBadgeFunc(t.commitBadge).
+		SetBadgeSpansFunc(t.commitBadge).
 		SetContent(commitList)
 
 	commitInfo := tview.NewTextView().

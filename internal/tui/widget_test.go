@@ -334,6 +334,71 @@ func TestPanelViewBadgeAndNarrowSpace(t *testing.T) {
 	}
 }
 
+func TestPanelViewMultiSpanBadge(t *testing.T) {
+	screen := newTestScreen(t, 30, 8)
+	var focus focusTracker
+
+	content := newTextView()
+	panel := newPanelView().
+		SetTitle("Commits").
+		SetBadgeSpansFunc(func() []badgeSpan {
+			return labelBadge("U", "alice")
+		}).
+		SetContent(content)
+	panel.SetRect(0, 0, 24, 8)
+
+	panel.Draw(screen)
+	_, iy, _, _ := panel.GetInnerRect()
+	row := screenRow(screen, 1, iy, 22)
+	if !strings.HasPrefix(row, "Commits") || !strings.HasSuffix(row, "U alice ") {
+		t.Fatalf("title row = %q, want prefix Commits and suffix 'U alice '", row)
+	}
+	start := 1 + 22 - len("U alice ")
+	if fg := cellFG(screen, start, iy); fg != colorMuted.cell {
+		t.Errorf("unfocused badge U fg = %v, want colorMuted", fg)
+	}
+	if bg := cellBG(screen, start, iy); bg != colorElement.cell {
+		t.Errorf("badge U bg = %v, want colorElement", bg)
+	}
+	for _, offset := range []int{1, 2, len("U alice ") - 1} {
+		if bg := cellBG(screen, start+offset, iy); bg != colorSelection.cell {
+			t.Errorf("badge label bg at offset %d = %v, want colorSelection", offset, bg)
+		}
+	}
+	if bg := cellBG(screen, start-1, iy); bg != colorPanel.cell {
+		t.Errorf("badge separator bg = %v, want colorPanel", bg)
+	}
+	if bg := cellBG(screen, start-2, iy); bg != colorPanel.cell {
+		t.Errorf("title row before badge bg = %v, want colorPanel", bg)
+	}
+
+	focus.set(panel)
+	panel.Draw(screen)
+	if fg := cellFG(screen, start, iy); fg != colorAccent.cell {
+		t.Errorf("focused badge U fg = %v, want colorAccent", fg)
+	}
+	if fg := cellFG(screen, start+len("U alice ")-1, iy); fg != colorAccent.cell {
+		t.Errorf("focused badge label fg = %v, want colorAccent", fg)
+	}
+	if bg := cellBG(screen, start+1, iy); bg != colorSelection.cell {
+		t.Errorf("focused badge label bg = %v, want colorSelection", bg)
+	}
+
+	// 宽度不足时整段 badge 都不画。
+	screen.Clear()
+	narrow := newPanelView().
+		SetTitle("Commits").
+		SetBadgeSpansFunc(func() []badgeSpan {
+			return labelBadge("U", "alice")
+		}).
+		SetContent(newTextView())
+	narrow.SetRect(0, 0, 5, 4)
+	narrow.Draw(screen)
+	if row := screenRow(screen, 1, 1, 3); strings.Contains(row, "U") {
+		t.Errorf("narrow row = %q, should not draw badge", row)
+	}
+}
+
 func TestPanelViewMouseForwarding(t *testing.T) {
 	var focus focusTracker
 	list := newListView(tcell.StyleDefault, tcell.StyleDefault)

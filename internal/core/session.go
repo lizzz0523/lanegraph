@@ -10,11 +10,19 @@ import (
 
 // MARK: session
 
+// CommitUserFilter 是提交列表按用户过滤的条件。
+// User 用于匹配作者身份；Mine 为 true 表示当前仓库用户（M），
+// 否则表示弹窗输入的自定义虚拟用户（U[name]，只填 Name）。
+type CommitUserFilter struct {
+	User User
+	Mine bool
+}
+
 // Session 是 TUI 与后续 GUI 共用的会话状态：展示偏好和调试信息。
 // 它不依赖任何终端或 UI 框架，前端按需持有同一个 Session。
 type Session struct {
-	// OnlyMine 表示提交列表是否只显示当前用户的提交。
-	OnlyMine bool
+	// FilterByUser 是提交列表当前按用户过滤的条件；nil 表示不过滤。
+	FilterByUser *CommitUserFilter
 	// RefSelection 记录各分支参与提交过滤的方式，key 为分支名；未出现表示不过滤。
 	RefSelection map[string]RefSelectMode
 	// IgnoreWhitespace 表示 diff 是否忽略纯空白改动。
