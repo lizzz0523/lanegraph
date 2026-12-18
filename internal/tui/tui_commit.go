@@ -674,7 +674,7 @@ func (t *TUI) promptFilterByUser() {
 	const page = "filter-user"
 
 	prompt := newModalForm(80).
-		SetText("Filter commit by user").
+		SetText("Show only commits by user").
 		SetLabel("User name ").
 		SetButtons([]string{"Cancel", "Confirm"})
 

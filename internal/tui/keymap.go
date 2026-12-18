@@ -306,7 +306,7 @@ var keyBindings = []struct {
 		{keymap.commitJumpParent.label(), "Jump to first parent of selected commit"},
 		{keymap.commitJumpChild.label(), "Jump to first child of selected commit"},
 		{keymap.commitOnlyMine.label(), "Show only my commits"},
-		{keymap.commitFilterUser.label(), "Filter commits by user"},
+		{keymap.commitFilterUser.label(), "Show only commits by user"},
 		{keymap.reset.label(), "Reset current branch to selected commit"},
 		{keymap.rebase.label(), "Rebase current branch onto selected commit"},
 		{keymap.interactiveRebase.label(), "Start interactive rebase from selected commit"},

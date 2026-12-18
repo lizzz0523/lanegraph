@@ -451,7 +451,7 @@ func (t *TUI) paletteCommands() []paletteItem {
 			execute:  t.toggleOnlyMine,
 		},
 		{
-			label:    "Filter commits by user",
+			label:    "Show only commits by user",
 			shortcut: shortcutFor(t.commitList, keymap.commitFilterUser),
 			execute:  t.toggleFilterByUser,
 		},

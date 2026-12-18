@@ -619,8 +619,8 @@ func TestCommandPaletteCommitTargets(t *testing.T) {
 		t.Errorf("only-mine execution: palette=%v filter=%+v want mine=%+v", tu.paletteVisible, tu.FilterByUser, tu.User)
 	}
 
-	// Filter commits by user 在已有 M 过滤时打开输入弹窗，取消后保留 M。
-	openAndRunPalette(t, tu, "Filter commits by user", "")
+	// Show only commits by user 在已有 M 过滤时打开输入弹窗，取消后保留 M。
+	openAndRunPalette(t, tu, "Show only commits by user", "")
 	if tu.paletteVisible || !tu.promptVisible || !tu.root.HasPage("filter-user") {
 		t.Fatalf("filter-by-user execution: palette=%v prompt=%v page=%v",
 			tu.paletteVisible, tu.promptVisible, tu.root.HasPage("filter-user"))
@@ -946,6 +946,7 @@ func TestCommandPaletteContextualShortcuts(t *testing.T) {
 				"Reset branch to commit":    "shift + r",
 				"Rebase branch onto commit": "r",
 				"Show only my commits":      "shift + m",
+				"Show only commits by user": "shift + u",
 				"Copy commit":               "y",
 			},
 			hide: []string{
