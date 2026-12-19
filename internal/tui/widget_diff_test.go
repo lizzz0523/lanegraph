@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"bytes"
 	"slices"
 	"strings"
 	"testing"
@@ -30,7 +31,7 @@ const sampleMultiHunkRaw = "diff --git a/app.go b/app.go\n" +
 func buildRenderedDiff(raw string, width int) core.Diff {
 	doc := diff.RenderDiff(raw, diff.Options{Width: width})
 	doc.Text = renderANSIDiff(doc.Text)
-	return doc
+	return core.Diff{Document: doc}
 }
 
 // diffRowPos 返回逻辑行 line 在屏幕上的坐标；假定调用前已排版且 line 在当前视口内。
@@ -38,6 +39,44 @@ func diffRowPos(v *diffView, line int) (int, int) {
 	ix, iy, _, _ := v.GetInnerRect()
 	top, _ := v.GetScrollOffset()
 	return ix + 1, iy + line - max(top, 0)
+}
+
+func readRowText(screen tcell.Screen, x, y, width int) string {
+	var b strings.Builder
+	for col := x; col < x+width; col++ {
+		r, _, _, _ := screen.GetContent(col, y)
+		b.WriteRune(r)
+	}
+	return strings.TrimRight(b.String(), " ")
+}
+
+func placeholderRectsByColor(screen tcell.Screen, x, y, width, height int) map[tcell.Color]struct {
+	minX, minY, maxX, maxY, count int
+} {
+	rects := make(map[tcell.Color]struct {
+		minX, minY, maxX, maxY, count int
+	})
+	for row := y; row < y+height; row++ {
+		for col := x; col < x+width; col++ {
+			r, _, st, _ := screen.GetContent(col, row)
+			if r != imagePlaceholder {
+				continue
+			}
+			fg, _, _ := st.Decompose()
+			rect, ok := rects[fg]
+			if !ok {
+				rect = struct{ minX, minY, maxX, maxY, count int }{col, row, col, row, 1}
+			} else {
+				rect.minX = min(rect.minX, col)
+				rect.minY = min(rect.minY, row)
+				rect.maxX = max(rect.maxX, col)
+				rect.maxY = max(rect.maxY, row)
+				rect.count++
+			}
+			rects[fg] = rect
+		}
+	}
+	return rects
 }
 
 func TestDiffViewDrawCacheAndDrawFunc(t *testing.T) {
@@ -344,5 +383,296 @@ func TestDiffViewJumpChange(t *testing.T) {
 	}
 	if dv.hover != -1 {
 		t.Errorf("hover after jumpChange(-1) = %d, want -1", dv.hover)
+	}
+}
+
+func TestDiffViewImagePreviewLayoutsAndInteraction(t *testing.T) {
+	saveAndSetEastAsianWidth(t, false)
+
+	store := newImageStore()
+	store.SetEnabled(true)
+	store.putPrepared(preparedImage{key: "old", png: []byte{1, 2, 3}, width: 64, height: 64})
+	store.putPrepared(preparedImage{key: "new", png: []byte{4, 5, 6}, width: 64, height: 64})
+
+	oldSide := &core.ImageSide{Key: "old", Format: "png", Width: 64, Height: 64, Size: 100}
+	newSide := &core.ImageSide{Key: "new", Format: "png", Width: 64, Height: 64, Size: 200}
+
+	// 用真实带 Rows/Blocks 的文本 diff 建立有效选区，随后切到图片模式，验证守卫确实拦截了交互。
+	textDoc := buildRenderedDiff(sampleMultiHunkRaw, 70)
+	dv := newDiffView()
+	dv.SetImageStore(store)
+	dv.SetDiff(textDoc)
+	dv.SetRect(0, 0, 70, 14)
+	dv.jumpChange(1)
+	if dv.SelectedText() == "" || len(dv.SelectedLines()) == 0 {
+		t.Fatal("precondition: expected non-empty selection on text diff")
+	}
+
+	// 宽屏（>=60）：双图左右并排，验证完整标题、居中占位符矩形和两个不同的 RGB imageID。
+	imgDiff := core.Diff{
+		Document: textDoc.Document,
+		Image:    &core.ImageDiff{Old: oldSide, New: newSide},
+	}
+	dv.SetDiff(imgDiff)
+	// 人为恢复选区坐标，直接测试 diffView.showingImage() 守卫是否生效（否则删守卫也能过）。
+	dv.anchor = textDoc.Blocks[0].ContentStart
+	dv.cursor = textDoc.Blocks[0].ContentStart
+
+	screen := newTestScreen(t, 70, 14)
+	dv.Draw(screen)
+
+	leftW := (70 - 3) / 2
+	rightX := leftW + 3
+	rightW := 70 - 3 - leftW
+	for row := 0; row < 14; row++ {
+		if r, _ := cellAt(screen, leftW+1, row); r != '│' {
+			t.Fatalf("side-by-side separator at (%d,%d) = %q, want '│'", leftW+1, row, r)
+		}
+	}
+	if got := readRowText(screen, 0, 0, leftW); got != "Old · PNG 64×64 · 100 B" {
+		t.Errorf("left header = %q, want %q", got, "Old · PNG 64×64 · 100 B")
+	}
+	if got := readRowText(screen, rightX, 0, rightW); got != "New · PNG 64×64 · 200 B" {
+		t.Errorf("right header = %q, want %q", got, "New · PNG 64×64 · 200 B")
+	}
+	rects := placeholderRectsByColor(screen, 0, 0, 70, 14)
+	if len(rects) != 2 {
+		t.Fatalf("expected 2 distinct imageID rects, got %d: %+v", len(rects), rects)
+	}
+	// 64x64 @ 8x16 cell -> 8x4 cells，分别水平居中在左右槽位、从第 2 行开始。
+	wantLeft := struct{ minX, minY, maxX, maxY, count int }{(leftW - 8) / 2, 2, (leftW-8)/2 + 7, 5, 32}
+	wantRight := struct{ minX, minY, maxX, maxY, count int }{rightX + (rightW-8)/2, 2, rightX + (rightW-8)/2 + 7, 5, 32}
+	if got := rects[imageIDColor(1)]; got != wantLeft {
+		t.Errorf("left placeholder rect = %+v, want %+v", got, wantLeft)
+	}
+	if got := rects[imageIDColor(2)]; got != wantRight {
+		t.Errorf("right placeholder rect = %+v, want %+v", got, wantRight)
+	}
+
+	// 图片模式下：点击仍可聚焦，MouseMove 不触发 hover，jumpChange / SelectedText / SelectedLines 均被拦截。
+	var focus focusTracker
+	consumed, cap := sendMouse(dv, tview.MouseLeftDown, 5, 5, tcell.ButtonPrimary, tcell.ModNone, focus.set)
+	if !consumed || cap != nil || focus.current != dv {
+		t.Errorf("image preview MouseLeftDown = (consumed=%v, cap=%v, current=%v), want (true, nil, dv)", consumed, cap, focus.current)
+	}
+	if consumed, cap = sendMouse(dv, tview.MouseMove, 5, 5, tcell.ButtonNone, tcell.ModNone, focus.set); consumed || cap != nil {
+		t.Errorf("image preview MouseMove = (consumed=%v, cap=%v), want (false, nil)", consumed, cap)
+	}
+	origAnchor, origCursor := dv.anchor, dv.cursor
+	dv.jumpChange(1)
+	if dv.anchor != origAnchor || dv.cursor != origCursor {
+		t.Errorf("image preview jumpChange modified selection from (%d,%d) to (%d,%d)", origAnchor, origCursor, dv.anchor, dv.cursor)
+	}
+	if dv.SelectedText() != "" || len(dv.SelectedLines()) != 0 {
+		t.Errorf("image preview SelectedText/SelectedLines should be empty despite underlying selection")
+	}
+
+	// 窄屏且高度足够（<60 && >=12）：自动切换为上下堆叠，验证两个槽位都有完整标题和占位符网格。
+	dv.SetRect(0, 0, 40, 14)
+	screen = newTestScreen(t, 40, 14)
+	dv.Draw(screen)
+	topH := (14 - 1) / 2
+	if r, _ := cellAt(screen, 0, topH); r != '─' {
+		t.Errorf("narrow stacked separator at (0,%d) = %q, want '─'", topH, r)
+	}
+	if got := readRowText(screen, 0, 0, 40); got != "Old · PNG 64×64 · 100 B" {
+		t.Errorf("stacked top header = %q", got)
+	}
+	if got := readRowText(screen, 0, topH+1, 40); got != "New · PNG 64×64 · 200 B" {
+		t.Errorf("stacked bottom header = %q", got)
+	}
+	if got := placeholderRectsByColor(screen, 0, 0, 40, 14); len(got) != 2 {
+		t.Errorf("stacked view expected 2 distinct imageID rects, got %d", len(got))
+	}
+
+	// 窄屏但高度不足（<60 && <12）：仍保持左右并排。
+	dv.SetRect(0, 0, 40, 10)
+	screen = newTestScreen(t, 40, 10)
+	dv.Draw(screen)
+	if r, _ := cellAt(screen, (40-3)/2+1, 0); r != '│' {
+		t.Errorf("short narrow viewport should stay side-by-side, separator = %q", r)
+	}
+
+	// 单侧 Added / Deleted。
+	dv.SetDiff(core.Diff{Document: diff.Document{Text: "Binary file"}, Image: &core.ImageDiff{New: newSide, Added: true}})
+	dv.SetRect(0, 0, 40, 10)
+	screen = newTestScreen(t, 40, 10)
+	dv.Draw(screen)
+	if got := readRowText(screen, 0, 0, 40); got != "Added · PNG 64×64 · 200 B" {
+		t.Errorf("added header = %q", got)
+	}
+	dv.SetDiff(core.Diff{Document: diff.Document{Text: "Binary file"}, Image: &core.ImageDiff{Old: oldSide, Deleted: true}})
+	screen = newTestScreen(t, 40, 10)
+	dv.Draw(screen)
+	if got := readRowText(screen, 0, 0, 40); got != "Deleted · PNG 64×64 · 100 B" {
+		t.Errorf("deleted header = %q", got)
+	}
+	// 修改文件只有一侧是图片时不能标成 Added / Deleted。
+	dv.SetDiff(core.Diff{Document: diff.Document{Text: "Binary file"}, Image: &core.ImageDiff{New: newSide}})
+	screen = newTestScreen(t, 40, 10)
+	dv.Draw(screen)
+	if got := readRowText(screen, 0, 0, 40); got != "New · PNG 64×64 · 200 B" {
+		t.Errorf("modified new-only header = %q", got)
+	}
+	dv.SetDiff(core.Diff{Document: diff.Document{Text: "Binary file"}, Image: &core.ImageDiff{Old: oldSide}})
+	screen = newTestScreen(t, 40, 10)
+	dv.Draw(screen)
+	if got := readRowText(screen, 0, 0, 40); got != "Old · PNG 64×64 · 100 B" {
+		t.Errorf("modified old-only header = %q", got)
+	}
+
+	// 视口过小（< 4x2 可用空间）：回退文本摘要，且 showingImage() 返回 false。
+	dv.SetDiff(imgDiff)
+	dv.anchor = textDoc.Blocks[0].ContentStart
+	dv.cursor = textDoc.Blocks[0].ContentStart
+	dv.SetRect(0, 0, 20, 3)
+	screen = newTestScreen(t, 20, 3)
+	dv.Draw(screen)
+	if dv.showingImage() {
+		t.Error("tiny viewport should not report showingImage() == true")
+	}
+	if dv.SelectedText() == "" {
+		t.Error("tiny viewport text fallback should restore SelectedText()")
+	}
+
+	// 双图单侧未就绪（Old 就绪、New 缺失）：Active() == false，且不得泄漏上传 Old 到 store.pending。
+	freshStore := newImageStore()
+	freshStore.SetEnabled(true)
+	freshStore.putPrepared(preparedImage{key: "old", png: []byte{1, 2, 3}, width: 64, height: 64})
+	dv.SetImageStore(freshStore)
+	dv.SetDiff(core.Diff{Document: diff.Document{Text: "Binary file"}, Image: &core.ImageDiff{Old: oldSide, New: newSide}})
+	dv.SetRect(0, 0, 70, 14)
+	screen = newTestScreen(t, 70, 14)
+	dv.Draw(screen)
+	if dv.image.Active() {
+		t.Error("half-ready image diff should not report Active()")
+	}
+	var leaked bytes.Buffer
+	freshStore.Flush(&leaked)
+	if leaked.Len() != 0 {
+		t.Errorf("half-ready image diff leaked upload to pending: %q", leaked.String())
+	}
+	if got := readRowText(screen, 0, 0, 20); got != "Binary file" {
+		t.Errorf("half-ready fallback = %q, want 'Binary file'", got)
+	}
+
+	// SetText 退出图片模式。
+	dv.SetImageStore(store)
+	dv.SetDiff(imgDiff)
+	if !dv.image.Active() {
+		t.Fatal("expected image active before SetText")
+	}
+	dv.SetText("plain text")
+	if dv.image.Active() {
+		t.Error("SetText should clear image preview state")
+	}
+
+	// store 禁用时回退到文本摘要。
+	store.SetEnabled(false)
+	dv.SetDiff(core.Diff{Document: diff.Document{Text: "Binary file"}, Image: &core.ImageDiff{New: newSide}})
+	dv.SetRect(0, 0, 40, 10)
+	screen = newTestScreen(t, 40, 10)
+	dv.Draw(screen)
+	if got := readRowText(screen, 0, 0, 20); got != "Binary file" {
+		t.Errorf("disabled store fallback = %q, want 'Binary file'", got)
+	}
+}
+
+func TestFitImageCells(t *testing.T) {
+	tests := []struct {
+		name               string
+		imgW, imgH         int
+		maxCols, maxRows   int
+		cellW, cellH       float64
+		wantCols, wantRows int
+	}{
+		{"invalid_zero", 0, 10, 20, 10, 8, 16, 0, 0},
+		{"small_no_upscale", 32, 32, 40, 20, 8, 16, 4, 2},
+		{"landscape_fit_width", 1600, 800, 40, 40, 8, 16, 40, 10},
+		{"portrait_fit_height", 800, 1600, 40, 20, 8, 16, 20, 20},
+		{"custom_cell_ratio", 200, 200, 40, 40, 10, 10, 20, 20},
+		{"tall_terminal_clamps_preserving_aspect", 2000, 4000, 200, 200, 8, 16, 129, 129},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cols, rows := fitImageCells(tt.imgW, tt.imgH, tt.maxCols, tt.maxRows, tt.cellW, tt.cellH)
+			if cols != tt.wantCols || rows != tt.wantRows {
+				t.Errorf("fitImageCells() = (%d, %d), want (%d, %d)", cols, rows, tt.wantCols, tt.wantRows)
+			}
+		})
+	}
+}
+
+func TestDrawImagePlaceholder(t *testing.T) {
+	saveAndSetEastAsianWidth(t, false)
+
+	screen := newTestScreen(t, 10, 5)
+	const id uint32 = 0x010203
+	drawImagePlaceholder(screen, 2, 1, 4, 2, id, colorPanel.cell)
+
+	wantFG := tcell.NewRGBColor(0x01, 0x02, 0x03)
+	for r := 0; r < 2; r++ {
+		main0, comb0, style0, _ := screen.GetContent(2, 1+r)
+		if main0 != imagePlaceholder {
+			t.Errorf("col0 row%d main = %U, want %U", r, main0, imagePlaceholder)
+		}
+		wantComb := []rune{imageDiacritics[r], imageDiacritics[0]}
+		if !slices.Equal(comb0, wantComb) {
+			t.Errorf("col0 row%d comb = %v, want %v", r, comb0, wantComb)
+		}
+		fg, bg, _ := style0.Decompose()
+		if fg != wantFG || bg != colorPanel.cell {
+			t.Errorf("col0 row%d style = (fg=%v, bg=%v), want (%v, %v)", r, fg, bg, wantFG, colorPanel.cell)
+		}
+
+		for c := 1; c < 4; c++ {
+			mainc, combc, stylec, _ := screen.GetContent(2+c, 1+r)
+			if mainc != imagePlaceholder || len(combc) != 0 {
+				t.Errorf("col%d row%d = (%U, %v), want (%U, empty)", c, r, mainc, combc, imagePlaceholder)
+			}
+			fg, bg, _ := stylec.Decompose()
+			if fg != wantFG || bg != colorPanel.cell {
+				t.Errorf("col%d row%d style = (fg=%v, bg=%v), want (%v, %v)", c, r, fg, bg, wantFG, colorPanel.cell)
+			}
+		}
+	}
+}
+
+func TestDiffViewShowingImageTracksActualDraw(t *testing.T) {
+	saveAndSetEastAsianWidth(t, false)
+
+	store := newImageStore()
+	store.SetEnabled(true)
+	store.putPrepared(preparedImage{key: "old", png: []byte{1, 2, 3}, width: 64, height: 64})
+	store.putPrepared(preparedImage{key: "new", png: []byte{4, 5, 6}, width: 64, height: 64})
+	sides := &core.ImageDiff{
+		Old: &core.ImageSide{Key: "old", Format: "png", Width: 64, Height: 64},
+		New: &core.ImageSide{Key: "new", Format: "png", Width: 64, Height: 64},
+	}
+
+	dv := newDiffView()
+	dv.SetImageStore(store)
+	dv.SetDiff(core.Diff{Document: diff.Document{Text: "Binary file"}, Image: sides})
+
+	// 零宽视口下 drawContent 会回退文本，showingImage 必须与实际绘制一致。
+	dv.SetRect(0, 0, 0, 10)
+	screen := newTestScreen(t, 40, 10)
+	dv.Draw(screen)
+	if dv.showingImage() {
+		t.Error("zero-width rect must fall back to text and report showingImage() == false")
+	}
+
+	dv.SetRect(0, 0, 70, 14)
+	screen = newTestScreen(t, 70, 14)
+	dv.Draw(screen)
+	if !dv.showingImage() {
+		t.Error("image diff drawn at 70x14 should report showingImage() == true")
+	}
+
+	// SetText 后即使还没重绘，也不能继续按图片模式拦截交互。
+	dv.SetText("plain text")
+	if dv.showingImage() {
+		t.Error("SetText must clear showingImage() before next draw")
 	}
 }

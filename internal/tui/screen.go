@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/mattn/go-runewidth"
 	"github.com/rivo/tview"
 )
 
@@ -33,6 +34,8 @@ type tuiScreen struct {
 
 	bgMu     sync.Mutex
 	bgSynced atomic.Bool // 是否已向终端同步画布背景色，避免重复恢复或向已关闭的 tty 写入
+
+	images *imageStore // KGP 图片预览显存与协议序列缓冲；nil 表示禁用
 }
 
 // Init 在初始化后开启焦点上报并同步终端背景色：tview 对预设的 screen 只会补开鼠标和粘贴。
@@ -42,28 +45,86 @@ func (s *tuiScreen) Init() error {
 	}
 	s.Screen.EnableFocus()
 	s.syncBackground()
+	s.initImages()
 	return nil
 }
 
-// Suspend 在挂起释放 tty 前恢复终端原始背景色。
+// Suspend 在挂起释放 tty 前恢复终端原始背景色并清理 KGP 显存。
 func (s *tuiScreen) Suspend() error {
+	s.resetImages()
 	s.resetBackground()
 	return s.Screen.Suspend()
 }
 
-// Resume 在恢复占用 tty 后重新同步终端背景色。
+// Resume 在恢复占用 tty 后重新同步终端背景色并刷新单元格像素比例。
 func (s *tuiScreen) Resume() error {
 	if err := s.Screen.Resume(); err != nil {
 		return err
 	}
 	s.syncBackground()
+	if s.images != nil && s.images.Enabled() {
+		s.images.RefreshCellSize()
+	}
 	return nil
 }
 
-// Fini 在关闭 tty 前恢复终端原始背景色。
+// Fini 在关闭 tty 前恢复终端原始背景色并清理 KGP 显存。
 func (s *tuiScreen) Fini() {
+	s.resetImages()
 	s.resetBackground()
 	s.Screen.Fini()
+}
+
+// setImages 在 screen 初始化后挂载 imageStore 并立即检测启用状态。
+func (s *tuiScreen) setImages(images *imageStore) {
+	s.images = images
+	s.initImages()
+}
+
+// initImages 按当前 screen 色彩能力与环境变量初始化 KGP 图片预览开关。
+func (s *tuiScreen) initImages() {
+	if s.images == nil {
+		return
+	}
+	enabled := supportsImagePreview(s.Screen.Colors())
+	s.images.SetEnabled(enabled)
+	if enabled {
+		s.images.RefreshCellSize()
+		// U+10EEEE 在 go-runewidth 中属于 ambiguous；中文 locale 下会被算成 2 列宽，
+		// 导致 tcell 跳过奇数列占位符。与现代终端实际单宽行为对齐。
+		runewidth.DefaultCondition.EastAsianWidth = false
+		runewidth.EastAsianWidth = false
+	}
+}
+
+// flushImages 在整屏刷新前把待发送的 KGP 控制序列写入 tty，
+// 保证终端收到 U+10EEEE 占位符时对应的 imageID 和虚拟放置已就绪。
+func (s *tuiScreen) flushImages() {
+	if s.images == nil || !s.images.Enabled() {
+		return
+	}
+	s.bgMu.Lock()
+	defer s.bgMu.Unlock()
+	tty, ok := s.Screen.Tty()
+	if !ok || tty == nil {
+		return
+	}
+	s.images.Flush(tty)
+}
+
+// resetImages 在释放 tty 前清理终端已上传的 KGP 图片；未上传过图片时不输出任何序列。
+func (s *tuiScreen) resetImages() {
+	if s.images == nil {
+		return
+	}
+	s.bgMu.Lock()
+	defer s.bgMu.Unlock()
+	tty, ok := s.Screen.Tty()
+	if !ok || tty == nil {
+		s.images.Reset(nil)
+		return
+	}
+	s.images.Reset(tty)
 }
 
 // syncBackground 通过 OSC 11 把终端默认背景色同步为画布色，
@@ -123,11 +184,18 @@ func (s *tuiScreen) GetContent(x, y int) (rune, []rune, tcell.Style, int) {
 	return primary, combining, style, width
 }
 
-// PollEvent 把焦点事件转给 onFocus；事件照常返回，tview 会忽略它。
+// PollEvent 把焦点事件转给 onFocus；窗口缩放时刷新单元格像素比例。事件照常返回。
 func (s *tuiScreen) PollEvent() tcell.Event {
 	event := s.Screen.PollEvent()
-	if focus, ok := event.(*tcell.EventFocus); ok && s.onFocus != nil {
-		s.onFocus(focus.Focused)
+	switch ev := event.(type) {
+	case *tcell.EventFocus:
+		if s.onFocus != nil {
+			s.onFocus(ev.Focused)
+		}
+	case *tcell.EventResize:
+		if s.images != nil && s.images.Enabled() {
+			s.images.RefreshCellSize()
+		}
 	}
 	return event
 }
@@ -161,6 +229,7 @@ func (s *tuiScreen) Show() {
 		s.skipped = false
 		return
 	}
+	s.flushImages()
 	if s.onFrame == nil {
 		s.Screen.Show()
 		return

@@ -1,18 +1,25 @@
 package tui
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lizzz0523/lanegraph/internal/core"
+	"github.com/lizzz0523/lanegraph/internal/diff"
 
 	"github.com/rivo/tview"
 )
 
 func TestRenderANSIDiffStateMachine(t *testing.T) {
 	boom := errors.New("diff failed")
-	if _, err := renderDiff(core.Diff{}, boom); !errors.Is(err, boom) {
+	if _, err := renderDiff(context.Background(), nil, core.Diff{}, boom); !errors.Is(err, boom) {
 		t.Errorf("renderDiff error = %v, want boom", err)
 	}
 
@@ -53,8 +60,78 @@ func TestRenderANSIDiffStateMachine(t *testing.T) {
 		t.Errorf("empty SGR reset = %q, want [-:-:BDIUR]", s.colorTag())
 	}
 
-	doc, err := renderDiff(core.Diff{Text: "\x1b[32m+ok\x1b[0m\n"}, nil)
+	doc, err := renderDiff(context.Background(), nil, core.Diff{Document: diff.Document{Text: "\x1b[32m+ok\x1b[0m\n"}}, nil)
 	if err != nil || !strings.Contains(doc.Text, "[#008000:-:BDIUR]+ok") {
 		t.Errorf("renderDiff = (%+v, %v)", doc, err)
+	}
+}
+
+func TestBuildImagePanes(t *testing.T) {
+	oldSide := &core.ImageSide{Key: "old", Format: "png", Width: 10, Height: 8, Size: 100}
+	newSide := &core.ImageSide{Key: "new", Format: "jpeg", Width: 20, Height: 16, Size: 2048}
+
+	if got := buildImagePanes(nil); got != nil {
+		t.Fatalf("nil = %+v, want nil", got)
+	}
+	if got := buildImagePanes(&core.ImageDiff{}); got != nil {
+		t.Fatalf("empty = %+v, want nil", got)
+	}
+
+	both := buildImagePanes(&core.ImageDiff{Old: oldSide, New: newSide})
+	if len(both) != 2 || both[0].label != "Old" || both[0].labelColor != colorDanger.cell ||
+		both[1].label != "New" || both[1].labelColor != colorSuccess.cell ||
+		both[0].meta != "PNG 10×8 · 100 B" || both[1].meta != "JPEG 20×16 · 2.0 KiB" {
+		t.Errorf("both = %+v", both)
+	}
+
+	added := buildImagePanes(&core.ImageDiff{New: newSide, Added: true})
+	if len(added) != 1 || added[0].label != "Added" || added[0].labelColor != colorSuccess.cell || added[0].key != "new" {
+		t.Errorf("added = %+v", added)
+	}
+
+	deleted := buildImagePanes(&core.ImageDiff{Old: oldSide, Deleted: true})
+	if len(deleted) != 1 || deleted[0].label != "Deleted" || deleted[0].labelColor != colorDanger.cell || deleted[0].key != "old" {
+		t.Errorf("deleted = %+v", deleted)
+	}
+
+	// 修改文件只有一侧是图片时不能误标为 Added / Deleted。
+	modifiedNew := buildImagePanes(&core.ImageDiff{New: newSide})
+	if len(modifiedNew) != 1 || modifiedNew[0].label != "New" || modifiedNew[0].labelColor != colorSuccess.cell {
+		t.Errorf("modified new-only = %+v", modifiedNew)
+	}
+	modifiedOld := buildImagePanes(&core.ImageDiff{Old: oldSide})
+	if len(modifiedOld) != 1 || modifiedOld[0].label != "Old" || modifiedOld[0].labelColor != colorDanger.cell {
+		t.Errorf("modified old-only = %+v", modifiedOld)
+	}
+}
+
+func TestRenderDiffPreparesImages(t *testing.T) {
+	dir := t.TempDir()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.png"), buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	side := &core.ImageSide{Repo: dir, Worktree: "a.png", Key: "img-a", Format: "png", Width: 4, Height: 4, Size: int64(buf.Len())}
+	raw := core.Diff{Document: diff.Document{Text: "Binary file"}, Image: &core.ImageDiff{New: side}}
+
+	// images 为 nil 或未启用时不应触发 Prepare。
+	store := newImageStore()
+	if _, err := renderDiff(context.Background(), store, raw, nil); err != nil {
+		t.Fatalf("renderDiff disabled: %v", err)
+	}
+	if store.Has("img-a") {
+		t.Error("disabled image store should not prepare image")
+	}
+
+	// 启用后应在返回前完成 Prepare。
+	store.SetEnabled(true)
+	if _, err := renderDiff(context.Background(), store, raw, nil); err != nil {
+		t.Fatalf("renderDiff enabled: %v", err)
+	}
+	if !store.Has("img-a") {
+		t.Error("enabled image store should have prepared img-a")
 	}
 }

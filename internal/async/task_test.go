@@ -972,3 +972,54 @@ func TestTaskEmptyKey(t *testing.T) {
 		t.Errorf("Run calls = %d, want 1", got)
 	}
 }
+
+func TestTaskValidInvalidatesCache(t *testing.T) {
+	var runs atomic.Int64
+	var valid atomic.Bool
+	valid.Store(true)
+	rec := newRecorder[string, string](false)
+	task := New(Config[string, string]{
+		Key: stringKey,
+		Run: func(_ context.Context, arg string) (string, error) {
+			n := runs.Add(1)
+			return arg + ":" + string(rune('0'+n)), nil
+		},
+		Valid: func(string) bool {
+			return valid.Load()
+		},
+		OnResult: rec.onResult,
+	})
+	cleanupTask(t, task)
+
+	task.Execute("a")
+	if ev := waitResult(t, rec); ev.value != "a:1" {
+		t.Fatalf("first result = %+v, want a:1", ev)
+	}
+
+	// 缓存有效时切换到 b 再切回 a，应直接命中缓存不重跑 Run。
+	task.Execute("b")
+	if ev := waitResult(t, rec); ev.value != "b:2" {
+		t.Fatalf("b result = %+v, want b:2", ev)
+	}
+	task.Execute("a")
+	if ev := waitResult(t, rec); ev.value != "a:1" {
+		t.Fatalf("valid cache hit value = %+v, want a:1", ev)
+	}
+	if got := runs.Load(); got != 2 {
+		t.Fatalf("valid cache hit should not rerun; runs = %d, want 2", got)
+	}
+
+	// 缓存失效时，无论切换回来还是重复 Execute 当前 key，都必须重新执行 Run。
+	valid.Store(false)
+	task.Execute("a")
+	if ev := waitResult(t, rec); ev.value != "a:3" {
+		t.Fatalf("invalidated same-key rerun = %+v, want a:3", ev)
+	}
+	task.Execute("b")
+	if ev := waitResult(t, rec); ev.value != "b:4" {
+		t.Fatalf("invalidated switch-back rerun = %+v, want b:4", ev)
+	}
+	if got := runs.Load(); got != 4 {
+		t.Errorf("total Run calls = %d, want 4", got)
+	}
+}

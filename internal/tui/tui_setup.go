@@ -816,6 +816,19 @@ func (t *TUI) setupNotify(screen *tuiScreen) {
 	t.notify.start()
 }
 
+// setupImages 绑定终端 screen 和 diff 面板，管理 KGP 图片缓存与协议序列。
+func (t *TUI) setupImages(screen *tuiScreen) {
+	images := newImageStore()
+	screen.setImages(images)
+	t.images = images
+	if t.fileDiff != nil {
+		t.fileDiff.SetImageStore(images)
+	}
+	if t.changeDiff != nil {
+		t.changeDiff.SetImageStore(images)
+	}
+}
+
 // setupClipboard 绑定终端 screen，后续按键复制时通过它写入系统剪贴板。
 func (t *TUI) setupClipboard(screen tcell.Screen) {
 	t.clipboard = &clipboard{screen: screen}

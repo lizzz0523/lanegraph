@@ -9,6 +9,8 @@ import (
 type Config[T, K any] struct {
 	Key func(K) string
 	Run func(context.Context, K) (T, error)
+	// Valid 可选：检查命中的缓存结果是否仍然有效；返回 false 时视为未命中并重新执行。
+	Valid func(T) bool
 	// Post 把闭包投递到 UI 线程，只能由后台 goroutine 调用。
 	Post      func(func())      // 为 nil 时 OnResult 在后台 goroutine 调用
 	OnRunning func(K)           // UI 线程
@@ -98,18 +100,22 @@ func (t *Task[T, K]) Execute(arg K) {
 	}
 	// 只有非空闲槽位才可能已有请求；key 允许为空，不能用作哨兵。
 	if t.slot.phase != phaseIdle && key == t.slot.key && !t.cfg.NoCache {
+		stale := false
 		if cached, ok := t.cache.Get(key); ok {
-			if t.slot.phase == phaseShown {
+			if t.validLocked(cached) {
+				if t.slot.phase == phaseShown {
+					t.mu.Unlock()
+					return
+				}
+				t.slot.phase = phaseShown
 				t.mu.Unlock()
+				t.result(arg, cached)
 				return
 			}
-			t.slot.phase = phaseShown
-			t.mu.Unlock()
-			t.result(arg, cached)
-			return
+			stale = true
 		}
-		// 没有缓存：只有上次请求失败才重试，执行中/空闲直接返回。
-		if t.slot.phase != phaseFailed {
+		// 没有缓存：只有上次请求失败或缓存已失效才重试，执行中/空闲直接返回。
+		if t.slot.phase != phaseFailed && !stale {
 			t.mu.Unlock()
 			return
 		}
@@ -123,6 +129,9 @@ func (t *Task[T, K]) Execute(arg K) {
 	cancel := t.slot.cancel
 	t.slot.cancel = nil
 	cached, ok := t.cache.Get(key)
+	if ok && !t.validLocked(cached) {
+		ok = false
+	}
 	if ok {
 		t.slot.phase = phaseShown
 	}
@@ -186,6 +195,13 @@ func (t *Task[T, K]) Wait() {
 	t.loopWG.Wait()
 }
 
+func (t *Task[T, K]) validLocked(cached entry[T]) bool {
+	if cached.err != nil || t.cfg.Valid == nil {
+		return true
+	}
+	return t.cfg.Valid(cached.value)
+}
+
 // resetLocked 让当前槽位失效，并让在途结果的 seq 过期。
 func (t *Task[T, K]) resetLocked() {
 	t.slot.key = ""
@@ -247,7 +263,7 @@ func (t *Task[T, K]) loop() {
 			t.mu.Unlock()
 			continue
 		}
-		if cached, ok := t.cache.Get(key); ok {
+		if cached, ok := t.cache.Get(key); ok && t.validLocked(cached) {
 			t.mu.Unlock()
 			t.deliver(arg, key, seq, cached)
 			continue

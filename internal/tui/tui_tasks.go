@@ -59,7 +59,11 @@ func (t *TUI) setupTasks() {
 			return fmt.Sprintf("%s\x00%s\x00%s\x00%s", req.commit.Hash, compareKey(req.compare), req.change.Path, req.options)
 		},
 		Run: func(ctx context.Context, req diffRequest) (core.Diff, error) {
-			return renderDiff(core.GitFileDiff(ctx, req.repo.Path, req.commit, req.compare, req.change, req.options))
+			diff, err := core.GitFileDiff(ctx, req.repo.Path, req.commit, req.compare, req.change, req.options)
+			return renderDiff(ctx, t.images, diff, err)
+		},
+		Valid: func(diff core.Diff) bool {
+			return t.images == nil || !t.images.Enabled() || t.images.ReadyOrFailed(diff.Image)
 		},
 		Post:      post,
 		OnRunning: t.showFileDiffRunning,
@@ -82,7 +86,11 @@ func (t *TUI) setupTasks() {
 			return fmt.Sprintf("%d\x00%s\x00%s", req.change.Scope, req.change.Path, req.options)
 		},
 		Run: func(ctx context.Context, req localDiffRequest) (core.Diff, error) {
-			return renderDiff(core.GitLocalFileDiff(ctx, req.repo.Path, req.change, req.options))
+			diff, err := core.GitLocalFileDiff(ctx, req.repo.Path, req.change, req.options)
+			return renderDiff(ctx, t.images, diff, err)
+		},
+		Valid: func(diff core.Diff) bool {
+			return t.images == nil || !t.images.Enabled() || t.images.ReadyOrFailed(diff.Image)
 		},
 		Post:      post,
 		OnRunning: t.showLocalDiffRunning,
@@ -104,7 +112,11 @@ func (t *TUI) setupTasks() {
 			return fmt.Sprintf("%s\x00%s\x00%s", req.commit.Hash, req.change.Path, req.options)
 		},
 		Run: func(ctx context.Context, req historyDiffRequest) (core.Diff, error) {
-			return renderDiff(core.GitFileDiff(ctx, req.repo.Path, req.commit, nil, req.change, req.options))
+			diff, err := core.GitFileDiff(ctx, req.repo.Path, req.commit, nil, req.change, req.options)
+			return renderDiff(ctx, t.images, diff, err)
+		},
+		Valid: func(diff core.Diff) bool {
+			return t.images == nil || !t.images.Enabled() || t.images.ReadyOrFailed(diff.Image)
 		},
 		Post:      post,
 		OnRunning: t.showHistoryDiffRunning,

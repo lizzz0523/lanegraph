@@ -438,7 +438,12 @@ func (b *backdropView) Draw(screen tcell.Screen) {
 	for row := y; row < y+height; row++ {
 		for col := x; col < x+width; {
 			mainc, combc, _, cellWidth := screen.GetContent(col, row)
-			screen.SetContent(col, row, mainc, combc, backdropDimStyle)
+			if mainc == imagePlaceholder {
+				// 占位符前景色编码了 imageID，改写为暗灰样式会破坏 ID，直接替换为空格以遮挡底层图片。
+				screen.SetContent(col, row, ' ', nil, backdropDimStyle)
+			} else {
+				screen.SetContent(col, row, mainc, combc, backdropDimStyle)
+			}
 			for i := 1; i < cellWidth && col+i < x+width; i++ {
 				screen.SetContent(col+i, row, ' ', nil, backdropDimStyle)
 			}

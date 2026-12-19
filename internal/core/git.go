@@ -2081,8 +2081,12 @@ func gitApplyPatch(ctx context.Context, repo, patch string, cached, reverse, che
 
 // MARK: diff
 
-// Diff 是渲染后的 diff：Text 用于展示，Rows 和 Blocks 保存行级结构。
-type Diff = diff.Document
+// Diff 是渲染后的 diff：内嵌 diff.Document 供文本展示与选区操作，
+// Image 非 nil 时表示该二进制文件至少一侧是可预览图片。
+type Diff struct {
+	diff.Document
+	Image *ImageDiff
+}
 
 // Block 是一个 hunk 在渲染文本中的行范围。
 type Block = diff.Block
@@ -2137,7 +2141,7 @@ func GitFileDiff(ctx context.Context, repo string, commit Commit, compare *Commi
 	}
 	if isBinaryDiff(diff) {
 		oldSide, newSide := commitBinarySides(commit, compare, change)
-		return Diff{Text: binaryDiffSummary(ctx, repo, change, oldSide, newSide)}, nil
+		return binaryDiff(ctx, repo, change, oldSide, newSide), nil
 	}
 	return colorizeDiff(diff, options)
 }
@@ -2168,7 +2172,7 @@ func GitLocalFileDiff(ctx context.Context, repo string, change FileChange, optio
 	}
 	if isBinaryDiff(diff) {
 		oldSide, newSide := localBinarySides(change)
-		return Diff{Text: binaryDiffSummary(ctx, repo, change, oldSide, newSide)}, nil
+		return binaryDiff(ctx, repo, change, oldSide, newSide), nil
 	}
 	return colorizeDiff(diff, options)
 }

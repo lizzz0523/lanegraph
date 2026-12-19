@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/lizzz0523/lanegraph/internal/core"
+
 	"github.com/gdamore/tcell/v2"
+	"github.com/mattn/go-runewidth"
 	"github.com/rivo/tview"
 )
 
@@ -41,6 +45,7 @@ type stubScreen struct {
 	resumeErr    error
 	focusEnabled bool
 	showCount    int
+	onShow       func()
 	events       []tcell.Event
 	finiOnce     sync.Once
 }
@@ -90,6 +95,9 @@ func (s *stubScreen) Fini() {
 }
 
 func (s *stubScreen) Show() {
+	if s.onShow != nil {
+		s.onShow()
+	}
 	s.showCount++
 	s.SimulationScreen.Show()
 }
@@ -120,6 +128,18 @@ func newStubScreen(t *testing.T, colors int) (*stubScreen, *stubTty) {
 	}
 	t.Cleanup(stub.Fini)
 	return stub, tty
+}
+
+func saveAndSetEastAsianWidth(t *testing.T, val bool) {
+	t.Helper()
+	origCond := runewidth.DefaultCondition.EastAsianWidth
+	origPkg := runewidth.EastAsianWidth
+	runewidth.DefaultCondition.EastAsianWidth = val
+	runewidth.EastAsianWidth = val
+	t.Cleanup(func() {
+		runewidth.DefaultCondition.EastAsianWidth = origCond
+		runewidth.EastAsianWidth = origPkg
+	})
 }
 
 func TestTUIScreenLifecycleAndBackgroundSync(t *testing.T) {
@@ -418,5 +438,147 @@ func TestTUIScreenThrottleAndCatchupFrame(t *testing.T) {
 	mu.Unlock()
 	if finalFrames != framesBefore+1 {
 		t.Errorf("onFrame called after cleared: got %d, want %d", finalFrames, framesBefore+1)
+	}
+}
+
+func TestTUIScreenImageFlushAndReset(t *testing.T) {
+	t.Setenv("TERM_PROGRAM", "ghostty")
+	t.Setenv("TMUX", "")
+	t.Setenv("STY", "")
+	saveAndSetEastAsianWidth(t, true)
+
+	stub, tty := newStubScreen(t, 1<<24)
+	store := newImageStore()
+	ts := &tuiScreen{Screen: stub, images: store}
+
+	if err := ts.Init(); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	if !store.Enabled() {
+		t.Fatal("expected image store enabled under ghostty truecolor")
+	}
+	// Init 必须把 EastAsianWidth 置为 false，防止 U+10EEEE 被当成宽字符导致占位符跳列。
+	if runewidth.DefaultCondition.EastAsianWidth || runewidth.EastAsianWidth {
+		t.Errorf("EastAsianWidth not disabled by Init: cond=%v pkg=%v", runewidth.DefaultCondition.EastAsianWidth, runewidth.EastAsianWidth)
+	}
+	if w := runewidth.RuneWidth(imagePlaceholder); w != 1 {
+		t.Errorf("RuneWidth(U+10EEEE) after Init = %d, want 1", w)
+	}
+
+	// 入队图片后，断言 KGP 序列是在 Screen.Show() 执行【之前】写入 tty 的。
+	store.putPrepared(preparedImage{key: "k", png: []byte{1, 2, 3, 4}, width: 2, height: 2})
+	if _, ok := store.EnsurePlacement("k", 2, 2); !ok {
+		t.Fatal("EnsurePlacement failed")
+	}
+	tty.buf.Reset()
+	var seenBeforeShow string
+	stub.onShow = func() {
+		seenBeforeShow = tty.buf.String()
+	}
+	ts.Show()
+	stub.onShow = nil
+	if stub.showCount != 1 {
+		t.Fatalf("showCount = %d, want 1", stub.showCount)
+	}
+	if !strings.HasPrefix(seenBeforeShow, "\x1b_Ga=t,f=100,t=d,i=1,q=2,m=0;") || !strings.Contains(seenBeforeShow, "\x1b_Ga=p,U=1,i=1,p=1,c=2,r=2,q=2\x1b\\") {
+		t.Fatalf("tty contents before Screen.Show() = %q, want upload+placement", seenBeforeShow)
+	}
+
+	// skipped == true 时 Show() 不得提前刷出 pending KGP 序列。
+	if _, ok := store.EnsurePlacement("k", 4, 4); !ok {
+		t.Fatal("resized EnsurePlacement failed")
+	}
+	tty.buf.Reset()
+	ts.skipped = true
+	ts.Show()
+	if tty.buf.Len() != 0 {
+		t.Errorf("skipped Show() flushed tty = %q, want empty", tty.buf.String())
+	}
+
+	// Suspend 发送 d=A + OSC 111；Resume 后重新 EnsurePlacement 从 prepared 缓存重传。
+	tty.buf.Reset()
+	if err := ts.Suspend(); err != nil {
+		t.Fatalf("Suspend: %v", err)
+	}
+	if got := tty.buf.String(); got != "\x1b_Ga=d,d=A,q=2\x1b\\\x1b]111\x1b\\" {
+		t.Errorf("Suspend tty = %q, want delete-all + OSC 111", got)
+	}
+	if err := ts.Resume(); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	if _, ok := store.EnsurePlacement("k", 3, 3); !ok {
+		t.Fatal("EnsurePlacement after Resume failed (prepared cache lost?)")
+	}
+	tty.buf.Reset()
+	ts.Show()
+	if got := tty.buf.String(); !strings.Contains(got, "a=t,f=100,t=d,") {
+		t.Errorf("after Resume Show did not re-upload PNG: %q", got)
+	}
+
+	// Fini 发送 d=A + OSC 111；重复调用 Fini 幂等且不再向已关闭 tty 写入。
+	tty.buf.Reset()
+	ts.Fini()
+	if got := tty.buf.String(); got != "\x1b_Ga=d,d=A,q=2\x1b\\\x1b]111\x1b\\" {
+		t.Errorf("first Fini tty = %q, want delete-all + OSC 111", got)
+	}
+	tty.buf.Reset()
+	ts.Fini()
+	if tty.writeAfterClose || tty.buf.Len() != 0 {
+		t.Errorf("second Fini writeAfterClose=%v tty=%q, want false and empty", tty.writeAfterClose, tty.buf.String())
+	}
+}
+
+func TestTUIScreenSetImagesAfterInit(t *testing.T) {
+	t.Setenv("TERM_PROGRAM", "ghostty")
+	t.Setenv("TMUX", "")
+	t.Setenv("STY", "")
+	saveAndSetEastAsianWidth(t, true)
+
+	stub, tty := newStubScreen(t, 1<<24)
+	app := tview.NewApplication()
+	ts := &tuiScreen{Screen: stub, app: app}
+	state := core.State{}
+	session := core.NewSession(false)
+	tu := New(&state, &session)
+	tu.app = app
+
+	// 真实生产启动顺序：SetScreen（同步调用 Init）-> setupUI -> setupImages -> openHistory。
+	app.SetScreen(ts)
+	tu.root = tu.setupUI().(*tview.Pages)
+	tu.setupTasks()
+	t.Cleanup(tu.tasks.close)
+	tu.setupImages(ts)
+
+	if tu.images == nil || !tu.images.Enabled() {
+		t.Fatal("expected tu.images enabled after real SetScreen -> setupUI -> setupImages sequence")
+	}
+	if tu.fileDiff.image.store != tu.images || tu.changeDiff.image.store != tu.images {
+		t.Fatal("fileDiff and changeDiff must share tu.images")
+	}
+	node := tview.NewTreeNode("pic.png").SetReference(core.FileChange{Path: "pic.png"})
+	tu.openHistory(node)
+	t.Cleanup(tu.closeHistory)
+	if tu.historyView == nil || tu.historyView.diff.image.store != tu.images {
+		t.Fatal("historyView.diff must share tu.images")
+	}
+
+	tu.images.putPrepared(preparedImage{key: "late", png: []byte{1, 2, 3, 4}, width: 2, height: 2})
+	if _, ok := tu.images.EnsurePlacement("late", 2, 2); !ok {
+		t.Fatal("EnsurePlacement failed")
+	}
+	tty.buf.Reset()
+	var seenBeforeShow string
+	stub.onShow = func() { seenBeforeShow = tty.buf.String() }
+	ts.Show()
+	stub.onShow = nil
+	if !strings.HasPrefix(seenBeforeShow, "\x1b_Ga=t,f=100,t=d,") {
+		t.Errorf("Show did not flush KGP sequence before Screen.Show() after real setup: %q", seenBeforeShow)
+	}
+	tty.buf.Reset()
+	if err := ts.Suspend(); err != nil {
+		t.Fatalf("Suspend: %v", err)
+	}
+	if got := tty.buf.String(); got != "\x1b_Ga=d,d=A,q=2\x1b\\\x1b]111\x1b\\" {
+		t.Errorf("Suspend tty = %q, want delete-all + OSC 111", got)
 	}
 }

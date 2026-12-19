@@ -6,6 +6,7 @@ import (
 	"github.com/lizzz0523/lanegraph/internal/core"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/mattn/go-runewidth"
 	"github.com/rivo/tview"
 )
 
@@ -145,6 +146,29 @@ func TestFixWideOverlaps(t *testing.T) {
 		}
 		if r, _ := cellAt(s, 4, 1); r != '汉' {
 			t.Errorf("bgSynced=%v: popup internal wide cell = %q, want '汉'", bgSynced, r)
+		}
+	}
+
+	// backdropView 遇到 U+10EEEE 占位符必须改写为空格并清空组合符，避免破坏前景色编码的 imageID。
+	origCond := runewidth.DefaultCondition.EastAsianWidth
+	origPkg := runewidth.EastAsianWidth
+	runewidth.DefaultCondition.EastAsianWidth = false
+	runewidth.EastAsianWidth = false
+	t.Cleanup(func() {
+		runewidth.DefaultCondition.EastAsianWidth = origCond
+		runewidth.EastAsianWidth = origPkg
+	})
+	imgScreen := newTestScreen(t, 6, 2)
+	idStyle := tcell.StyleDefault.Foreground(imageIDColor(0x010203)).Background(colorPanel.cell)
+	imgScreen.SetContent(1, 0, imagePlaceholder, []rune{imageDiacritics[0], imageDiacritics[0]}, idStyle)
+	imgScreen.SetContent(2, 0, imagePlaceholder, nil, idStyle)
+	bd := newBackdropView()
+	bd.SetRect(0, 0, 6, 2)
+	bd.Draw(imgScreen)
+	for _, x := range []int{1, 2} {
+		mainc, combc, st, _ := imgScreen.GetContent(x, 0)
+		if mainc != ' ' || len(combc) != 0 || st != backdropDimStyle {
+			t.Errorf("backdrop placeholder cell (%d,0) = (%U, comb=%v, %v), want (' ', empty, %v)", x, mainc, combc, st, backdropDimStyle)
 		}
 	}
 }

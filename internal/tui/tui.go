@@ -154,6 +154,7 @@ type TUI struct {
 
 	tasks     tasks
 	notify    *notify
+	images    *imageStore
 	clipboard *clipboard
 }
 
@@ -177,6 +178,7 @@ func (t *TUI) Run() error {
 		SetBeforeDrawFunc(screen.beforeDraw).
 		SetRoot(t.setupUI(), true).
 		EnableMouse(true)
+	defer screen.resetImages()
 	defer screen.resetBackground()
 
 	// 鼠标移动只用来驱动悬停跑马灯，其它鼠标事件原样放行。
@@ -400,6 +402,7 @@ func (t *TUI) Run() error {
 	defer t.tasks.close()
 	t.setupNotify(screen)
 	defer t.notify.stop()
+	t.setupImages(screen)
 	t.setupClipboard(screen)
 
 	t.refreshTabStyles()
