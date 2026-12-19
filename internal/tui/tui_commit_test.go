@@ -214,8 +214,8 @@ func TestCommitFilterByUserPopupAndToggle(t *testing.T) {
 	if !ok {
 		t.Fatalf("filter page = %T, want *modalForm", tu.root.GetPage("filter-user"))
 	}
-	if got := prompt.text.GetText(true); got != "Show only commits by user" {
-		t.Errorf("filter prompt title = %q, want Show only commits by user", got)
+	if got := prompt.text.GetText(true); got != "Filter commits by user" {
+		t.Errorf("filter prompt title = %q, want Filter commits by user", got)
 	}
 	if got := prompt.input.GetLabel(); got != "User name " {
 		t.Errorf("filter prompt label = %q, want 'User name '", got)

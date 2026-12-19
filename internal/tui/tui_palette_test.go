@@ -594,9 +594,9 @@ func TestCommandPaletteCommitTargets(t *testing.T) {
 	assertSameElements(t, "copy commit targets", paletteTargetLabels(t, findPaletteCommand(t, commands, "Copy commit")), wantWithStash)
 	assertSameElements(t, "commit detail targets", paletteTargetLabels(t, findPaletteCommand(t, commands, "Show commit detail")), wantWithStash)
 
-	// Show only my commits 是直接命令，不进入二级列表。
-	if findPaletteCommand(t, commands, "Show only my commits").children != nil {
-		t.Error("Show only my commits should be a direct command")
+	// Filter my commits 是直接命令，不进入二级列表。
+	if findPaletteCommand(t, commands, "Filter my commits").children != nil {
+		t.Error("Filter my commits should be a direct command")
 	}
 
 	// 通过二级选择对目标 commit 执行 Reset，确认弹窗目标确实为 c2（而非 CurrentCommit c3）。
@@ -612,15 +612,15 @@ func TestCommandPaletteCommitTargets(t *testing.T) {
 	tu.promptVisible = false
 	tu.closePopup("reset")
 
-	// 直接执行 Show only my commits。
+	// 直接执行 Filter my commits。
 	tu.app.SetFocus(tu.commitList)
-	openAndRunPalette(t, tu, "Show only my commits", "")
+	openAndRunPalette(t, tu, "Filter my commits", "")
 	if tu.paletteVisible || tu.FilterByUser == nil || !tu.FilterByUser.Mine || tu.FilterByUser.User != tu.User {
 		t.Errorf("only-mine execution: palette=%v filter=%+v want mine=%+v", tu.paletteVisible, tu.FilterByUser, tu.User)
 	}
 
-	// Show only commits by user 在已有 M 过滤时打开输入弹窗，取消后保留 M。
-	openAndRunPalette(t, tu, "Show only commits by user", "")
+	// Filter commits by user 在已有 M 过滤时打开输入弹窗，取消后保留 M。
+	openAndRunPalette(t, tu, "Filter commits by user", "")
 	if tu.paletteVisible || !tu.promptVisible || !tu.root.HasPage("filter-user") {
 		t.Fatalf("filter-by-user execution: palette=%v prompt=%v page=%v",
 			tu.paletteVisible, tu.promptVisible, tu.root.HasPage("filter-user"))
@@ -945,8 +945,8 @@ func TestCommandPaletteContextualShortcuts(t *testing.T) {
 				"Pull current branch":       "p",
 				"Reset branch to commit":    "shift + r",
 				"Rebase branch onto commit": "r",
-				"Show only my commits":      "shift + m",
-				"Show only commits by user": "shift + u",
+				"Filter my commits":      "shift + m",
+				"Filter commits by user": "shift + u",
 				"Copy commit":               "y",
 			},
 			hide: []string{
