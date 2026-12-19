@@ -4,15 +4,14 @@ import (
 	"context"
 	"fmt"
 	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/lizzz0523/lanegraph/internal/diff"
 )
 
 // binarySide 描述二进制 diff 一侧的内容来源：
@@ -68,9 +67,10 @@ func localBinarySides(change FileChange) (binarySide, binarySide) {
 	}
 }
 
-// binaryDiffSummary 返回二进制变更的纯文本摘要，颜色由 TUI 统一处理。
+// binaryDiff 返回二进制变更的纯文本摘要，颜色由 TUI 统一处理；
+// 至少一侧是可识别图片时，同时填充 Image 字段供终端图片预览使用。
 // 大小和图片信息都是尽力读取，失败时省略对应字段，不影响 diff 展示。
-func binaryDiffSummary(ctx context.Context, repo string, change FileChange, old, new binarySide) string {
+func binaryDiff(ctx context.Context, repo string, change FileChange, old, new binarySide) Diff {
 	switch {
 	case change.Status == "?" || strings.HasPrefix(change.Status, "A"):
 		old = binarySide{}
@@ -78,40 +78,100 @@ func binaryDiffSummary(ctx context.Context, repo string, change FileChange, old,
 		new = binarySide{}
 	}
 
-	oldSize, hasOldSize := binarySideSize(ctx, repo, old)
-	newSize, hasNewSize := binarySideSize(ctx, repo, new)
-	oldFormat, oldWidth, oldHeight, hasOldImage := binarySideImage(ctx, repo, old)
-	newFormat, newWidth, newHeight, hasNewImage := binarySideImage(ctx, repo, new)
-
-	var oldSizeLabel, newSizeLabel string
-	if hasOldSize {
-		oldSizeLabel = formatBinarySize(oldSize)
-	}
-	if hasNewSize {
-		newSizeLabel = formatBinarySize(newSize)
-	}
-
-	var oldImageLabel, newImageLabel string
-	if hasOldImage {
-		oldImageLabel = fmt.Sprintf("%s %dx%d", strings.ToUpper(oldFormat), oldWidth, oldHeight)
-	}
-	if hasNewImage {
-		newImageLabel = fmt.Sprintf("%s %dx%d", strings.ToUpper(newFormat), newWidth, newHeight)
-	}
+	oldInfo := inspectBinarySide(ctx, repo, old)
+	newInfo := inspectBinarySide(ctx, repo, new)
 
 	var b strings.Builder
 	b.WriteString(ansiBold + "Binary file" + ansiNormal + "\n")
-	if line := joinBinarySides(oldSizeLabel, newSizeLabel, hasOldSize, hasNewSize); line != "" {
+	if line := joinBinarySides(oldInfo.sizeLabel(), newInfo.sizeLabel(), oldInfo.hasSize, newInfo.hasSize); line != "" {
 		b.WriteString(ansiDim + "size: " + ansiNormal)
 		b.WriteString(line)
 		b.WriteByte('\n')
 	}
-	if line := joinBinarySides(oldImageLabel, newImageLabel, hasOldImage, hasNewImage); line != "" {
+	if line := joinBinarySides(oldInfo.imageLabel(), newInfo.imageLabel(), oldInfo.hasImage, newInfo.hasImage); line != "" {
 		b.WriteString(ansiDim + "image: " + ansiNormal)
 		b.WriteString(line)
 		b.WriteByte('\n')
 	}
-	return strings.TrimSuffix(b.String(), "\n")
+
+	result := Diff{
+		Document: diff.Document{Text: strings.TrimSuffix(b.String(), "\n")},
+	}
+	if oldInfo.hasImage || newInfo.hasImage {
+		result.Image = &ImageDiff{
+			Old: oldInfo.imageSide(repo),
+			New: newInfo.imageSide(repo),
+		}
+	}
+	return result
+}
+
+type binarySideInfo struct {
+	side     binarySide
+	size     int64
+	hasSize  bool
+	key      string
+	format   string
+	width    int
+	height   int
+	hasImage bool
+}
+
+func (info binarySideInfo) sizeLabel() string {
+	if !info.hasSize {
+		return ""
+	}
+	return formatBinarySize(info.size)
+}
+
+func (info binarySideInfo) imageLabel() string {
+	if !info.hasImage {
+		return ""
+	}
+	return fmt.Sprintf("%s %dx%d", strings.ToUpper(info.format), info.width, info.height)
+}
+
+func (info binarySideInfo) imageSide(repo string) *ImageSide {
+	if !info.hasImage {
+		return nil
+	}
+	size := info.size
+	if !info.hasSize {
+		size = -1
+	}
+	key := info.key
+	if key == "" {
+		if info.side.worktree != "" {
+			key = "wt:" + info.side.worktree
+		} else {
+			key = "git:" + info.side.spec
+		}
+	}
+	return &ImageSide{
+		Repo:     repo,
+		Spec:     info.side.spec,
+		Worktree: info.side.worktree,
+		Key:      key,
+		Format:   info.format,
+		Width:    info.width,
+		Height:   info.height,
+		Size:     size,
+	}
+}
+
+func inspectBinarySide(ctx context.Context, repo string, side binarySide) binarySideInfo {
+	size, key, hasSize := binarySideMeta(ctx, repo, side)
+	format, width, height, hasImage := binarySideImage(ctx, repo, side)
+	return binarySideInfo{
+		side:     side,
+		size:     size,
+		hasSize:  hasSize,
+		key:      key,
+		format:   format,
+		width:    width,
+		height:   height,
+		hasImage: hasImage,
+	}
 }
 
 // joinBinarySides 拼出 old → new，缺一侧时只显示存在的一侧。
@@ -143,27 +203,36 @@ func formatBinarySize(size int64) string {
 	return fmt.Sprintf("%.1f %s", value, units[unit])
 }
 
-// binarySideSize 读取一侧的字节数；读取失败时 ok 为 false。
-func binarySideSize(ctx context.Context, repo string, side binarySide) (int64, bool) {
+// binarySideMeta 读取一侧的字节数与内容指纹；读取失败时 ok 为 false。
+func binarySideMeta(ctx context.Context, repo string, side binarySide) (int64, string, bool) {
 	switch {
 	case side.worktree != "":
 		info, err := os.Stat(filepath.Join(repo, side.worktree))
 		if err != nil || info.IsDir() {
-			return 0, false
+			return 0, "", false
 		}
-		return info.Size(), true
+		key := fmt.Sprintf("wt:%s:%d:%d", side.worktree, info.Size(), info.ModTime().UnixNano())
+		return info.Size(), key, true
 	case side.spec != "":
-		output, err := gitOutputTrimmed(ctx, repo, "cat-file", "-s", side.spec)
+		cmd := exec.CommandContext(ctx, "git", "cat-file", "--batch-check=%(objectname) %(objectsize)")
+		cmd.Dir = repo
+		cmd.Stdin = strings.NewReader(side.spec + "\n")
+		output, err := cmd.Output()
 		if err != nil {
-			return 0, false
+			return 0, "", false
 		}
-		size, err := strconv.ParseInt(output, 10, 64)
+		line := strings.TrimSpace(string(output))
+		oid, sizeText, ok := strings.Cut(line, " ")
+		if !ok || oid == "" || strings.HasSuffix(line, " missing") {
+			return 0, "", false
+		}
+		size, err := strconv.ParseInt(sizeText, 10, 64)
 		if err != nil {
-			return 0, false
+			return 0, "", false
 		}
-		return size, true
+		return size, "git:" + oid, true
 	default:
-		return 0, false
+		return 0, "", false
 	}
 }
 

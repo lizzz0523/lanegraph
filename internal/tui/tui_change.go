@@ -77,6 +77,7 @@ func (t *TUI) openHistory(node *tview.TreeNode) {
 		t.changeDiffContext,
 		t.toggleFullContext,
 	)
+	view.diff.SetImageStore(t.images)
 
 	t.historyState = &historyState{change: change}
 	t.historyView = view

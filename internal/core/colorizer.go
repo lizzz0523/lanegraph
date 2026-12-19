@@ -29,8 +29,10 @@ func colorizeDiff(text string, options DiffOptions) (Diff, error) {
 	if text == "" {
 		return Diff{}, nil
 	}
-	return diff.RenderDiff(text, diff.Options{
-		Width:      options.Width,
-		SideBySide: options.SideBySide,
-	}), nil
+	return Diff{
+		Document: diff.RenderDiff(text, diff.Options{
+			Width:      options.Width,
+			SideBySide: options.SideBySide,
+		}),
+	}, nil
 }

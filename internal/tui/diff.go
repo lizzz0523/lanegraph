@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"strconv"
 	"strings"
 
@@ -12,13 +13,61 @@ import (
 
 // MARK: diff
 
-// renderDiff 把 diff 的 ANSI 文本转成 tview 文本，保留行级结构。
-// 转换放在后台任务里执行，避免大 diff 阻塞 UI 线程。
-func renderDiff(diff core.Diff, err error) (core.Diff, error) {
+// imagePane 是单侧图片预览的纯展示条目，业务文案和颜色在这里组装完毕后交给控件绘制。
+type imagePane struct {
+	label      string
+	labelColor tcell.Color
+	meta       string
+	key        string
+	width      int
+	height     int
+}
+
+// buildImagePanes 把 core.ImageDiff 转换为待展示的图片条目列表。
+func buildImagePanes(img *core.ImageDiff) []imagePane {
+	if img == nil {
+		return nil
+	}
+	makePane := func(label string, labelColor tcell.Color, side *core.ImageSide) imagePane {
+		return imagePane{
+			label:      label,
+			labelColor: labelColor,
+			meta:       side.Meta(),
+			key:        side.Key,
+			width:      side.Width,
+			height:     side.Height,
+		}
+	}
+	switch {
+	case img.Old != nil && img.New != nil:
+		return []imagePane{
+			makePane("Old", colorDanger.cell, img.Old),
+			makePane("New", colorSuccess.cell, img.New),
+		}
+	case img.New != nil:
+		return []imagePane{makePane("Added", colorSuccess.cell, img.New)}
+	case img.Old != nil:
+		return []imagePane{makePane("Deleted", colorDanger.cell, img.Old)}
+	default:
+		return nil
+	}
+}
+
+// renderDiff 把 diff 的 ANSI 文本转成 tview 文本，保留行级结构；
+// 启用 KGP 图片预览时，同时在后台预解码图片两侧。
+func renderDiff(ctx context.Context, images *imageStore, diff core.Diff, err error) (core.Diff, error) {
 	if err != nil {
 		return core.Diff{}, err
 	}
 	diff.Text = renderANSIDiff(diff.Text)
+	if images != nil && images.Enabled() && diff.Image != nil {
+		if diff.Image.Old != nil {
+			images.Prepare(ctx, *diff.Image.Old)
+		}
+		if diff.Image.New != nil {
+			images.Prepare(ctx, *diff.Image.New)
+		}
+	}
 	return diff, nil
 }
 
