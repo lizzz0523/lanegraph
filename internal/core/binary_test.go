@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // writePNG 生成指定尺寸的 PNG，用于二进制 diff 的尺寸断言。
@@ -267,6 +268,12 @@ func TestBinaryDiffImageMetadataAndPreview(t *testing.T) {
 	if cd.Image.Old.Key == "" || cd.Image.New.Key == "" || cd.Image.Old.Key == cd.Image.New.Key {
 		t.Errorf("keys = (%q, %q), want distinct non-empty", cd.Image.Old.Key, cd.Image.New.Key)
 	}
+	if cd.Image.Added || cd.Image.Deleted {
+		t.Errorf("modified commit image diff flags = %+v, want neither Added nor Deleted", cd.Image)
+	}
+	if cd.Image.Old.OID == "" || cd.Image.Old.Key != "git:"+cd.Image.Old.OID {
+		t.Errorf("git image side OID/key = (%q, %q), want key derived from OID", cd.Image.Old.OID, cd.Image.Old.Key)
+	}
 	if cd.Image.Old.Width != 12 || cd.Image.Old.Height != 8 || cd.Image.New.Width != 6 || cd.Image.New.Height != 4 {
 		t.Errorf("dims = (%dx%d, %dx%d), want (12x8, 6x4)", cd.Image.Old.Width, cd.Image.Old.Height, cd.Image.New.Width, cd.Image.New.Height)
 	}
@@ -276,6 +283,12 @@ func TestBinaryDiffImageMetadataAndPreview(t *testing.T) {
 	}
 	if imgOld.Bounds().Dx() != 12 || imgOld.Bounds().Dy() != 8 {
 		t.Errorf("loaded old bounds = %v, want 12x8", imgOld.Bounds())
+	}
+	// git 侧应优先按解析后的 OID 读取，Spec 变化不影响已解析的图片。
+	staleSpec := *cd.Image.Old
+	staleSpec.Spec = "HEAD:no-such-file.png"
+	if img, err := staleSpec.LoadPreview(ctx); err != nil || img.Bounds().Dx() != 12 {
+		t.Errorf("LoadPreview by OID with stale spec = (%v, %v), want 12px wide image", img, err)
 	}
 
 	// worktree 图片修改后 Key 必须变化；未修改时保持不变。
@@ -292,8 +305,12 @@ func TestBinaryDiffImageMetadataAndPreview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ld1.Image.Key() != ld1Again.Image.Key() {
-		t.Errorf("unchanged worktree keys differ: %q vs %q", ld1.Image.Key(), ld1Again.Image.Key())
+	if ld1.Image.Old == nil || ld1.Image.New == nil || ld1Again.Image.Old == nil || ld1Again.Image.New == nil {
+		t.Fatalf("worktree image diff sides = (%+v, %+v)", ld1.Image, ld1Again.Image)
+	}
+	if ld1.Image.Old.Key != ld1Again.Image.Old.Key || ld1.Image.New.Key != ld1Again.Image.New.Key {
+		t.Errorf("unchanged worktree keys differ: %q/%q vs %q/%q",
+			ld1.Image.Old.Key, ld1.Image.New.Key, ld1Again.Image.Old.Key, ld1Again.Image.New.Key)
 	}
 	writePNG(t, repo, "pic.png", 14, 14)
 	ld2, err := GitLocalFileDiff(ctx, repo.dir, changeFor(t, changes, ScopeUnstaged, "pic.png"), DiffOptions{})
@@ -316,6 +333,8 @@ func TestBinaryDiffImageMetadataAndPreview(t *testing.T) {
 	}
 	if untrackedDiff.Image == nil || untrackedDiff.Image.Old != nil || untrackedDiff.Image.New == nil {
 		t.Errorf("untracked diff.Image = %+v, want only New", untrackedDiff.Image)
+	} else if !untrackedDiff.Image.Added || untrackedDiff.Image.Deleted {
+		t.Errorf("untracked diff.Image flags = %+v, want Added only", untrackedDiff.Image)
 	}
 
 	repo.git("add", "added.png")
@@ -329,6 +348,8 @@ func TestBinaryDiffImageMetadataAndPreview(t *testing.T) {
 	}
 	if stagedAddDiff.Image == nil || stagedAddDiff.Image.Old != nil || stagedAddDiff.Image.New == nil {
 		t.Errorf("staged added diff.Image = %+v, want only New", stagedAddDiff.Image)
+	} else if !stagedAddDiff.Image.Added || stagedAddDiff.Image.Deleted {
+		t.Errorf("staged added diff.Image flags = %+v, want Added only", stagedAddDiff.Image)
 	}
 	repo.commit("add added.png")
 
@@ -345,6 +366,8 @@ func TestBinaryDiffImageMetadataAndPreview(t *testing.T) {
 	}
 	if stagedModDiff.Image == nil || stagedModDiff.Image.Old == nil || stagedModDiff.Image.New == nil {
 		t.Errorf("staged modified diff.Image = %+v, want both Old and New", stagedModDiff.Image)
+	} else if stagedModDiff.Image.Added || stagedModDiff.Image.Deleted {
+		t.Errorf("staged modified diff.Image flags = %+v, want neither Added nor Deleted", stagedModDiff.Image)
 	} else if stagedModDiff.Image.Old.Key == stagedModDiff.Image.New.Key {
 		t.Errorf("staged modified keys should differ: %q", stagedModDiff.Image.Old.Key)
 	} else if _, err := stagedModDiff.Image.New.LoadPreview(ctx); err != nil {
@@ -365,6 +388,8 @@ func TestBinaryDiffImageMetadataAndPreview(t *testing.T) {
 	}
 	if delDiff.Image == nil || delDiff.Image.Old == nil || delDiff.Image.New != nil {
 		t.Errorf("deleted diff.Image = %+v, want only Old", delDiff.Image)
+	} else if !delDiff.Image.Deleted || delDiff.Image.Added {
+		t.Errorf("deleted diff.Image flags = %+v, want Deleted only", delDiff.Image)
 	}
 
 	// 重命名并微调（确保 git -M 识别为 R 且输出 Binary files ... differ）：两侧都存在。
@@ -412,5 +437,88 @@ func TestBinaryDiffImageMetadataAndPreview(t *testing.T) {
 	}
 	if renDiff.Image == nil || renDiff.Image.Old == nil || renDiff.Image.New == nil {
 		t.Errorf("renamed commit diff.Image = %+v, want both Old and New", renDiff.Image)
+	}
+}
+
+func TestBinaryDiffModifiedWithOneImageSide(t *testing.T) {
+	ctx := context.Background()
+	repo := newTestRepo(t)
+
+	// 旧侧是 PNG、新侧不是图片：属于修改，不是删除。
+	writePNG(t, repo, "old-img.bin", 4, 4)
+	repo.commit("add png as bin")
+	repo.write("old-img.bin", "\x00\x01\x02not an image")
+	changes, err := GitLocalChanges(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imgToBin, err := GitLocalFileDiff(ctx, repo.dir, changeFor(t, changes, ScopeUnstaged, "old-img.bin"), DiffOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if imgToBin.Image == nil || imgToBin.Image.Old == nil || imgToBin.Image.New != nil {
+		t.Fatalf("modified old-image-only diff.Image = %+v, want only Old", imgToBin.Image)
+	}
+	if imgToBin.Image.Added || imgToBin.Image.Deleted {
+		t.Errorf("modified old-image-only flags = %+v, want neither Added nor Deleted", imgToBin.Image)
+	}
+
+	// 旧侧不是图片、新侧是 PNG：属于修改，不是新增。
+	repo.write("new-img.bin", "\x00\x01\x02not an image")
+	repo.commit("add bin as bin")
+	writePNG(t, repo, "new-img.bin", 4, 4)
+	changes, err = GitLocalChanges(ctx, repo.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binToImg, err := GitLocalFileDiff(ctx, repo.dir, changeFor(t, changes, ScopeUnstaged, "new-img.bin"), DiffOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if binToImg.Image == nil || binToImg.Image.Old != nil || binToImg.Image.New == nil {
+		t.Fatalf("modified new-image-only diff.Image = %+v, want only New", binToImg.Image)
+	}
+	if binToImg.Image.Added || binToImg.Image.Deleted {
+		t.Errorf("modified new-image-only flags = %+v, want neither Added nor Deleted", binToImg.Image)
+	}
+}
+
+func TestBinarySideMetaWorktreeKeyIncludesRepo(t *testing.T) {
+	ctx := context.Background()
+	dir1, dir2 := t.TempDir(), t.TempDir()
+	modTime := time.Unix(1700000000, 0)
+	for _, dir := range []string{dir1, dir2} {
+		path := filepath.Join(dir, "same.png")
+		if err := os.WriteFile(path, []byte("same bytes"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, modTime, modTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	side := binarySide{worktree: "same.png"}
+	meta1 := binarySideMeta(ctx, dir1, side)
+	meta2 := binarySideMeta(ctx, dir2, side)
+	if !meta1.hasSize || !meta2.hasSize {
+		t.Fatalf("binarySideMeta hasSize = (%v, %v), want both true", meta1.hasSize, meta2.hasSize)
+	}
+	if meta1.key == meta2.key {
+		t.Errorf("worktree keys collide across repos: %q", meta1.key)
+	}
+	if meta1.modTime != modTime.UnixNano() || meta2.modTime != modTime.UnixNano() {
+		t.Errorf("worktree modTime = (%d, %d), want %d", meta1.modTime, meta2.modTime, modTime.UnixNano())
+	}
+}
+
+func TestBinarySideInfoSkipsUnkeyedImage(t *testing.T) {
+	// 元信息读取失败（key 为空）时不能退回 spec/worktree 当缓存 key，该侧不可预览。
+	for _, side := range []binarySide{
+		{spec: "HEAD:a.png"},
+		{worktree: "a.png"},
+	} {
+		info := binarySideInfo{side: side, hasImage: true, format: "png", width: 1, height: 1}
+		if got := info.imageSide("/repo"); got != nil {
+			t.Errorf("imageSide() with empty key = %+v, want nil", got)
+		}
 	}
 }

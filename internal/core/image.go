@@ -21,6 +21,12 @@ import (
 // ErrImageTooLarge 表示图片体积或像素尺寸超过预览上限。
 var ErrImageTooLarge = errors.New("image too large for preview")
 
+// ErrImageUnsupported 表示图片内容无法解码；对同一份内容重试也不会成功。
+var ErrImageUnsupported = errors.New("image decode failed")
+
+// ErrImageChanged 表示读取期间文件内容已相对元信息快照发生变化，需要稍后重试而不是缓存本次结果。
+var ErrImageChanged = errors.New("image source changed")
+
 const (
 	maxImageBytes  = 20 << 20   // 单侧原始文件大小上限（20 MiB）
 	maxImageDim    = 8192       // 单边最大像素
@@ -28,33 +34,23 @@ const (
 	previewMaxDim  = 1600       // 预览缩放最大边长
 )
 
-// ImageDiff 描述二进制图片 diff 的新旧两侧；仅存在一侧时另一侧为 nil。
+// ImageDiff 描述二进制图片 diff 的新旧两侧；某一侧不是可预览图片时该侧为 nil。
+// Added/Deleted 表示文件本身是新增/删除，仅一侧有图片的修改文件两者都为 false。
 type ImageDiff struct {
-	Old *ImageSide
-	New *ImageSide
-}
-
-// Key 返回图片对比的缓存 key；receiver 为 nil 时返回空串。
-func (d *ImageDiff) Key() string {
-	if d == nil {
-		return ""
-	}
-	var oldKey, newKey string
-	if d.Old != nil {
-		oldKey = d.Old.Key
-	}
-	if d.New != nil {
-		newKey = d.New.Key
-	}
-	return oldKey + "\x00" + newKey
+	Old     *ImageSide
+	New     *ImageSide
+	Added   bool
+	Deleted bool
 }
 
 // ImageSide 描述图片 diff 一侧的元信息与内容来源。
 type ImageSide struct {
 	Repo     string
 	Spec     string // git 对象表达式（如 "HEAD:a.png"、":a.png"），工作区文件为空
+	OID      string // git 侧解析后的 blob hash；读取内容时优先于可能变化的 Spec
 	Worktree string // 工作区相对路径，git 对象为空
-	Key      string // 内容指纹：git 侧用 blob hash，工作区侧用 path+size+mtime
+	Key      string // 内容指纹：git 侧用 blob hash，工作区侧用 repo+path+size+mtime
+	ModTime  int64  // 工作区文件 mtime（UnixNano）；0 表示未提供快照，读取时不校验
 	Format   string // 解码格式（png / jpeg / gif）
 	Width    int
 	Height   int
@@ -83,7 +79,7 @@ func (s ImageSide) LoadPreview(ctx context.Context) (image.Image, error) {
 
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrImageUnsupported, err)
 	}
 
 	bounds := img.Bounds()
@@ -120,9 +116,23 @@ func readImageSideBytes(ctx context.Context, s ImageSide) ([]byte, error) {
 			return nil, err
 		}
 		defer file.Close()
-		return readLimitedBytes(file, maxImageBytes)
-	case s.Spec != "":
-		cmd := exec.CommandContext(ctx, "git", "cat-file", "blob", s.Spec)
+		if err := checkSnapshot(file, s); err != nil {
+			return nil, err
+		}
+		data, err := readLimitedBytes(file, maxImageBytes)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkSnapshot(file, s); err != nil {
+			return nil, err
+		}
+		return data, nil
+	case s.OID != "" || s.Spec != "":
+		object := s.OID
+		if object == "" {
+			object = s.Spec
+		}
+		cmd := exec.CommandContext(ctx, "git", "cat-file", "blob", object)
 		cmd.Dir = s.Repo
 		stdout, err := cmd.StdoutPipe()
 		if err != nil {
@@ -159,6 +169,22 @@ func readLimitedBytes(r io.Reader, limit int64) ([]byte, error) {
 		return nil, ErrImageTooLarge
 	}
 	return data, nil
+}
+
+// checkSnapshot 确认打开的文件仍与生成 key 时的元信息一致；
+// ModTime 为 0 表示调用方未提供快照，跳过校验。
+func checkSnapshot(file *os.File, s ImageSide) error {
+	if s.ModTime == 0 {
+		return nil
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || (s.Size >= 0 && info.Size() != s.Size) || info.ModTime().UnixNano() != s.ModTime {
+		return ErrImageChanged
+	}
+	return nil
 }
 
 // resizeImage 使用双线性插值把图片等比缩放到 dstW×dstH（返回 NRGBA）。

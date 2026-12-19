@@ -253,6 +253,27 @@ func TestImageStorePreparedLRUAndReadyOrFailed(t *testing.T) {
 	if !store.ReadyOrFailed(&core.ImageDiff{New: &tooLarge}) {
 		t.Error("permanently failed side should report ReadyOrFailed == true")
 	}
+
+	dir := t.TempDir()
+	// 瞬时读取失败（文件不存在）不能标记为 failed，否则后续刷新不会重试。
+	missing := core.ImageSide{Repo: dir, Worktree: "missing.png", Key: "missing", Format: "png", Width: 4, Height: 4, Size: 10}
+	if store.Prepare(context.Background(), missing) {
+		t.Error("missing Prepare should return false")
+	}
+	if store.ReadyOrFailed(&core.ImageDiff{New: &missing}) {
+		t.Error("transient read failure must not report ReadyOrFailed == true")
+	}
+	// 内容本身无法解码属于永久失败，应标记 failed。
+	if err := os.WriteFile(filepath.Join(dir, "corrupt.png"), []byte("not an image"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	corrupt := core.ImageSide{Repo: dir, Worktree: "corrupt.png", Key: "corrupt", Format: "png", Width: 4, Height: 4, Size: 12}
+	if store.Prepare(context.Background(), corrupt) {
+		t.Error("corrupt Prepare should return false")
+	}
+	if !store.ReadyOrFailed(&core.ImageDiff{New: &corrupt}) {
+		t.Error("undecodable image should report ReadyOrFailed == true")
+	}
 }
 
 func TestImageStorePrepareCheckerboard(t *testing.T) {

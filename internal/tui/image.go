@@ -5,6 +5,7 @@ import (
 	"container/list"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -142,7 +143,8 @@ func (s *imageStore) Prepare(ctx context.Context, side core.ImageSide) bool {
 
 	img, err := side.LoadPreview(ctx)
 	if err != nil {
-		if ctx.Err() == nil {
+		// 只有内容本身导致的失败才记为永久失败；I/O、git 进程等瞬时错误需允许后续重试。
+		if ctx.Err() == nil && (errors.Is(err, core.ErrImageTooLarge) || errors.Is(err, core.ErrImageUnsupported)) {
 			s.markFailed(side.Key)
 		}
 		return false

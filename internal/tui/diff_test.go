@@ -84,14 +84,24 @@ func TestBuildImagePanes(t *testing.T) {
 		t.Errorf("both = %+v", both)
 	}
 
-	added := buildImagePanes(&core.ImageDiff{New: newSide})
+	added := buildImagePanes(&core.ImageDiff{New: newSide, Added: true})
 	if len(added) != 1 || added[0].label != "Added" || added[0].labelColor != colorSuccess.cell || added[0].key != "new" {
 		t.Errorf("added = %+v", added)
 	}
 
-	deleted := buildImagePanes(&core.ImageDiff{Old: oldSide})
+	deleted := buildImagePanes(&core.ImageDiff{Old: oldSide, Deleted: true})
 	if len(deleted) != 1 || deleted[0].label != "Deleted" || deleted[0].labelColor != colorDanger.cell || deleted[0].key != "old" {
 		t.Errorf("deleted = %+v", deleted)
+	}
+
+	// 修改文件只有一侧是图片时不能误标为 Added / Deleted。
+	modifiedNew := buildImagePanes(&core.ImageDiff{New: newSide})
+	if len(modifiedNew) != 1 || modifiedNew[0].label != "New" || modifiedNew[0].labelColor != colorSuccess.cell {
+		t.Errorf("modified new-only = %+v", modifiedNew)
+	}
+	modifiedOld := buildImagePanes(&core.ImageDiff{Old: oldSide})
+	if len(modifiedOld) != 1 || modifiedOld[0].label != "Old" || modifiedOld[0].labelColor != colorDanger.cell {
+		t.Errorf("modified old-only = %+v", modifiedOld)
 	}
 }
 

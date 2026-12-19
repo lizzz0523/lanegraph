@@ -17,7 +17,8 @@ import (
 type diffView struct {
 	*textDiffView
 
-	image *imageDiffView
+	image      *imageDiffView
+	imageShown bool // 上一次 Draw 实际渲染的是图片视图而非文本回退
 }
 
 func newDiffView() *diffView {
@@ -30,12 +31,14 @@ func newDiffView() *diffView {
 // Draw 先走 DrawForSubclass 触发外部 DrawFunc（同步宽度），再把内容绘制委托给当前激活的子视图。
 func (v *diffView) Draw(screen tcell.Screen) {
 	v.TextView.DrawForSubclass(screen, v.TextView)
+	v.imageShown = false
 
 	if v.image.Active() {
 		x, y, width, height := v.GetInnerRect()
 		v.image.SetRect(x, y, width, height)
 		v.image.SetBackgroundColor(v.GetBackgroundColor())
 		if v.image.drawContent(screen) {
+			v.imageShown = true
 			return
 		}
 	}
@@ -72,6 +75,7 @@ func (v *diffView) SetImageStore(store *imageStore) *diffView {
 func (v *diffView) SetText(text string) *diffView {
 	v.textDiffView.SetText(text)
 	v.image.SetPanes(nil)
+	v.imageShown = false
 	return v
 }
 
@@ -79,6 +83,7 @@ func (v *diffView) SetText(text string) *diffView {
 func (v *diffView) SetDiff(diff core.Diff) *diffView {
 	v.textDiffView.SetDiff(diff)
 	v.image.SetPanes(buildImagePanes(diff.Image))
+	v.imageShown = false
 	return v
 }
 
@@ -106,16 +111,9 @@ func (v *diffView) jumpChange(delta int) {
 	v.textDiffView.jumpChange(delta)
 }
 
-// showingImage 表示当前实际渲染的是图片视图而非文本回退。
+// showingImage 表示最近一次绘制实际渲染的是图片视图而非文本回退。
 func (v *diffView) showingImage() bool {
-	if !v.image.Active() {
-		return false
-	}
-	_, _, width, height := v.GetInnerRect()
-	if width <= 0 || height <= 0 {
-		return true
-	}
-	return v.image.fits(width, height)
+	return v.imageShown && v.image.Active()
 }
 
 // MARK: text diff view
@@ -619,23 +617,6 @@ func (v *imageDiffView) Active() bool {
 	}
 	for _, pane := range v.panes {
 		if !v.store.Has(pane.key) {
-			return false
-		}
-	}
-	return true
-}
-
-// fits 判断给定视口尺寸是否足以容纳全部图片槽位。
-func (v *imageDiffView) fits(width, height int) bool {
-	if width <= 0 || height <= 0 {
-		return false
-	}
-	slots, _ := layoutImageSlots(0, 0, width, height, v.panes)
-	if len(slots) == 0 {
-		return false
-	}
-	for _, slot := range slots {
-		if slot.width < imageMinCols || slot.height-2 < imageMinRows {
 			return false
 		}
 	}

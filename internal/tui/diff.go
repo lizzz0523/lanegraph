@@ -45,9 +45,17 @@ func buildImagePanes(img *core.ImageDiff) []imagePane {
 			makePane("New", colorSuccess.cell, img.New),
 		}
 	case img.New != nil:
-		return []imagePane{makePane("Added", colorSuccess.cell, img.New)}
+		label := "New"
+		if img.Added {
+			label = "Added"
+		}
+		return []imagePane{makePane(label, colorSuccess.cell, img.New)}
 	case img.Old != nil:
-		return []imagePane{makePane("Deleted", colorDanger.cell, img.Old)}
+		label := "Old"
+		if img.Deleted {
+			label = "Deleted"
+		}
+		return []imagePane{makePane(label, colorDanger.cell, img.Old)}
 	default:
 		return nil
 	}

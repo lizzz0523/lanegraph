@@ -71,10 +71,12 @@ func localBinarySides(change FileChange) (binarySide, binarySide) {
 // 至少一侧是可识别图片时，同时填充 Image 字段供终端图片预览使用。
 // 大小和图片信息都是尽力读取，失败时省略对应字段，不影响 diff 展示。
 func binaryDiff(ctx context.Context, repo string, change FileChange, old, new binarySide) Diff {
+	added := change.Status == "?" || strings.HasPrefix(change.Status, "A")
+	deleted := strings.HasPrefix(change.Status, "D")
 	switch {
-	case change.Status == "?" || strings.HasPrefix(change.Status, "A"):
+	case added:
 		old = binarySide{}
-	case strings.HasPrefix(change.Status, "D"):
+	case deleted:
 		new = binarySide{}
 	}
 
@@ -97,10 +99,13 @@ func binaryDiff(ctx context.Context, repo string, change FileChange, old, new bi
 	result := Diff{
 		Document: diff.Document{Text: strings.TrimSuffix(b.String(), "\n")},
 	}
-	if oldInfo.hasImage || newInfo.hasImage {
+	oldImage, newImage := oldInfo.imageSide(repo), newInfo.imageSide(repo)
+	if oldImage != nil || newImage != nil {
 		result.Image = &ImageDiff{
-			Old: oldInfo.imageSide(repo),
-			New: newInfo.imageSide(repo),
+			Old:     oldImage,
+			New:     newImage,
+			Added:   added,
+			Deleted: deleted,
 		}
 	}
 	return result
@@ -111,6 +116,8 @@ type binarySideInfo struct {
 	size     int64
 	hasSize  bool
 	key      string
+	oid      string
+	modTime  int64
 	format   string
 	width    int
 	height   int
@@ -132,26 +139,20 @@ func (info binarySideInfo) imageLabel() string {
 }
 
 func (info binarySideInfo) imageSide(repo string) *ImageSide {
-	if !info.hasImage {
+	if !info.hasImage || info.key == "" {
 		return nil
 	}
 	size := info.size
 	if !info.hasSize {
 		size = -1
 	}
-	key := info.key
-	if key == "" {
-		if info.side.worktree != "" {
-			key = "wt:" + info.side.worktree
-		} else {
-			key = "git:" + info.side.spec
-		}
-	}
 	return &ImageSide{
 		Repo:     repo,
 		Spec:     info.side.spec,
+		OID:      info.oid,
 		Worktree: info.side.worktree,
-		Key:      key,
+		Key:      info.key,
+		ModTime:  info.modTime,
 		Format:   info.format,
 		Width:    info.width,
 		Height:   info.height,
@@ -160,13 +161,15 @@ func (info binarySideInfo) imageSide(repo string) *ImageSide {
 }
 
 func inspectBinarySide(ctx context.Context, repo string, side binarySide) binarySideInfo {
-	size, key, hasSize := binarySideMeta(ctx, repo, side)
-	format, width, height, hasImage := binarySideImage(ctx, repo, side)
+	meta := binarySideMeta(ctx, repo, side)
+	format, width, height, hasImage := binarySideImage(ctx, repo, side, meta)
 	return binarySideInfo{
 		side:     side,
-		size:     size,
-		hasSize:  hasSize,
-		key:      key,
+		size:     meta.size,
+		hasSize:  meta.hasSize,
+		key:      meta.key,
+		oid:      meta.oid,
+		modTime:  meta.modTime,
 		format:   format,
 		width:    width,
 		height:   height,
@@ -203,41 +206,52 @@ func formatBinarySize(size int64) string {
 	return fmt.Sprintf("%.1f %s", value, units[unit])
 }
 
-// binarySideMeta 读取一侧的字节数与内容指纹；读取失败时 ok 为 false。
-func binarySideMeta(ctx context.Context, repo string, side binarySide) (int64, string, bool) {
+// binarySideMetaInfo 是一侧内容的元信息快照。
+type binarySideMetaInfo struct {
+	size    int64
+	hasSize bool
+	key     string
+	oid     string
+	modTime int64 // 工作区文件的 mtime（UnixNano）；git 侧为 0
+}
+
+// binarySideMeta 读取一侧的字节数、内容指纹、git blob oid 与工作区 mtime；读取失败时 hasSize 为 false。
+func binarySideMeta(ctx context.Context, repo string, side binarySide) binarySideMetaInfo {
 	switch {
 	case side.worktree != "":
 		info, err := os.Stat(filepath.Join(repo, side.worktree))
 		if err != nil || info.IsDir() {
-			return 0, "", false
+			return binarySideMetaInfo{}
 		}
-		key := fmt.Sprintf("wt:%s:%d:%d", side.worktree, info.Size(), info.ModTime().UnixNano())
-		return info.Size(), key, true
+		modTime := info.ModTime().UnixNano()
+		key := fmt.Sprintf("wt\x00%s\x00%s\x00%d\x00%d", filepath.Clean(repo), side.worktree, info.Size(), modTime)
+		return binarySideMetaInfo{size: info.Size(), hasSize: true, key: key, modTime: modTime}
 	case side.spec != "":
 		cmd := exec.CommandContext(ctx, "git", "cat-file", "--batch-check=%(objectname) %(objectsize)")
 		cmd.Dir = repo
 		cmd.Stdin = strings.NewReader(side.spec + "\n")
 		output, err := cmd.Output()
 		if err != nil {
-			return 0, "", false
+			return binarySideMetaInfo{}
 		}
 		line := strings.TrimSpace(string(output))
 		oid, sizeText, ok := strings.Cut(line, " ")
 		if !ok || oid == "" || strings.HasSuffix(line, " missing") {
-			return 0, "", false
+			return binarySideMetaInfo{}
 		}
 		size, err := strconv.ParseInt(sizeText, 10, 64)
 		if err != nil {
-			return 0, "", false
+			return binarySideMetaInfo{}
 		}
-		return size, "git:" + oid, true
+		return binarySideMetaInfo{size: size, hasSize: true, key: "git:" + oid, oid: oid}
 	default:
-		return 0, "", false
+		return binarySideMetaInfo{}
 	}
 }
 
 // binarySideImage 只读取文件头，返回格式和宽高；不是图片或读取失败时 ok 为 false。
-func binarySideImage(ctx context.Context, repo string, side binarySide) (string, int, int, bool) {
+// git 侧按已解析的 oid 读取；工作区侧要求文件仍与 meta 快照一致。
+func binarySideImage(ctx context.Context, repo string, side binarySide, meta binarySideMetaInfo) (string, int, int, bool) {
 	switch {
 	case side.worktree != "":
 		file, err := os.Open(filepath.Join(repo, side.worktree))
@@ -245,9 +259,18 @@ func binarySideImage(ctx context.Context, repo string, side binarySide) (string,
 			return "", 0, 0, false
 		}
 		defer file.Close()
+		info, err := file.Stat()
+		if err != nil || !info.Mode().IsRegular() || !meta.hasSize ||
+			info.Size() != meta.size || info.ModTime().UnixNano() != meta.modTime {
+			return "", 0, 0, false
+		}
 		return decodeImageConfig(file)
 	case side.spec != "":
-		return decodeGitImageConfig(ctx, repo, side.spec)
+		object := meta.oid
+		if object == "" {
+			object = side.spec
+		}
+		return decodeGitImageConfig(ctx, repo, object)
 	default:
 		return "", 0, 0, false
 	}
@@ -262,8 +285,8 @@ func decodeImageConfig(reader io.Reader) (string, int, int, bool) {
 }
 
 // decodeGitImageConfig 从 git 对象流式读取文件头，避免把大文件整个读入内存。
-func decodeGitImageConfig(ctx context.Context, repo, spec string) (string, int, int, bool) {
-	cmd := exec.CommandContext(ctx, "git", "cat-file", "blob", spec)
+func decodeGitImageConfig(ctx context.Context, repo, object string) (string, int, int, bool) {
+	cmd := exec.CommandContext(ctx, "git", "cat-file", "blob", object)
 	cmd.Dir = repo
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

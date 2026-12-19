@@ -177,3 +177,37 @@ func TestImageSideMeta(t *testing.T) {
 		t.Errorf("Meta() without size = %q, want %q", got, want)
 	}
 }
+
+func TestImageSideLoadPreviewDetectsChangedWorktree(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pic.png")
+	writePNG := func(w, h int) {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, w, h))); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writePNG(4, 4)
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	side := ImageSide{
+		Repo: dir, Worktree: "pic.png", Key: "k",
+		ModTime: info.ModTime().UnixNano(), Format: "png", Width: 4, Height: 4, Size: info.Size(),
+	}
+	if _, err := side.LoadPreview(context.Background()); err != nil {
+		t.Fatalf("unchanged LoadPreview: %v", err)
+	}
+
+	// 文件内容在元信息快照之后变化时，必须拒绝按旧 key 读取。
+	writePNG(8, 8)
+	if _, err := side.LoadPreview(context.Background()); !errors.Is(err, ErrImageChanged) {
+		t.Fatalf("changed LoadPreview error = %v, want ErrImageChanged", err)
+	}
+}

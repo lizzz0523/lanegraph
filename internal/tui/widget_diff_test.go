@@ -494,18 +494,31 @@ func TestDiffViewImagePreviewLayoutsAndInteraction(t *testing.T) {
 	}
 
 	// 单侧 Added / Deleted。
-	dv.SetDiff(core.Diff{Document: diff.Document{Text: "Binary file"}, Image: &core.ImageDiff{New: newSide}})
+	dv.SetDiff(core.Diff{Document: diff.Document{Text: "Binary file"}, Image: &core.ImageDiff{New: newSide, Added: true}})
 	dv.SetRect(0, 0, 40, 10)
 	screen = newTestScreen(t, 40, 10)
 	dv.Draw(screen)
 	if got := readRowText(screen, 0, 0, 40); got != "Added · PNG 64×64 · 200 B" {
 		t.Errorf("added header = %q", got)
 	}
-	dv.SetDiff(core.Diff{Document: diff.Document{Text: "Binary file"}, Image: &core.ImageDiff{Old: oldSide}})
+	dv.SetDiff(core.Diff{Document: diff.Document{Text: "Binary file"}, Image: &core.ImageDiff{Old: oldSide, Deleted: true}})
 	screen = newTestScreen(t, 40, 10)
 	dv.Draw(screen)
 	if got := readRowText(screen, 0, 0, 40); got != "Deleted · PNG 64×64 · 100 B" {
 		t.Errorf("deleted header = %q", got)
+	}
+	// 修改文件只有一侧是图片时不能标成 Added / Deleted。
+	dv.SetDiff(core.Diff{Document: diff.Document{Text: "Binary file"}, Image: &core.ImageDiff{New: newSide}})
+	screen = newTestScreen(t, 40, 10)
+	dv.Draw(screen)
+	if got := readRowText(screen, 0, 0, 40); got != "New · PNG 64×64 · 200 B" {
+		t.Errorf("modified new-only header = %q", got)
+	}
+	dv.SetDiff(core.Diff{Document: diff.Document{Text: "Binary file"}, Image: &core.ImageDiff{Old: oldSide}})
+	screen = newTestScreen(t, 40, 10)
+	dv.Draw(screen)
+	if got := readRowText(screen, 0, 0, 40); got != "Old · PNG 64×64 · 100 B" {
+		t.Errorf("modified old-only header = %q", got)
 	}
 
 	// 视口过小（< 4x2 可用空间）：回退文本摘要，且 showingImage() 返回 false。
@@ -623,5 +636,43 @@ func TestDrawImagePlaceholder(t *testing.T) {
 				t.Errorf("col%d row%d style = (fg=%v, bg=%v), want (%v, %v)", c, r, fg, bg, wantFG, colorPanel.cell)
 			}
 		}
+	}
+}
+
+func TestDiffViewShowingImageTracksActualDraw(t *testing.T) {
+	saveAndSetEastAsianWidth(t, false)
+
+	store := newImageStore()
+	store.SetEnabled(true)
+	store.putPrepared(preparedImage{key: "old", png: []byte{1, 2, 3}, width: 64, height: 64})
+	store.putPrepared(preparedImage{key: "new", png: []byte{4, 5, 6}, width: 64, height: 64})
+	sides := &core.ImageDiff{
+		Old: &core.ImageSide{Key: "old", Format: "png", Width: 64, Height: 64},
+		New: &core.ImageSide{Key: "new", Format: "png", Width: 64, Height: 64},
+	}
+
+	dv := newDiffView()
+	dv.SetImageStore(store)
+	dv.SetDiff(core.Diff{Document: diff.Document{Text: "Binary file"}, Image: sides})
+
+	// 零宽视口下 drawContent 会回退文本，showingImage 必须与实际绘制一致。
+	dv.SetRect(0, 0, 0, 10)
+	screen := newTestScreen(t, 40, 10)
+	dv.Draw(screen)
+	if dv.showingImage() {
+		t.Error("zero-width rect must fall back to text and report showingImage() == false")
+	}
+
+	dv.SetRect(0, 0, 70, 14)
+	screen = newTestScreen(t, 70, 14)
+	dv.Draw(screen)
+	if !dv.showingImage() {
+		t.Error("image diff drawn at 70x14 should report showingImage() == true")
+	}
+
+	// SetText 后即使还没重绘，也不能继续按图片模式拦截交互。
+	dv.SetText("plain text")
+	if dv.showingImage() {
+		t.Error("SetText must clear showingImage() before next draw")
 	}
 }
